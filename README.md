@@ -1,8 +1,10 @@
-# Documenso — Hill fork
+# Documenso — Oppulence Engineering fork
 
-A fork of [Documenso](https://github.com/documenso/documenso), the open-source
-document signing platform, maintained by [Hill](https://hill.com) for
-self-hosted use. It tracks upstream `main` and adds an instance-wide API.
+A self-hosted fork of [Documenso](https://github.com/documenso/documenso), the
+open-source document signing platform, based on
+[Hill's AGPL-only fork](https://github.com/hillmarkets/documenso) and maintained
+by **Oppulence Engineering** (`Oppulence-Engineering/documenso`). It tracks
+upstream `main` and preserves the instance-wide multi-tenant API.
 
 This repository is **AGPL-3.0 only** (see [LICENSE](LICENSE)). Upstream's
 commercially licensed `packages/ee` (Stripe billing, email domains, Cloud
@@ -51,7 +53,8 @@ Design notes and known limitations:
   organisation member caps are no longer enforced) in
   [`docs/superpowers/specs/2026-09-19-remove-enterprise-package-design.md`](docs/superpowers/specs/2026-09-19-remove-enterprise-package-design.md).
 - **CI runs on GitHub-hosted runners.** E2E is split across API and three UI
-  shards; images publish to GitHub Container Registry.
+  shards; images publish to GitHub Container Registry under
+  `ghcr.io/oppulence-engineering/documenso`.
 
 ## Tech stack
 
@@ -72,7 +75,7 @@ Design notes and known limitations:
 ### Quickstart
 
 ```sh
-git clone https://github.com/hillmarkets/documenso
+git clone https://github.com/Oppulence-Engineering/documenso
 cd documenso
 cp .env.example .env
 npm run d          # install, start containers, migrate, seed, run the dev server
@@ -108,28 +111,68 @@ NODE_OPTIONS='--import tsx' NODE_ENV=test npx dotenv -e ../../.env -- \
   npx playwright test --project=api
 ```
 
-### Keeping up with upstream
+### Keeping up with upstream (Documenso & Hill remotes)
+
+Track both upstream `documenso/documenso` and `hillmarkets/documenso` so you
+can sync core releases from upstream and cleanly cherry-pick instance-API
+updates from Hill:
 
 ```sh
 git remote add upstream https://github.com/documenso/documenso.git   # once
-git fetch upstream
+git remote add hill https://github.com/hillmarkets/documenso.git     # once
+git fetch upstream hill
+```
+
+To merge upstream Documenso releases:
+
+```sh
 git merge upstream/main
 node scripts/americanize-en-catalog.mjs
 ```
 
-Conflicts are most likely in files that used to import `@documenso/ee`.
+To cherry-pick or merge instance-API fixes from Hill:
+
+```sh
+git log --oneline main..hill/main
+git cherry-pick <commit-sha>
+```
+
+Conflicts are most likely in files that used to import `@documenso/ee` — never
+re-introduce `packages/ee` during merges.
 
 ## Deployment
 
 Multi-arch (amd64 + arm64) images are published to
-`ghcr.io/hillmarkets/documenso` on every `v*` tag (`latest` for stable releases,
-`rc` for release candidates, plus the version and commit SHA). `docker/production/compose.yml` is a starting point for a
-single-host deployment; upstream's
+`ghcr.io/oppulence-engineering/documenso` on every `v*` tag (`latest` for stable
+releases, `rc` for release candidates, plus the version and commit SHA).
+`docker/production/compose.yml` is a starting point for a single-host
+deployment; upstream's
 [self-hosting documentation](https://docs.documenso.com/docs/self-hosting)
 applies to this fork with the exception of anything under "Enterprise".
 
 Configuration is entirely through environment variables; `.env.example` lists
-them all. Signing requires a certificate (`NEXT_PRIVATE_SIGNING_LOCAL_FILE_PATH`).
+them all.
+
+### Production PDF Signing (Google Cloud HSM / AATL)
+
+> **Important:** Do **not** deploy a self-signed `.p12` certificate
+> (`NEXT_PRIVATE_SIGNING_TRANSPORT="local"` / `NEXT_PRIVATE_SIGNING_LOCAL_FILE_PATH`)
+> in production — Adobe Acrobat displays an alarming **"Validity Unknown"**
+> warning banner on PDFs signed with non-AATL certificates.
+
+This fork includes native **Google Cloud KMS / HSM** signing in
+[`packages/signing/transports/google-cloud.ts`](packages/signing/transports/google-cloud.ts)
+(see also [SIGNING.md](SIGNING.md)). For production deployments, provision an
+AATL-trusted document signing certificate (e.g., DigiCert or GlobalSign) backed
+by a Google Cloud HSM asymmetric key and configure:
+
+| Variable | Purpose |
+| --- | --- |
+| `NEXT_PRIVATE_SIGNING_TRANSPORT` | Set to `gcloud-hsm` in production (`local` for dev/staging only). |
+| `NEXT_PRIVATE_SIGNING_GCLOUD_HSM_KEY_PATH` | Full Cloud KMS cryptoKeyVersion resource path. |
+| `NEXT_PRIVATE_SIGNING_GCLOUD_HSM_CERT_CHAIN_CONTENTS` | Base64-encoded PEM certificate chain (preferred; or use `NEXT_PRIVATE_SIGNING_GCLOUD_HSM_CERT_CHAIN_FILE_PATH`, `NEXT_PRIVATE_SIGNING_GCLOUD_HSM_PUBLIC_CRT_FILE_CONTENTS`, `NEXT_PRIVATE_SIGNING_GCLOUD_HSM_PUBLIC_CRT_FILE_PATH`, or `NEXT_PRIVATE_SIGNING_GCLOUD_HSM_SECRET_MANAGER_CERT_PATH`). |
+| `GOOGLE_APPLICATION_CREDENTIALS` | Path to GCP service-account JSON key (optional: pair with base64 `NEXT_PRIVATE_SIGNING_GCLOUD_APPLICATION_CREDENTIALS_CONTENTS` for container/serverless envs). |
+| `NEXT_PRIVATE_SIGNING_TIMESTAMP_AUTHORITY` | Optional RFC 3161 Timestamp Authority URL for long-term trusted timestamps. |
 
 ## Troubleshooting
 
@@ -146,12 +189,13 @@ mail in Inbucket at http://localhost:9000 (SMTP on `localhost:2500`).
 ## Security
 
 Report vulnerabilities privately through
-[GitHub Security Advisories](https://github.com/hillmarkets/documenso/security/advisories/new)
+[GitHub Security Advisories](https://github.com/Oppulence-Engineering/documenso/security/advisories/new)
 rather than public issues. Issues in code inherited from upstream should also be
 reported to [Documenso](https://github.com/documenso/documenso/security/policy).
 
 ## License
 
 AGPL-3.0. Copyright of the upstream code remains with Documenso, Inc. and its
-contributors; changes in this fork are copyright Hill Technologies Inc. and released under
-the same license.
+contributors; changes inherited from the Hill fork are copyright Hill
+Technologies Inc.; Oppulence Engineering modifications are copyright Oppulence
+Engineering and released under the same AGPL-3.0 license.

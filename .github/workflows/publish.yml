@@ -1,7 +1,7 @@
 name: Publish Docker
 
 # Builds the production image and pushes it to GitHub Container Registry as
-# ghcr.io/hillmarkets/documenso. Runs on version tags (v1.2.3, v1.2.3-rc.1) or
+# ghcr.io/oppulence-engineering/documenso. Runs on version tags (v1.2.3, v1.2.3-rc.1) or
 # by hand for any ref.
 #
 # Differences from upstream: no Docker Hub, no WarpBuild runners, no telemetry
@@ -25,8 +25,9 @@ permissions:
   contents: read
   packages: write
 
+# GHCR requires lowercase repository names; compute dynamically per job.
 env:
-  IMAGE: ghcr.io/${{ github.repository }}
+  IMAGE_REGISTRY: ghcr.io
 
 jobs:
   build:
@@ -51,9 +52,10 @@ jobs:
           ref: ${{ inputs.ref || github.ref }}
           fetch-tags: true
 
-      - name: Resolve version
+      - name: Resolve image & version
         id: meta
         run: |
+          echo "IMAGE=${IMAGE_REGISTRY}/$(printf '%s' "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
           if [[ "${{ github.ref_type }}" == "tag" ]]; then
             version="${{ github.ref_name }}"
           else
@@ -104,6 +106,7 @@ jobs:
         env:
           VERSION: ${{ needs.build.outputs.version }}
         run: |
+          IMAGE="${IMAGE_REGISTRY}/$(printf '%s' "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
           sha="$(git rev-parse HEAD)"
           tags=("$VERSION" "$sha")
 
