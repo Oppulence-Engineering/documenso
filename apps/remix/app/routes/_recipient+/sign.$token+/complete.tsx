@@ -13,6 +13,7 @@ import { getUserByEmail } from '@documenso/lib/server-only/user/get-user-by-emai
 import { DocumentAccessAuth } from '@documenso/lib/types/document-auth';
 import { isDocumentCompleted } from '@documenso/lib/utils/document';
 import { extractDocumentAuthMethods } from '@documenso/lib/utils/document-auth';
+import { isRecipientExpired } from '@documenso/lib/utils/recipients';
 import { trpc } from '@documenso/trpc/react';
 import { DocumentShareButton } from '@documenso/ui/components/document/document-share-button';
 import { SigningCard3D } from '@documenso/ui/components/signing-card';
@@ -21,7 +22,7 @@ import { Badge } from '@documenso/ui/primitives/badge';
 import { Button } from '@documenso/ui/primitives/button';
 import { useLingui } from '@lingui/react';
 import { Trans } from '@lingui/react/macro';
-import { DocumentStatus, FieldType, RecipientRole } from '@prisma/client';
+import { DocumentStatus, FieldType, RecipientRole, SigningStatus } from '@prisma/client';
 import { CheckCircle2, Clock8, DownloadIcon, Loader2 } from 'lucide-react';
 import { Link } from 'react-router';
 import { match } from 'ts-pattern';
@@ -95,14 +96,21 @@ export async function loader({ params, request }: Route.LoaderArgs) {
           method === DocumentAccessAuth.TWO_FACTOR_AUTH || method === DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH,
       );
 
+    const isTerminalRecipient =
+      document.status !== DocumentStatus.PENDING ||
+      recipient.signingStatus !== SigningStatus.NOT_SIGNED ||
+      isRecipientExpired(recipient);
+
     return {
       isDocumentAccessValid: false,
       requiresAccess2FA,
       // Terminal pages fall back to email OTP for EXTERNAL_TWO_FACTOR_AUTH since
       // external 2FA webhooks only issue codes for active pending recipients.
-      requiredAccessAuth: derivedRecipientAccessAuth.map((method) =>
-        method === DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH ? DocumentAccessAuth.TWO_FACTOR_AUTH : method,
-      ),
+      requiredAccessAuth: isTerminalRecipient
+        ? derivedRecipientAccessAuth.map((method) =>
+            method === DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH ? DocumentAccessAuth.TWO_FACTOR_AUTH : method,
+          )
+        : derivedRecipientAccessAuth,
       token,
       recipientEmail: recipient.email,
       branding,

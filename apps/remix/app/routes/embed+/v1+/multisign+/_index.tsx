@@ -11,10 +11,11 @@ import { ZSignDocumentEmbedDataSchema } from '@documenso/lib/types/embed-documen
 import { isTspEnvelope } from '@documenso/lib/types/signature-level';
 import { fireAndForget } from '@documenso/lib/universal/fire-and-forget';
 import { extractDocumentAuthMethods } from '@documenso/lib/utils/document-auth';
+import { isRecipientExpired } from '@documenso/lib/utils/recipients';
 import { prisma } from '@documenso/prisma';
 import { Alert, AlertDescription } from '@documenso/ui/primitives/alert';
 import { Trans } from '@lingui/react/macro';
-import { SigningStatus } from '@prisma/client';
+import { DocumentStatus, SigningStatus } from '@prisma/client';
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { useRevalidator } from 'react-router';
 
@@ -70,6 +71,7 @@ export async function loader({ request }: Route.LoaderArgs) {
               id: recipient.envelopeId,
             },
             select: {
+              status: true,
               authOptions: true,
             },
           });
@@ -79,7 +81,18 @@ export async function loader({ request }: Route.LoaderArgs) {
             recipientAuth: recipient.authOptions,
           });
 
-          const requires2FA = derivedRecipientAccessAuth.some(
+          const isTerminalRecipient =
+            envelopeMeta?.status !== DocumentStatus.PENDING ||
+            recipient.signingStatus !== SigningStatus.NOT_SIGNED ||
+            isRecipientExpired(recipient);
+
+          const effectiveAccessAuth = isTerminalRecipient
+            ? derivedRecipientAccessAuth.map((method) =>
+                method === DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH ? DocumentAccessAuth.TWO_FACTOR_AUTH : method,
+              )
+            : derivedRecipientAccessAuth;
+
+          const requires2FA = effectiveAccessAuth.some(
             (method) =>
               method === DocumentAccessAuth.TWO_FACTOR_AUTH || method === DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH,
           );
@@ -88,7 +101,7 @@ export async function loader({ request }: Route.LoaderArgs) {
             gate = {
               token,
               email: recipient.email,
-              requiredAccessAuth: derivedRecipientAccessAuth,
+              requiredAccessAuth: effectiveAccessAuth,
             };
             return null;
           }

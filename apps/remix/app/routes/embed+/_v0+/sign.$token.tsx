@@ -22,7 +22,7 @@ import { isDocumentCompleted } from '@documenso/lib/utils/document';
 import { extractDocumentAuthMethods } from '@documenso/lib/utils/document-auth';
 import { isRecipientExpired } from '@documenso/lib/utils/recipients';
 import { prisma } from '@documenso/prisma';
-import { DocumentStatus, RecipientRole, SigningStatus } from '@prisma/client';
+import { DocumentStatus, EnvelopeType, RecipientRole, SigningStatus } from '@prisma/client';
 import { data } from 'react-router';
 import { match } from 'ts-pattern';
 
@@ -269,33 +269,40 @@ async function handleV2Loader({ params, request }: Route.LoaderArgs) {
   const recipientLookup = await prisma.recipient.findFirst({
     where: {
       token,
+      envelope: {
+        type: EnvelopeType.DOCUMENT,
+        status: {
+          not: DocumentStatus.DRAFT,
+        },
+      },
     },
     select: {
       id: true,
       envelopeId: true,
+      signingStatus: true,
+      expiresAt: true,
+      envelope: {
+        select: {
+          teamId: true,
+          status: true,
+        },
+      },
     },
   });
 
-  const isRecipientsTurnBeforeAuth = await getIsRecipientsTurnToSign({ token });
+  if (!recipientLookup) {
+    throw new Response('Not Found', { status: 404 });
+  }
 
-  if (!isRecipientsTurnBeforeAuth) {
-    const waitingTeam = recipientLookup
-      ? await prisma.envelope.findUnique({
-          where: {
-            id: recipientLookup.envelopeId,
-          },
-          select: {
-            teamId: true,
-          },
-        })
-      : null;
+  const [preAuthOrgClaim, preAuthEmbedAllowedOrigins] = await Promise.all([
+    getOrganisationClaimByTeamId({ teamId: recipientLookup.envelope.teamId }),
+    getEmbedAllowedOriginsForTeamId(recipientLookup.envelope.teamId),
+  ]);
 
-    const waitingAllowedOrigins = waitingTeam ? await getEmbedAllowedOriginsForTeamId(waitingTeam.teamId) : [];
-
+  if (IS_BILLING_ENABLED() && !preAuthOrgClaim.flags.embedSigning) {
     throw data(
       {
-        type: 'embed-waiting-for-turn',
-        embedAllowedOrigins: waitingAllowedOrigins,
+        type: 'embed-paywall',
       },
       {
         status: 403,
@@ -303,13 +310,40 @@ async function handleV2Loader({ params, request }: Route.LoaderArgs) {
     );
   }
 
-  const hasVerifiedAccess2FASession = recipientLookup
-    ? verifyRecipientOtpSessionCookie({
-        cookieHeader: request.headers.get('cookie'),
-        envelopeId: recipientLookup.envelopeId,
-        recipientId: recipientLookup.id,
-      })
-    : false;
+  const hasRecipientActioned =
+    recipientLookup.signingStatus === SigningStatus.SIGNED || recipientLookup.signingStatus === SigningStatus.REJECTED;
+
+  if (!hasRecipientActioned && isRecipientExpired(recipientLookup)) {
+    throw data(
+      {
+        type: 'embed-recipient-expired',
+        embedAllowedOrigins: preAuthEmbedAllowedOrigins,
+      },
+      {
+        status: 403,
+      },
+    );
+  }
+
+  const isRecipientsTurnBeforeAuth = hasRecipientActioned || (await getIsRecipientsTurnToSign({ token }));
+
+  if (!isRecipientsTurnBeforeAuth) {
+    throw data(
+      {
+        type: 'embed-waiting-for-turn',
+        embedAllowedOrigins: preAuthEmbedAllowedOrigins,
+      },
+      {
+        status: 403,
+      },
+    );
+  }
+
+  const hasVerifiedAccess2FASession = verifyRecipientOtpSessionCookie({
+    cookieHeader: request.headers.get('cookie'),
+    envelopeId: recipientLookup.envelopeId,
+    recipientId: recipientLookup.id,
+  });
 
   const envelopeForSigning = await getEnvelopeForRecipientSigning({
     token,
@@ -499,10 +533,17 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
     throw new Response('Not Found', { status: 404 });
   }
 
-  // Not efficient but works for now until we remove v1.
+  // Only active (non-draft) document recipients may enter embedded signing;
+  // template and unsent draft tokens must 404 before any sequential turn check.
   const foundRecipient = await prisma.recipient.findFirst({
     where: {
       token,
+      envelope: {
+        type: EnvelopeType.DOCUMENT,
+        status: {
+          not: DocumentStatus.DRAFT,
+        },
+      },
     },
     select: {
       envelope: {

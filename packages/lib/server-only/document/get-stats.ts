@@ -167,7 +167,13 @@ export const getStats = async ({ userId, teamId, period, search = '', folderId, 
     const branches = [eb.and([eb('Envelope.teamId', '=', team.id), eb('Envelope.deletedAt', 'is', null)])];
 
     if (teamEmail) {
-      branches.push(eb.and([senderEmailIs(eb, teamEmail), eb('Envelope.deletedAt', 'is', null)]));
+      branches.push(
+        eb.and([
+          eb('Envelope.teamId', '=', team.id),
+          senderEmailIs(eb, teamEmail),
+          eb('Envelope.deletedAt', 'is', null),
+        ]),
+      );
       branches.push(recipientExists(eb, teamEmail, (reb) => reb('Recipient.documentDeletedAt', 'is', null)));
     }
 
@@ -183,7 +189,7 @@ export const getStats = async ({ userId, teamId, period, search = '', folderId, 
       const accessBranches = [eb('Envelope.teamId', '=', team.id)];
 
       if (teamEmail) {
-        accessBranches.push(senderEmailIs(eb, teamEmail));
+        accessBranches.push(eb.and([eb('Envelope.teamId', '=', team.id), senderEmailIs(eb, teamEmail)]));
       }
 
       return eb.and([teamDeletedFilter(eb), visibilityFilter(eb), eb.or(accessBranches)]);
@@ -196,7 +202,7 @@ export const getStats = async ({ userId, teamId, period, search = '', folderId, 
       const accessBranches = [eb('Envelope.teamId', '=', team.id)];
 
       if (teamEmail) {
-        accessBranches.push(senderEmailIs(eb, teamEmail));
+        accessBranches.push(eb.and([eb('Envelope.teamId', '=', team.id), senderEmailIs(eb, teamEmail)]));
         accessBranches.push(
           recipientExists(eb, teamEmail, (reb) =>
             reb.and([
@@ -217,7 +223,7 @@ export const getStats = async ({ userId, teamId, period, search = '', folderId, 
       const accessBranches = [eb('Envelope.teamId', '=', team.id)];
 
       if (teamEmail) {
-        accessBranches.push(senderEmailIs(eb, teamEmail));
+        accessBranches.push(eb.and([eb('Envelope.teamId', '=', team.id), senderEmailIs(eb, teamEmail)]));
         accessBranches.push(recipientExists(eb, teamEmail));
       }
 
@@ -231,7 +237,7 @@ export const getStats = async ({ userId, teamId, period, search = '', folderId, 
       const accessBranches = [eb('Envelope.teamId', '=', team.id)];
 
       if (teamEmail) {
-        accessBranches.push(senderEmailIs(eb, teamEmail));
+        accessBranches.push(eb.and([eb('Envelope.teamId', '=', team.id), senderEmailIs(eb, teamEmail)]));
         accessBranches.push(
           recipientExists(eb, teamEmail, (reb) => reb('Recipient.signingStatus', '=', sql.lit(SigningStatus.REJECTED))),
         );
@@ -247,7 +253,7 @@ export const getStats = async ({ userId, teamId, period, search = '', folderId, 
       const accessBranches = [eb('Envelope.teamId', '=', team.id)];
 
       if (teamEmail) {
-        accessBranches.push(senderEmailIs(eb, teamEmail));
+        accessBranches.push(eb.and([eb('Envelope.teamId', '=', team.id), senderEmailIs(eb, teamEmail)]));
         accessBranches.push(recipientExists(eb, teamEmail));
       }
 
@@ -260,7 +266,7 @@ export const getStats = async ({ userId, teamId, period, search = '', folderId, 
     const accessBranches = [eb('Envelope.teamId', '=', team.id)];
 
     if (teamEmail) {
-      accessBranches.push(senderEmailIs(eb, teamEmail));
+      accessBranches.push(eb.and([eb('Envelope.teamId', '=', team.id), senderEmailIs(eb, teamEmail)]));
       accessBranches.push(recipientExists(eb, teamEmail));
     }
 

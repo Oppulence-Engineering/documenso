@@ -8,10 +8,11 @@ import { getFieldsForToken } from '@documenso/lib/server-only/field/get-fields-f
 import { getRecipientByToken } from '@documenso/lib/server-only/recipient/get-recipient-by-token';
 import { DocumentAccessAuth } from '@documenso/lib/types/document-auth';
 import { extractDocumentAuthMethods } from '@documenso/lib/utils/document-auth';
+import { isRecipientExpired } from '@documenso/lib/utils/recipients';
 import { Badge } from '@documenso/ui/primitives/badge';
 import { Button } from '@documenso/ui/primitives/button';
 import { Trans } from '@lingui/react/macro';
-import { FieldType } from '@prisma/client';
+import { DocumentStatus, FieldType, SigningStatus } from '@prisma/client';
 import { XCircle } from 'lucide-react';
 import { Link } from 'react-router';
 
@@ -97,13 +98,20 @@ export async function loader({ params, request }: Route.LoaderArgs) {
         method === DocumentAccessAuth.TWO_FACTOR_AUTH || method === DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH,
     );
 
+  const isTerminalRecipient =
+    document.status !== DocumentStatus.PENDING ||
+    recipient.signingStatus !== SigningStatus.NOT_SIGNED ||
+    isRecipientExpired(recipient);
+
   // Don't leak data if access is denied.
   return {
     isDocumentAccessValid: false,
     requiresAccess2FA,
-    requiredAccessAuth: derivedRecipientAccessAuth.map((method) =>
-      method === DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH ? DocumentAccessAuth.TWO_FACTOR_AUTH : method,
-    ),
+    requiredAccessAuth: isTerminalRecipient
+      ? derivedRecipientAccessAuth.map((method) =>
+          method === DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH ? DocumentAccessAuth.TWO_FACTOR_AUTH : method,
+        )
+      : derivedRecipientAccessAuth,
     token,
     recipientEmail: recipient.email,
     branding,

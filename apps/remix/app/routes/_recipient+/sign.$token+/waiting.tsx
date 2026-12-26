@@ -47,7 +47,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     requireAccessAuth: false,
   }).catch(() => null);
 
-  if (!document) {
+  if (!document || document.status === DocumentStatus.DRAFT) {
     throw new Response('Not Found', { status: 404 });
   }
 
