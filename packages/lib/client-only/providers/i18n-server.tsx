@@ -1,8 +1,9 @@
 import type { I18n, Messages } from '@lingui/core';
 import { setupI18n } from '@lingui/core';
 
-import { APP_I18N_OPTIONS, isValidLanguageCode, SUPPORTED_LANGUAGE_CODES } from '../../constants/i18n';
+import { APP_I18N_OPTIONS, SUPPORTED_LANGUAGE_CODES } from '../../constants/i18n';
 import { env } from '../../utils/env';
+import { resolveSupportedLanguage } from '../../utils/i18n';
 import { remember } from '../../utils/remember';
 
 type SupportedLanguages = (typeof SUPPORTED_LANGUAGE_CODES)[number];
@@ -55,10 +56,7 @@ export const allI18nInstances = remember('i18n.allI18nInstances', async () => {
 // eslint-disable-next-line @typescript-eslint/ban-types
 export const getI18nInstance = async (lang?: SupportedLanguages | (string & {})) => {
   const instances = await allI18nInstances;
+  const resolved = resolveSupportedLanguage(lang);
 
-  if (!isValidLanguageCode(lang)) {
-    return instances[APP_I18N_OPTIONS.sourceLang];
-  }
-
-  return instances[lang] ?? instances[APP_I18N_OPTIONS.sourceLang];
+  return instances[resolved] ?? instances[APP_I18N_OPTIONS.sourceLang];
 };

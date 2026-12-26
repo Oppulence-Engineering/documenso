@@ -41,6 +41,7 @@ export type DocumentSigningCompleteDialogProps = {
    * since V1 and V2 envelopes have different rules.
    */
   isComplete: boolean;
+  remainingRequiredCount?: number;
   fieldsValidated: () => void | Promise<void>;
   onSignatureComplete: (
     nextSigner?: { name: string; email: string },
@@ -87,6 +88,7 @@ export const DocumentSigningCompleteDialog = ({
   isSubmitting,
   documentTitle,
   isComplete,
+  remainingRequiredCount,
   fieldsValidated,
   onSignatureComplete,
   recipient,
@@ -238,7 +240,7 @@ export const DocumentSigningCompleteDialog = ({
     <Dialog open={showDialog} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
         <Button
-          className="w-full"
+          className="min-h-11 w-full min-w-11"
           type="button"
           size={buttonSize}
           onClick={fieldsValidated}
@@ -246,7 +248,13 @@ export const DocumentSigningCompleteDialog = ({
           disabled={disabled}
         >
           {match({ isComplete, role: recipient.role })
-            .with({ isComplete: false }, () => <Trans>Next Field</Trans>)
+            .with({ isComplete: false }, () =>
+              remainingRequiredCount && remainingRequiredCount > 0 ? (
+                <Trans>Next Required Field ({remainingRequiredCount} left)</Trans>
+              ) : (
+                <Trans>Next Field</Trans>
+              ),
+            )
             .with({ isComplete: true, role: RecipientRole.APPROVER }, () => <Trans>Approve</Trans>)
             .with({ isComplete: true, role: RecipientRole.VIEWER }, () => <Trans>Mark as viewed</Trans>)
             .with({ isComplete: true }, () => <Trans>Complete</Trans>)

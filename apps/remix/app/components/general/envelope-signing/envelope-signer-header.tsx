@@ -100,7 +100,7 @@ const MobileDropdownMenu = () => {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="sm">
+        <Button variant="outline" className="min-h-11 min-w-11 px-3">
           <Trans>Actions</Trans>
         </Button>
       </DropdownMenuTrigger>

@@ -83,7 +83,7 @@ export function TabsTrigger({ value, icon, children, className, ...props }: Tabs
       data-state={isSelected ? 'active' : 'inactive'}
       onClick={() => onValueChange(value)}
       className={cn(
-        'relative flex items-center px-4 py-3 font-medium text-sm transition-all',
+        'relative flex min-h-11 min-w-11 items-center px-4 py-3 font-medium text-sm transition-all',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
         isSelected ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
         className,

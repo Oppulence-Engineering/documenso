@@ -318,8 +318,9 @@ export const DocumentSigningPageViewV1 = ({
                   .with({ isExpanded: true }, () => (
                     <Button
                       variant="outline"
-                      className="h-8 w-8 bg-background p-0 md:hidden dark:bg-foreground"
+                      className="min-h-11 min-w-11 bg-background p-0 md:hidden dark:bg-foreground"
                       onClick={() => setIsExpanded(false)}
+                      aria-label="Collapse"
                     >
                       <LucideChevronDown className="h-5 w-5 text-muted-foreground dark:text-background" />
                     </Button>
@@ -327,8 +328,9 @@ export const DocumentSigningPageViewV1 = ({
                   .otherwise(() => (
                     <Button
                       variant="outline"
-                      className="h-8 w-8 bg-background p-0 md:hidden dark:bg-foreground"
+                      className="min-h-11 min-w-11 bg-background p-0 md:hidden dark:bg-foreground"
                       onClick={() => setIsExpanded(true)}
+                      aria-label="Expand"
                     >
                       <LucideChevronUp className="h-5 w-5 text-muted-foreground dark:text-background" />
                     </Button>

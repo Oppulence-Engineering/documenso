@@ -5,41 +5,35 @@ import type { MacroMessageDescriptor } from '@lingui/core/macro';
 import type { I18nLocaleData, SupportedLanguageCodes } from '../constants/i18n';
 import { APP_I18N_OPTIONS } from '../constants/i18n';
 import { env } from './env';
+import { resolveSupportedLanguage, resolveSupportedLanguageOrNull } from './locale-resolver';
+
+export { resolveSupportedLanguage, resolveSupportedLanguageOrNull };
 
 export async function getTranslations(locale: string) {
+  const resolvedLocale = resolveSupportedLanguage(locale);
   const extension = env('NODE_ENV') === 'development' ? 'po' : 'mjs';
 
-  const { messages } = await import(`../translations/${locale}/web.${extension}`);
+  const { messages } = await import(`../translations/${resolvedLocale}/web.${extension}`);
 
   return messages;
 }
 
 export async function dynamicActivate(locale: string) {
-  const messages = await getTranslations(locale);
+  const resolvedLocale = resolveSupportedLanguage(locale);
+  const messages = await getTranslations(resolvedLocale);
 
-  i18n.loadAndActivate({ locale, messages });
+  i18n.loadAndActivate({
+    locale: resolvedLocale,
+    messages,
+  });
 }
-
-const parseLanguageFromLocale = (locale: string): SupportedLanguageCodes | null => {
-  const [language, _country] = locale.split('-');
-
-  const foundSupportedLanguage = APP_I18N_OPTIONS.supportedLangs.find(
-    (lang): lang is SupportedLanguageCodes => lang === language,
-  );
-
-  if (!foundSupportedLanguage) {
-    return null;
-  }
-
-  return foundSupportedLanguage;
-};
 
 type ExtractLocaleDataOptions = {
   headers: Headers;
 };
 
 /**
- * Extract the supported language from the header.
+ * Extract the supported language from the Accept-Language header.
  *
  * Will return the default fallback language if not found.
  */
@@ -47,7 +41,7 @@ export const extractLocaleData = ({ headers }: ExtractLocaleDataOptions): I18nLo
   const headerLocales = (headers.get('accept-language') ?? '').split(',');
 
   const unknownLanguages = headerLocales
-    .map((locale) => parseLanguageFromLocale(locale))
+    .map((locale) => resolveSupportedLanguageOrNull(locale))
     .filter((value): value is SupportedLanguageCodes => value !== null);
 
   // Filter out locales that are not valid.

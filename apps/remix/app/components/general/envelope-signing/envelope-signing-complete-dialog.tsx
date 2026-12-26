@@ -252,12 +252,13 @@ export const EnvelopeSignerCompleteDialog = () => {
       onSignatureComplete={isDirectTemplate ? handleDirectTemplateCompleteClick : handleOnCompleteClick}
       documentTitle={envelope.title}
       isComplete={pendingRecipientSigningItems.length === 0}
+      remainingRequiredCount={pendingRecipientSigningItems.length}
       fieldsValidated={handleOnNextFieldClick}
       recipient={recipient}
       allowDictateNextSigner={Boolean(nextRecipient && envelope.documentMeta.allowDictateNextSigner)}
       disableNameInput={!isDirectTemplate && recipient.name !== ''}
       defaultNextSigner={nextRecipient ? { name: nextRecipient.name, email: nextRecipient.email } : undefined}
-      buttonSize="sm"
+      buttonSize="lg"
       position="center"
     />
   );

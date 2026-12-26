@@ -128,7 +128,9 @@ export const DocumentSigningFieldContainer = ({
 
       {type === 'Checkbox' && field.inserted && !loading && !readOnlyField && (
         <button
-          className="absolute -bottom-10 flex items-center justify-evenly rounded-md border bg-gray-900 opacity-0 group-hover:opacity-100"
+          type="button"
+          aria-label="Clear checkbox"
+          className="absolute -bottom-12 flex min-h-11 min-w-11 items-center justify-center rounded-md border bg-gray-900 opacity-0 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100"
           onClick={() => void onClearCheckBoxValues(type)}
         >
           <span className="rounded-md p-1 text-gray-400 transition-colors hover:bg-white/10 hover:text-gray-100">
