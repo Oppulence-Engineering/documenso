@@ -1,4 +1,4 @@
-import { createHash, X509Certificate } from 'node:crypto';
+import { createHash, randomBytes, scryptSync, X509Certificate } from 'node:crypto';
 import {
   getGoogleCloudConfigFingerprint,
   loadGoogleCloudCertificates,
@@ -32,6 +32,25 @@ const certStatusCache = new Map<
   string,
   { fingerprint: string; status: SigningCertificateStatus; cachedAtMs: number }
 >();
+const certEnvFingerprintSalt = randomBytes(16);
+const certEnvFingerprintCache = new Map<string, { value: string; digest: string }>();
+
+const fingerprintSecretEnv = (key: string, value?: string): string => {
+  if (!value) {
+    return '';
+  }
+
+  const cached = certEnvFingerprintCache.get(key);
+
+  if (cached && cached.value === value) {
+    return cached.digest;
+  }
+
+  const digest = scryptSync(value, certEnvFingerprintSalt, 32).toString('hex');
+  certEnvFingerprintCache.set(key, { value, digest });
+
+  return digest;
+};
 
 export const clearCertificateStatusCache = (): void => {
   certStatusCache.clear();
@@ -115,12 +134,11 @@ export const getCertificateStatus = async (options?: {
       ? getGoogleCloudConfigFingerprint(slot)
       : [
           env('NEXT_PRIVATE_SIGNING_LOCAL_FILE_PATH') ?? '',
-          createHash('sha256')
-            .update(env('NEXT_PRIVATE_SIGNING_LOCAL_FILE_CONTENTS') ?? '', 'utf8')
-            .digest('hex'),
-          createHash('sha256')
-            .update(env('NEXT_PRIVATE_SIGNING_PASSPHRASE') ?? '', 'utf8')
-            .digest('hex'),
+          fingerprintSecretEnv(
+            'NEXT_PRIVATE_SIGNING_LOCAL_FILE_CONTENTS',
+            env('NEXT_PRIVATE_SIGNING_LOCAL_FILE_CONTENTS'),
+          ),
+          fingerprintSecretEnv('NEXT_PRIVATE_SIGNING_PASSPHRASE', env('NEXT_PRIVATE_SIGNING_PASSPHRASE')),
         ].join(':');
   const cacheKey = `${transport}:${slot}`;
   const useCache = !options?.bypassCache && !options?.now;

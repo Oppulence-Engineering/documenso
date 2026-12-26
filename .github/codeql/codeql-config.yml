@@ -1,0 +1,8 @@
+name: 'CodeQL Config'
+
+paths-ignore:
+  - '**/build/**'
+  - '**/dist/**'
+  - '**/.react-router/**'
+  - '**/node_modules/**'
+  - '**/coverage/**'

@@ -8,7 +8,7 @@ import * as timeConstants from '../../constants/time';
 import { AppError, AppErrorCode } from '../../errors/app-error';
 import { alphaid } from '../../universal/id';
 import { buildTeamWhereQuery } from '../../utils/teams';
-import { hashString } from '../auth/hash';
+import { hashApiToken } from '../auth/hash';
 
 type TimeConstants = typeof timeConstants & {
   [key: string]: number | Duration;
@@ -24,7 +24,7 @@ type CreateApiTokenInput = {
 export const createApiToken = async ({ userId, teamId, tokenName, expiresIn }: CreateApiTokenInput) => {
   const apiToken = `api_${alphaid(16)}`;
 
-  const hashedToken = hashString(apiToken);
+  const hashedToken = await hashApiToken(apiToken);
 
   const timeConstantsRecords: TimeConstants = timeConstants;
 

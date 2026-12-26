@@ -8,7 +8,7 @@ import * as timeConstants from '../../constants/time';
 import { AppError, AppErrorCode } from '../../errors/app-error';
 import { alphaid } from '../../universal/id';
 import { buildOrganisationWhereQuery } from '../../utils/organisations';
-import { hashString } from '../auth/hash';
+import { hashApiToken } from '../auth/hash';
 
 type TimeConstants = typeof timeConstants & {
   [key: string]: number | Duration;
@@ -19,10 +19,10 @@ const timeConstantsRecords: TimeConstants = timeConstants;
 const expiresAt = (expiresIn: string | null) =>
   expiresIn ? DateTime.now().plus(timeConstantsRecords[expiresIn]).toJSDate() : null;
 
-const mintToken = () => {
+const mintToken = async () => {
   const token = `api_${alphaid(16)}`;
 
-  return { token, hashedToken: hashString(token) };
+  return { token, hashedToken: await hashApiToken(token) };
 };
 
 export type CreateOrganisationApiTokenOptions = {
@@ -52,7 +52,7 @@ export const createOrganisationApiToken = async ({
     });
   }
 
-  const { token, hashedToken } = mintToken();
+  const { token, hashedToken } = await mintToken();
 
   const storedToken = await prisma.apiToken.create({
     data: {
@@ -82,7 +82,7 @@ export type CreateInstanceApiTokenOptions = {
 };
 
 export const createInstanceApiToken = async ({ userId, tokenName, expiresIn }: CreateInstanceApiTokenOptions) => {
-  const { token, hashedToken } = mintToken();
+  const { token, hashedToken } = await mintToken();
 
   const storedToken = await prisma.apiToken.create({
     data: {
