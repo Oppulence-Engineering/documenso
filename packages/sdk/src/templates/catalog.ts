@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { escapeTypstContent, formatMinorUnitsDisplay } from './escape';
 
-export type ContractTemplateId = 'msa' | 'nda' | 'sow' | 'order-form' | 'w9-ach';
+export type ContractTemplateId = 'msa' | 'nda' | 'sow' | 'order-form' | 'w9-ach' | 'proposal';
 
 export type NormalizedFieldBbox = {
   /** Normalized horizontal origin in [0..1] (0 = left edge, 1 = right edge). */
@@ -145,12 +145,46 @@ export const ZW9AchTemplateInputSchema = z.object({
 
 export type W9AchTemplateInput = z.infer<typeof ZW9AchTemplateInputSchema>;
 
+export const ZProposalTimelineItemSchema = z.object({
+  phase: z.string().min(1).max(120),
+  description: z.string().min(1).max(400),
+  targetDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+});
+
+export const ZProposalTemplateInputSchema = z.object({
+  provider: ZPartySchema,
+  prospect: ZPartySchema,
+  proposalNumber: z.string().min(1).max(64),
+  proposalTitle: z.string().min(1).max(200),
+  executiveSummary: z.string().min(1).max(2000),
+  effectiveDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  validUntilDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  currency: z
+    .string()
+    .regex(/^[A-Z]{3}$/)
+    .default('USD'),
+  billingFrequency: z.enum(['one_time', 'monthly', 'quarterly', 'annual']).default('annual'),
+  discountPercent: z.number().min(0).max(100).default(0),
+  scopeHighlights: z.array(z.string().min(1).max(400)).min(1).max(25),
+  timeline: z.array(ZProposalTimelineItemSchema).max(25).default([]),
+  packages: z.array(ZOrderFormLineItemSchema).min(1).max(100),
+  paymentScheduleSummary: z.string().min(1).max(1000).default('Net 30 upon proposal acceptance.'),
+  legalTermsSummary: z
+    .string()
+    .min(1)
+    .max(2000)
+    .default('Subject to Provider Master Services Agreement and standard commercial terms.'),
+});
+
+export type ProposalTemplateInput = z.infer<typeof ZProposalTemplateInputSchema>;
+
 export type ContractTemplateInputMap = {
   msa: MsaTemplateInput;
   nda: NdaTemplateInput;
   sow: SowTemplateInput;
   'order-form': OrderFormTemplateInput;
   'w9-ach': W9AchTemplateInput;
+  proposal: ProposalTemplateInput;
 };
 
 const TYPST_BASE_HEADER = `#set page(paper: "us-letter", margin: (x: 0.85in, y: 0.8in))
@@ -788,9 +822,235 @@ Signature & Certification Date
   };
 };
 
+const renderProposalTemplate = (rawInput: ProposalTemplateInput): RenderedContractTemplate => {
+  const input = ZProposalTemplateInputSchema.parse(rawInput);
+
+  const scopeBullets = input.scopeHighlights.map((item) => `- ${escapeTypstContent(item)}`).join('\n');
+
+  const timelineSection =
+    input.timeline.length > 0
+      ? `== Implementation Timeline
+#table(
+  columns: (1.2fr, 2.5fr, 0.9fr),
+  [*Phase*], [*Deliverable*], [*Target Date*],
+${input.timeline
+  .map(
+    (step) =>
+      `  [${escapeTypstContent(step.phase)}], [${escapeTypstContent(step.description)}], [${escapeTypstContent(step.targetDate)}],`,
+  )
+  .join('\n')}
+)
+`
+      : '';
+
+  const packageRows = input.packages
+    .map(
+      (pkg) =>
+        `  [${escapeTypstContent(pkg.label)}], [${pkg.defaultQty}], [${escapeTypstContent(formatMinorUnitsDisplay(pkg.unitAmountMinor, input.currency))}], [${(pkg.taxRateBps / 100).toFixed(2)}\\%],`,
+    )
+    .join('\n');
+
+  const typstSource = `${TYPST_BASE_HEADER}
+= Commercial Proposal: ${escapeTypstContent(input.proposalTitle)}
+
+*Proposal Number:* ${escapeTypstContent(input.proposalNumber)} \\
+*Prepared For:* ${escapeTypstContent(input.prospect.legalName)} (${escapeTypstContent(input.prospect.address)}) \\
+*Prepared By:* ${escapeTypstContent(input.provider.legalName)} \\
+*Proposal Date:* ${escapeTypstContent(input.effectiveDate)} | *Valid Until:* ${escapeTypstContent(input.validUntilDate)}
+
+== 1. Executive Summary
+${escapeTypstContent(input.executiveSummary)}
+
+== 2. Proposed Scope
+${scopeBullets}
+
+${timelineSection}
+== 3. Interactive Pricing & Package Selection
+Select optional packages and adjust quantities directly in the signing workspace. Subtotals, discounts, taxes, and grand totals are recomputed authoritatively on the server prior to cryptographic sealing.
+
+#table(
+  columns: (2.2fr, 0.7fr, 1.1fr, 0.8fr),
+  [*Package / Add-On*], [*Default Qty*], [*Unit Price*], [*Tax*],
+${packageRows}
+)
+
+*Billing Frequency:* ${escapeTypstContent(input.billingFrequency)} | *Discount:* ${input.discountPercent}\\%
+
+== 4. Payment Schedule & Commercial Terms
+*Payment Schedule:* ${escapeTypstContent(input.paymentScheduleSummary)} \\
+*Legal Terms:* ${escapeTypstContent(input.legalTermsSummary)}
+
+#v(24pt)
+#grid(
+  columns: (1fr, 1fr),
+  gutter: 24pt,
+  [*${escapeTypstContent(input.provider.legalName)}*\\ ${escapeTypstContent(input.provider.signerName)}\\ #v(48pt) Date:],
+  [*${escapeTypstContent(input.prospect.legalName)}*\\ ${escapeTypstContent(input.prospect.signerName)}\\ #v(48pt) Date:],
+)
+`;
+
+  const fields: ContractTemplateFieldSpec[] = [
+    {
+      externalId: 'proposal.valid_until_date',
+      recipientRole: 'counterparty',
+      type: 'TEXT',
+      page: 1,
+      bbox: { x: 0.62, y: 0.16, w: 0.24, h: 0.035 },
+      required: true,
+      label: 'Proposal Expiration Date',
+      fieldMeta: {
+        typedField: {
+          kind: 'iso_date',
+        },
+        readOnly: true,
+        text: input.validUntilDate,
+      },
+    },
+    {
+      externalId: 'proposal.packages',
+      recipientRole: 'counterparty',
+      type: 'TEXT',
+      page: 1,
+      bbox: { x: 0.08, y: 0.4, w: 0.84, h: 0.18 },
+      required: true,
+      label: 'Selectable Packages & Add-Ons',
+      fieldMeta: {
+        lineItemTable: {
+          currency: input.currency,
+          rows: input.packages.map((item) => ({
+            itemKey: item.itemKey,
+            label: item.label,
+            unitAmountMinor: item.unitAmountMinor,
+            currency: input.currency,
+            selectable: item.selectable,
+            selectedDefault: item.selectedDefault,
+            quantityEditable: item.quantityEditable,
+            defaultQty: item.defaultQty,
+            minQty: item.minQty,
+            maxQty: item.maxQty,
+            taxRateBps: item.taxRateBps,
+          })),
+        },
+      },
+    },
+    {
+      externalId: 'proposal.discount_percent',
+      recipientRole: 'counterparty',
+      type: 'TEXT',
+      page: 1,
+      bbox: { x: 0.08, y: 0.6, w: 0.2, h: 0.035 },
+      required: true,
+      label: 'Discount Percentage',
+      fieldMeta: {
+        typedField: {
+          kind: 'percentage',
+        },
+        readOnly: true,
+        text: String(input.discountPercent),
+      },
+    },
+    {
+      externalId: 'proposal.billing_contact_email',
+      recipientRole: 'counterparty',
+      type: 'TEXT',
+      page: 1,
+      bbox: { x: 0.3, y: 0.6, w: 0.26, h: 0.035 },
+      required: true,
+      label: 'Billing Contact Email',
+    },
+    {
+      externalId: 'proposal.purchase_order_number',
+      recipientRole: 'counterparty',
+      type: 'TEXT',
+      page: 1,
+      bbox: { x: 0.58, y: 0.6, w: 0.16, h: 0.035 },
+      required: false,
+      label: 'PO Number (Optional)',
+    },
+    {
+      externalId: 'proposal.net_total_minor',
+      recipientRole: 'counterparty',
+      type: 'TEXT',
+      page: 1,
+      bbox: { x: 0.76, y: 0.6, w: 0.16, h: 0.035 },
+      required: true,
+      label: 'Computed Proposal Net Total',
+      fieldMeta: {
+        formula: {
+          expression: 'round(proposal_packages * (1 - proposal_discount_percent / 100))',
+          currency: input.currency,
+        },
+        readOnly: true,
+      },
+    },
+    {
+      externalId: 'proposal.provider_signature',
+      recipientRole: 'provider',
+      type: 'SIGNATURE',
+      page: 1,
+      bbox: { x: 0.1, y: 0.74, w: 0.34, h: 0.07 },
+      required: true,
+      label: 'Provider Signature',
+    },
+    {
+      externalId: 'proposal.provider_signed_date',
+      recipientRole: 'provider',
+      type: 'DATE',
+      page: 1,
+      bbox: { x: 0.1, y: 0.83, w: 0.24, h: 0.035 },
+      required: true,
+      label: 'Provider Signed Date',
+    },
+    {
+      externalId: 'proposal.prospect_signature',
+      recipientRole: 'counterparty',
+      type: 'SIGNATURE',
+      page: 1,
+      bbox: { x: 0.54, y: 0.74, w: 0.34, h: 0.07 },
+      required: true,
+      label: 'Customer Acceptance Signature',
+    },
+    {
+      externalId: 'proposal.prospect_signed_date',
+      recipientRole: 'counterparty',
+      type: 'DATE',
+      page: 1,
+      bbox: { x: 0.54, y: 0.83, w: 0.24, h: 0.035 },
+      required: true,
+      label: 'Customer Acceptance Date',
+    },
+  ];
+
+  return {
+    templateId: 'proposal',
+    templateVersion: '1.0',
+    title: `Proposal ${input.proposalNumber} - ${input.prospect.legalName}`,
+    typstSource,
+    fields,
+    metadata: {
+      templateId: 'proposal',
+      templateVersion: '1.0',
+      proposalNumber: input.proposalNumber,
+      proposalTitle: input.proposalTitle,
+      effectiveDate: input.effectiveDate,
+      validUntilDate: input.validUntilDate,
+      currency: input.currency,
+      billingFrequency: input.billingFrequency,
+      discountPercent: input.discountPercent,
+    },
+  };
+};
+
 type ZW9AchTemplateInput = W9AchTemplateInput;
 
-export const CONTRACT_TEMPLATE_IDS: readonly ContractTemplateId[] = ['msa', 'nda', 'sow', 'order-form', 'w9-ach'];
+export const CONTRACT_TEMPLATE_IDS: readonly ContractTemplateId[] = [
+  'msa',
+  'nda',
+  'sow',
+  'order-form',
+  'w9-ach',
+  'proposal',
+];
 
 export const renderContractTemplate = <T extends ContractTemplateId>(
   templateId: T,
@@ -807,6 +1067,8 @@ export const renderContractTemplate = <T extends ContractTemplateId>(
       return renderOrderFormTemplate(input as OrderFormTemplateInput);
     case 'w9-ach':
       return renderW9AchTemplate(input as W9AchTemplateInput);
+    case 'proposal':
+      return renderProposalTemplate(input as ProposalTemplateInput);
     default:
       throw new Error(`Unknown contract template ID: ${String(templateId)}`);
   }

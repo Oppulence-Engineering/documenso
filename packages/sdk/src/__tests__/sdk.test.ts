@@ -451,8 +451,8 @@ describe('4. Typst contract template library & structured-values extractor', () 
     signerEmail: 'sam@acme.test',
   };
 
-  it('renders all 5 templates safely without Typst injection and extracts typed structured values', () => {
-    expect(CONTRACT_TEMPLATE_IDS).toEqual(['msa', 'nda', 'sow', 'order-form', 'w9-ach']);
+  it('renders all 6 templates safely without Typst injection and extracts typed structured values', () => {
+    expect(CONTRACT_TEMPLATE_IDS).toEqual(['msa', 'nda', 'sow', 'order-form', 'w9-ach', 'proposal']);
 
     const msa = renderContractTemplate('msa', {
       provider,
@@ -660,5 +660,163 @@ describe('4. Typst contract template library & structured-values extractor', () 
     expect(extractedW9.achRoutingNumber).toBe('021000021');
     expect(extractedW9.isInternationalWire).toBe(true);
     expect(extractedW9.iban).toBe('DE89370400440532013000');
+
+    const proposal = renderContractTemplate('proposal', {
+      provider,
+      prospect: customer,
+      proposalNumber: 'PROP-2026-07',
+      proposalTitle: 'Enterprise Revenue & Contract Execution Rollout',
+      executiveSummary: 'Consolidates interactive proposals, deal desk validation, and PAdES-LTV signing.',
+      effectiveDate: '2026-12-26',
+      validUntilDate: '2027-01-31',
+      currency: 'USD',
+      billingFrequency: 'annual',
+      discountPercent: 15,
+      scopeHighlights: ['Origin-locked embedded signing', 'Automated Stripe subscription provisioning'],
+      timeline: [
+        {
+          phase: 'Week 1',
+          description: 'SDK integration & webhook ingress',
+          targetDate: '2027-01-08',
+        },
+      ],
+      packages: [
+        {
+          itemKey: 'conduitt_pro',
+          label: 'Conduitt Growth Platform',
+          unitAmountMinor: 120_000,
+          selectable: false,
+          selectedDefault: true,
+          quantityEditable: true,
+          defaultQty: 1,
+          minQty: 1,
+          maxQty: 10,
+          taxRateBps: 0,
+        },
+        {
+          itemKey: 'eigenn_addon',
+          label: 'Eigenn AI Redline Copilot Add-On',
+          unitAmountMinor: 40_000,
+          selectable: true,
+          selectedDefault: true,
+          quantityEditable: false,
+          defaultQty: 1,
+          minQty: 1,
+          maxQty: 1,
+          taxRateBps: 0,
+        },
+      ],
+      paymentScheduleSummary: 'Annual upfront, Net 30.',
+      legalTermsSummary: 'Governed by Oppulence MSA v1.0.',
+    });
+
+    expect(proposal.typstSource).toContain('\\#eval');
+    expect(proposal.typstSource).toContain('Commercial Proposal');
+    expect(proposal.fields.some((f) => f.externalId === 'proposal.packages')).toBe(true);
+
+    const extractedProposal = extractContractStructuredData('proposal', {
+      envelopeId: 'envelope_prop_7',
+      externalId: 'deal_prop_7',
+      status: 'COMPLETED',
+      manifestSha256: 'c'.repeat(64),
+      metadata: proposal.metadata,
+      values: [
+        {
+          fieldId: 'p1',
+          externalId: 'proposal.packages',
+          groupId: null,
+          type: 'TEXT',
+          value: null,
+          typedValue: {
+            kind: 'line_item_table',
+            currency: 'USD',
+            subtotalMinor: 160_000,
+            taxTotalMinor: 0,
+            grandTotalMinor: 160_000,
+            items: [
+              {
+                itemKey: 'conduitt_pro',
+                label: 'Conduitt Growth Platform',
+                selected: true,
+                quantity: 1,
+                unitAmountMinor: 120_000,
+                taxRateBps: 0,
+                lineSubtotalMinor: 120_000,
+                lineTaxMinor: 0,
+                lineTotalMinor: 120_000,
+              },
+              {
+                itemKey: 'eigenn_addon',
+                label: 'Eigenn AI Redline Copilot Add-On',
+                selected: true,
+                quantity: 1,
+                unitAmountMinor: 40_000,
+                taxRateBps: 0,
+                lineSubtotalMinor: 40_000,
+                lineTaxMinor: 0,
+                lineTotalMinor: 40_000,
+              },
+            ],
+          },
+          redacted: false,
+          valueSha256: null,
+          recipientId: 2,
+          signedAt: '2026-12-26T12:15:00.000Z',
+        },
+        {
+          fieldId: 'p2',
+          externalId: 'proposal.billing_contact_email',
+          groupId: null,
+          type: 'TEXT',
+          value: 'ap@acme.test',
+          redacted: false,
+          valueSha256: null,
+          recipientId: 2,
+          signedAt: '2026-12-26T12:15:00.000Z',
+        },
+        {
+          fieldId: 'p3',
+          externalId: 'proposal.purchase_order_number',
+          groupId: null,
+          type: 'TEXT',
+          value: 'PO-90812',
+          redacted: false,
+          valueSha256: null,
+          recipientId: 2,
+          signedAt: '2026-12-26T12:15:00.000Z',
+        },
+        {
+          fieldId: 'p4',
+          externalId: 'proposal.net_total_minor',
+          groupId: null,
+          type: 'TEXT',
+          value: '136000',
+          typedValue: { amountMinor: 136_000, currency: 'USD' },
+          redacted: false,
+          valueSha256: null,
+          recipientId: 2,
+          signedAt: '2026-12-26T12:15:00.000Z',
+        },
+        {
+          fieldId: 'p5',
+          externalId: 'proposal.prospect_signature',
+          groupId: null,
+          type: 'SIGNATURE',
+          value: 'signed',
+          redacted: false,
+          valueSha256: null,
+          recipientId: 2,
+          signedAt: '2026-12-26T12:15:00.000Z',
+        },
+      ],
+    });
+
+    expect(extractedProposal.proposalNumber).toBe('PROP-2026-07');
+    expect(extractedProposal.selectedItems).toHaveLength(2);
+    expect(extractedProposal.grandTotalMinor).toBe(160_000);
+    expect(extractedProposal.netTotalMinor).toBe(136_000);
+    expect(extractedProposal.purchaseOrderNumber).toBe('PO-90812');
+    expect(extractedProposal.billingContactEmail).toBe('ap@acme.test');
+    expect(extractedProposal.prospectSignedAt).toBe('2026-12-26T12:15:00.000Z');
   });
 });
