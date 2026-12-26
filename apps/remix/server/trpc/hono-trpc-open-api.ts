@@ -24,7 +24,12 @@ export const openApiTrpcServerHandler = async (c: Context, { isBeta }: OpenApiTr
       if (opts.errors[0]?.cause instanceof AppError) {
         const appError = AppError.parseError(opts.errors[0].cause);
 
-        const httpStatus = genericErrorCodeToTrpcErrorCodeMap[appError.code]?.status ?? 400;
+        // CSC_REQUEST_FAILED stores the upstream TSP status in `statusCode` while intentionally
+        // returning 500 to callers; all other AppErrors honor explicit `statusCode` (e.g. 422, 413, 409, 503).
+        const httpStatus =
+          appError.code === 'CSC_REQUEST_FAILED'
+            ? (genericErrorCodeToTrpcErrorCodeMap[appError.code]?.status ?? 500)
+            : (appError.statusCode ?? genericErrorCodeToTrpcErrorCodeMap[appError.code]?.status ?? 400);
 
         return {
           status: httpStatus,

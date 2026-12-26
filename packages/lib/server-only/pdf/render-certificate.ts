@@ -280,8 +280,9 @@ const renderColumnTwo = (options: RenderColumnOptions) => {
   const columnWidth = width - columnPadding;
 
   const isRejected = Boolean(recipient.logs.rejected);
+  const isSkipped = recipient.signingStatus === SigningStatus.SKIPPED_BY_CONDITION;
 
-  if (recipient.signatureField?.secondaryId) {
+  if (!isSkipped && recipient.signatureField?.secondaryId) {
     // Signature container with green border
     const signatureContainer = new Konva.Group({ x: 0, y: 0 });
 
@@ -455,6 +456,11 @@ const renderColumnThree = (options: RenderColumnOptions) => {
         .toFormat('yyyy-MM-dd hh:mm:ss a (ZZZZ)'),
       labelFill: textRejectedRed,
       valueFill: textRejectedRed,
+    });
+  } else if (recipient.signingStatus === SigningStatus.SKIPPED_BY_CONDITION) {
+    itemsToRender.push({
+      label: i18n._(msg`Status`),
+      value: i18n._(msg`Skipped`),
     });
   } else {
     itemsToRender.push({

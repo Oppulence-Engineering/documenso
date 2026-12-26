@@ -154,6 +154,9 @@ export const runFieldValidationWebhookHook = async ({
       id: envelope.validationWebhookId,
       enabled: true,
       version: WEBHOOK_VERSION.V2,
+      events: {
+        has: WEBHOOK_V2_EVENT_TYPE.FIELD_VALIDATE,
+      },
       OR: [
         {
           scope: WebhookScope.TEAM,
@@ -252,6 +255,9 @@ export const assertValidationWebhookAccessible = async ({
     where: {
       id: validationWebhookId,
       version: WEBHOOK_VERSION.V2,
+      events: {
+        has: WEBHOOK_V2_EVENT_TYPE.FIELD_VALIDATE,
+      },
       OR: [
         {
           scope: WebhookScope.TEAM,

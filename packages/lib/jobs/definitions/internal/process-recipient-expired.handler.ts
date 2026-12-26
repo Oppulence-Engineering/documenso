@@ -20,7 +20,9 @@ export const run = async ({ payload, io }: { payload: TProcessRecipientExpiredJo
       where: {
         id: recipientId,
         expirationNotifiedAt: null,
-        signingStatus: { notIn: [SigningStatus.SIGNED, SigningStatus.REJECTED] },
+        signingStatus: {
+          notIn: [SigningStatus.SIGNED, SigningStatus.REJECTED, SigningStatus.SKIPPED_BY_CONDITION],
+        },
       },
       data: { expirationNotifiedAt: new Date() },
     });

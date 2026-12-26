@@ -1,5 +1,5 @@
 import { prisma } from '@documenso/prisma';
-import { DocumentStatus, EnvelopeType, SigningStatus, WebhookScope } from '@prisma/client';
+import { DocumentSigningOrder, DocumentStatus, EnvelopeType, SigningStatus, WebhookScope } from '@prisma/client';
 import { z } from 'zod';
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
@@ -8,9 +8,13 @@ import { type TWebhookV2EventData, WEBHOOK_V2_EVENT_TYPE, WEBHOOK_VERSION } from
 import type { RequestMetadata } from '../../universal/extract-request-metadata';
 import { createDocumentAuditLogData } from '../../utils/document-audit-logs';
 import { isRecipientExpired } from '../../utils/recipients';
+import { getIsRecipientsTurnToSign } from '../recipient/get-is-recipient-turn';
+import { assertSenderNotDisabled } from '../user/assert-user-not-disabled';
 import { type SendWebhookSyncResult, Webhook } from '../webhooks/v2/webhook';
+import { lockEnvelope } from './lock-envelope';
 
 const BBOX_EPSILON = 1e-6;
+export const MAX_REVISION_COMMENTS_PER_ENVELOPE = 200;
 
 export const ZRevisionCommentBBoxSchema = z
   .object({
@@ -131,11 +135,18 @@ export const submitEnvelopeRevisionComments = async ({
       envelope: {
         select: {
           id: true,
+          userId: true,
           type: true,
           status: true,
+          deletedAt: true,
           teamId: true,
           allowNegotiation: true,
           supersededByEnvelopeId: true,
+          documentMeta: {
+            select: {
+              signingOrder: true,
+            },
+          },
           team: {
             select: {
               organisationId: true,
@@ -151,12 +162,14 @@ export const submitEnvelopeRevisionComments = async ({
     },
   });
 
-  if (!recipient || recipient.envelope.type !== EnvelopeType.DOCUMENT) {
+  if (!recipient || recipient.envelope.type !== EnvelopeType.DOCUMENT || recipient.envelope.deletedAt !== null) {
     throw new AppError(AppErrorCode.NOT_FOUND, {
       message: 'Envelope not found',
       statusCode: 404,
     });
   }
+
+  await assertSenderNotDisabled({ userId: recipient.envelope.userId });
 
   assertNegotiationAllowed(recipient.envelope.allowNegotiation);
 
@@ -171,6 +184,19 @@ export const submitEnvelopeRevisionComments = async ({
     });
   }
 
+  if (recipient.envelope.documentMeta?.signingOrder === DocumentSigningOrder.SEQUENTIAL) {
+    const isRecipientsTurn = await getIsRecipientsTurnToSign({
+      token,
+    });
+
+    if (!isRecipientsTurn) {
+      throw new AppError(AppErrorCode.RECIPIENT_OUT_OF_TURN, {
+        message: 'It is not yet your turn to comment on this envelope',
+        statusCode: 403,
+      });
+    }
+  }
+
   const validItemIds = new Set(recipient.envelope.envelopeItems.map((item) => item.id));
 
   for (const comment of comments) {
@@ -183,38 +209,86 @@ export const submitEnvelopeRevisionComments = async ({
   }
 
   const createdComments = await prisma.$transaction(async (tx) => {
-    const inserted = [];
+    const lockedEnvelope = await lockEnvelope(tx, recipient.envelope.id);
 
-    for (const comment of comments) {
-      const row = await tx.envelopeRevisionComment.create({
-        data: {
-          envelopeId: recipient.envelope.id,
-          recipientId: recipient.id,
-          envelopeItemId: comment.envelopeItemId ?? null,
-          page: comment.page,
-          x: comment.bbox.x,
-          y: comment.bbox.y,
-          w: comment.bbox.w,
-          h: comment.bbox.h,
-          text: comment.text,
+    const [freshEnvelope, lockedRecipient] = await Promise.all([
+      tx.envelope.findUnique({
+        where: {
+          id: recipient.envelope.id,
         },
+        select: {
+          allowNegotiation: true,
+        },
+      }),
+      tx.recipient.findFirst({
+        where: {
+          id: recipient.id,
+          envelopeId: recipient.envelope.id,
+        },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          signingStatus: true,
+          expiresAt: true,
+        },
+      }),
+    ]);
+
+    if (
+      !lockedRecipient ||
+      lockedEnvelope.deletedAt !== null ||
+      lockedEnvelope.status !== DocumentStatus.PENDING ||
+      !freshEnvelope?.allowNegotiation ||
+      lockedRecipient.signingStatus !== SigningStatus.NOT_SIGNED ||
+      isRecipientExpired(lockedRecipient)
+    ) {
+      throw new AppError(AppErrorCode.FORBIDDEN, {
+        message: 'Envelope is no longer accepting revision comments',
+        statusCode: 403,
       });
-      inserted.push(row);
     }
+
+    const existingCount = await tx.envelopeRevisionComment.count({
+      where: {
+        envelopeId: recipient.envelope.id,
+      },
+    });
+
+    if (existingCount + comments.length > MAX_REVISION_COMMENTS_PER_ENVELOPE) {
+      throw new AppError(AppErrorCode.INVALID_BODY, {
+        message: `Maximum of ${MAX_REVISION_COMMENTS_PER_ENVELOPE} revision comments per envelope exceeded`,
+        statusCode: 400,
+      });
+    }
+
+    const inserted = await tx.envelopeRevisionComment.createManyAndReturn({
+      data: comments.map((comment) => ({
+        envelopeId: recipient.envelope.id,
+        recipientId: lockedRecipient.id,
+        envelopeItemId: comment.envelopeItemId ?? null,
+        page: comment.page,
+        x: comment.bbox.x,
+        y: comment.bbox.y,
+        w: comment.bbox.w,
+        h: comment.bbox.h,
+        text: comment.text,
+      })),
+    });
 
     await tx.documentAuditLog.create({
       data: createDocumentAuditLogData({
         type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_REVISION_REQUESTED,
         envelopeId: recipient.envelope.id,
         user: {
-          email: recipient.email,
-          name: recipient.name,
+          email: lockedRecipient.email,
+          name: lockedRecipient.name,
         },
         requestMetadata,
         data: {
-          recipientId: recipient.id,
-          recipientEmail: recipient.email,
-          recipientName: recipient.name,
+          recipientId: lockedRecipient.id,
+          recipientEmail: lockedRecipient.email,
+          recipientName: lockedRecipient.name,
           commentCount: inserted.length,
           comments: inserted.map((item) => ({
             id: item.id,

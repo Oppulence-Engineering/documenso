@@ -8,13 +8,13 @@ import { prisma } from '@documenso/prisma';
 import { seedPendingDocument } from '@documenso/prisma/seed/documents';
 import { seedTeam } from '@documenso/prisma/seed/teams';
 import { expect, test } from '@playwright/test';
-import { DocumentSigningOrder, FieldType, RecipientRole, SigningStatus } from '@prisma/client';
+import { DocumentSigningOrder, DocumentStatus, FieldType, RecipientRole, SigningStatus } from '@prisma/client';
 
 const WEBAPP_BASE_URL = NEXT_PUBLIC_WEBAPP_URL();
 const API_V2 = `${WEBAPP_BASE_URL}/api/v2`;
 
 test.describe('Wave 2 Contract — Audit Hash Chain (#38) & Conditional Sequential Gating (#37)', () => {
-  test('20 concurrent audit inserts produce a contiguous SHA-256 chain and DB trigger blocks UPDATE/DELETE', async ({
+  test('20 concurrent audit inserts produce a contiguous SHA-256 chain, DB trigger blocks UPDATE/DELETE, and verifier catches tampering', async ({
     request,
   }) => {
     const { owner, team } = await seedTeam();
@@ -89,15 +89,22 @@ test.describe('Wave 2 Contract — Audit Hash Chain (#38) & Conditional Sequenti
       },
     });
     expect(verifyAuditLogChain(rows).valid).toBe(true);
+
+    // Mutating any row's data must cause verifyAuditLogChain to fail at that exact sequenceNumber.
+    const tamperedRows = rows.map((row, index) => (index === 5 ? { ...row, data: { tampered: true } } : row));
+    const tamperedCheck = verifyAuditLogChain(tamperedRows);
+    expect(tamperedCheck.valid).toBe(false);
+    expect(tamperedCheck.brokenAtSequence).toBe(rows[5].sequenceNumber);
   });
 
-  test('conditional sequential recipient is marked SKIPPED_BY_CONDITION, blocked from /sign/:token, and logged', async ({
+  test('3-step sequential flow skips conditional signer2, advances to signer3, blocks skipped signer2 with 403, and logs skip event', async ({
     request,
   }) => {
     const { owner, team } = await seedTeam();
     const envelope = await seedPendingDocument(owner, team.id, [
       'signer-1@test.documenso.com',
       'conditional-approver@test.documenso.com',
+      'final-countersigner@test.documenso.com',
     ]);
 
     await prisma.documentMeta.update({
@@ -109,7 +116,7 @@ test.describe('Wave 2 Contract — Audit Hash Chain (#38) & Conditional Sequenti
       },
     });
 
-    const [signer1, signer2] = await prisma.recipient.findMany({
+    const [signer1, signer2, signer3] = await prisma.recipient.findMany({
       where: {
         envelopeId: envelope.id,
       },
@@ -141,6 +148,15 @@ test.describe('Wave 2 Contract — Audit Hash Chain (#38) & Conditional Sequenti
       },
     });
 
+    await prisma.recipient.update({
+      where: {
+        id: signer3.id,
+      },
+      data: {
+        signingOrder: 3,
+      },
+    });
+
     const envelopeItem = await prisma.envelopeItem.findFirstOrThrow({
       where: {
         envelopeId: envelope.id,
@@ -169,12 +185,27 @@ test.describe('Wave 2 Contract — Audit Hash Chain (#38) & Conditional Sequenti
       id: { type: 'envelopeId', id: envelope.id },
     });
 
-    const refreshedSigner2 = await prisma.recipient.findUniqueOrThrow({
-      where: {
-        id: signer2.id,
-      },
-    });
+    const [refreshedSigner2, refreshedSigner3, refreshedEnvelope] = await Promise.all([
+      prisma.recipient.findUniqueOrThrow({
+        where: {
+          id: signer2.id,
+        },
+      }),
+      prisma.recipient.findUniqueOrThrow({
+        where: {
+          id: signer3.id,
+        },
+      }),
+      prisma.envelope.findUniqueOrThrow({
+        where: {
+          id: envelope.id,
+        },
+      }),
+    ]);
+
     expect(refreshedSigner2.signingStatus).toBe(SigningStatus.SKIPPED_BY_CONDITION);
+    expect(refreshedSigner3.signingStatus).toBe(SigningStatus.NOT_SIGNED);
+    expect(refreshedEnvelope.status).toBe(DocumentStatus.PENDING);
 
     const skippedAudit = await prisma.documentAuditLog.findFirst({
       where: {
@@ -184,8 +215,21 @@ test.describe('Wave 2 Contract — Audit Hash Chain (#38) & Conditional Sequenti
     });
     expect(skippedAudit).not.toBeNull();
 
-    // Skipped recipient cannot access /sign/:token.
+    // Skipped recipient cannot access /sign/:token (403).
     const signPageRes = await request.get(`${WEBAPP_BASE_URL}/sign/${signer2.token}`);
     expect(signPageRes.status()).toBe(403);
+
+    // Active signer 3 can now complete the envelope without waiting on skipped signer 2.
+    await completeDocumentWithToken({
+      token: signer3.token,
+      id: { type: 'envelopeId', id: envelope.id },
+    });
+
+    const finalSigner3 = await prisma.recipient.findUniqueOrThrow({
+      where: {
+        id: signer3.id,
+      },
+    });
+    expect(finalSigner3.signingStatus).toBe(SigningStatus.SIGNED);
   });
 });

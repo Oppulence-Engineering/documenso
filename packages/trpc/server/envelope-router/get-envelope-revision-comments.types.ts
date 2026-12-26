@@ -8,19 +8,26 @@ export const getEnvelopeRevisionCommentsMeta: TrpcRouteMeta = {
     method: 'GET',
     path: '/envelope/{envelopeId}/revision-comments',
     summary: 'List inline revision comments for an envelope',
-    description: 'Returns normalized page-region negotiation comments and optional superseding envelope link.',
+    description:
+      'Returns paginated normalized page-region negotiation comments and optional superseding envelope link.',
     tags: ['Envelope'],
   },
 };
 
 export const ZGetEnvelopeRevisionCommentsRequestSchema = z.object({
   envelopeId: z.string().min(1),
+  page: z.coerce.number().int().min(1).optional().default(1),
+  perPage: z.coerce.number().int().min(1).max(100).optional().default(50),
 });
 
 export const ZGetEnvelopeRevisionCommentsResponseSchema = z.object({
   envelopeId: z.string(),
   allowNegotiation: z.boolean(),
   supersededByEnvelopeId: z.string().nullable(),
+  count: z.number().int().nonnegative(),
+  currentPage: z.number().int().positive(),
+  perPage: z.number().int().positive(),
+  totalPages: z.number().int().nonnegative(),
   comments: z.array(
     z.object({
       id: z.string(),

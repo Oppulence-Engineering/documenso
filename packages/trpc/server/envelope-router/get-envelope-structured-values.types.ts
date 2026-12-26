@@ -16,7 +16,29 @@ export const getEnvelopeStructuredValuesMeta: TrpcRouteMeta = {
 
 export const ZGetEnvelopeStructuredValuesRequestSchema = z.object({
   envelopeId: z.string().min(1),
-  redactPii: z.boolean().optional().default(false),
+  redactPii: z.preprocess((value) => {
+    if (value === undefined || value === '') {
+      return undefined;
+    }
+
+    if (typeof value === 'boolean') {
+      return value;
+    }
+
+    if (typeof value === 'string') {
+      const normalized = value.trim().toLowerCase();
+
+      if (normalized === 'true' || normalized === '1') {
+        return true;
+      }
+
+      if (normalized === 'false' || normalized === '0') {
+        return false;
+      }
+    }
+
+    return value;
+  }, z.boolean().optional().default(false)),
 });
 
 export const ZStructuredFieldValueSchema = z.object({

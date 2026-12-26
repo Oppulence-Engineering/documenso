@@ -8,7 +8,6 @@ import { verifyEmbeddingPresignToken } from '@documenso/lib/server-only/embeddin
 import { getOrganisationClaimByTeamId } from '@documenso/lib/server-only/organisation/get-organisation-claims';
 import { ZBaseEmbedAuthoringSchema } from '@documenso/lib/types/embed-authoring-base-schema';
 import { fireAndForget } from '@documenso/lib/universal/fire-and-forget';
-import { env } from '@documenso/lib/utils/env';
 import { dynamicActivate } from '@documenso/lib/utils/i18n';
 import { prisma } from '@documenso/prisma';
 import { TrpcProvider } from '@documenso/trpc/react';
@@ -45,10 +44,7 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
     getEmbedAllowedOriginsForTeamId(result.teamId),
   ]);
 
-  if (
-    env('NODE_ENV') === 'production' &&
-    !canUseEmbedAuthoring({ organisationFlag: organisationClaim.flags.embedAuthoring })
-  ) {
+  if (!canUseEmbedAuthoring({ organisationFlag: organisationClaim.flags.embedAuthoring })) {
     throw redirect(getEmbedAuthoringErrorPath('v1', 'invalid-token'));
   }
 

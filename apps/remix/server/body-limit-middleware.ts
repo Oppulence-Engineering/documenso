@@ -1,4 +1,5 @@
 import { APP_DOCUMENT_UPLOAD_SIZE_LIMIT } from '@documenso/lib/constants/app';
+import { SIGNER_ATTACHMENT_MAX_BYTES } from '@documenso/lib/server-only/attachment/validate-signer-attachment';
 import type { Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { createMiddleware } from 'hono/factory';
@@ -42,11 +43,19 @@ const FILE_UPLOAD_PATH_PREFIXES = ['/api/files/', '/api/trpc/', '/api/v2/', '/ap
  */
 const JOBS_PATH_PREFIX = '/api/jobs/';
 
+const SIGNER_ATTACHMENT_PATH_REGEX = /^\/api\/files\/token\/[^/]+\/signer-attachments(?:\/|$)/;
+const SIGNER_ATTACHMENT_BODY_MAX_BYTES = SIGNER_ATTACHMENT_MAX_BYTES + 1 * MB;
+
 const onBodyTooLarge = (c: Context) => c.json({ message: 'Request body is too large' }, 413);
 
 const defaultBodyLimit = bodyLimit({ maxSize: DEFAULT_BODY_MAX_BYTES, onError: onBodyTooLarge });
 
 const fileBodyLimit = bodyLimit({ maxSize: FILE_BODY_MAX_BYTES, onError: onBodyTooLarge });
+
+const signerAttachmentBodyLimit = bodyLimit({
+  maxSize: SIGNER_ATTACHMENT_BODY_MAX_BYTES,
+  onError: onBodyTooLarge,
+});
 
 /**
  * Rejects oversized request bodies with a 413 before any handler parses them.
@@ -56,6 +65,10 @@ export const bodyLimitMiddleware = createMiddleware<HonoEnv>(async (c, next) => 
 
   if (path.startsWith(JOBS_PATH_PREFIX)) {
     return await fileBodyLimit(c, next);
+  }
+
+  if (SIGNER_ATTACHMENT_PATH_REGEX.test(path) && FILE_MEDIA_TYPES.has(getMediaType(c.req.header('Content-Type')))) {
+    return await signerAttachmentBodyLimit(c, next);
   }
 
   const isUploadRoute = FILE_UPLOAD_PATH_PREFIXES.some((prefix) => path.startsWith(prefix));

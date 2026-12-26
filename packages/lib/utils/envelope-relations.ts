@@ -45,17 +45,15 @@ export const wouldCreateEnvelopeRelationCycle = ({
     }
   }
 
-  // BFS from targetEnvelopeId: if we can reach sourceEnvelopeId, adding
-  // source -> target closes a cycle.
+  // BFS from targetEnvelopeId using an integer head index (O(V + E)):
+  // if we can reach sourceEnvelopeId, adding source -> target closes a cycle.
   const visited = new Set<string>([targetEnvelopeId]);
   const queue: string[] = [targetEnvelopeId];
+  let head = 0;
 
-  while (queue.length > 0) {
-    const current = queue.shift();
-
-    if (!current) {
-      continue;
-    }
+  while (head < queue.length) {
+    const current = queue[head];
+    head += 1;
 
     const neighbors = adjacency.get(current) ?? [];
 

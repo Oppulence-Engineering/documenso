@@ -1,4 +1,5 @@
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
+import { buildTeamWhereQuery } from '@documenso/lib/utils/teams';
 import { prisma } from '@documenso/prisma';
 
 import { authenticatedProcedure } from '../trpc';
@@ -14,7 +15,7 @@ export const getEnvelopeBatchRoute = authenticatedProcedure
   .output(ZGetEnvelopeBatchResponseSchema)
   .query(async ({ input, ctx }) => {
     const { batchId } = input;
-    const { teamId } = ctx;
+    const { teamId, user } = ctx;
 
     ctx.logger.info({
       input: {
@@ -22,10 +23,29 @@ export const getEnvelopeBatchRoute = authenticatedProcedure
       },
     });
 
+    // Verify team membership before reading batch records so session-authenticated
+    // callers cannot spoof `x-team-id` to access another tenant's batch job.
+    const verifiedTeam = await prisma.team.findFirst({
+      where: buildTeamWhereQuery({
+        teamId,
+        userId: user.id,
+      }),
+      select: {
+        id: true,
+      },
+    });
+
+    if (!verifiedTeam) {
+      throw new AppError(AppErrorCode.NOT_FOUND, {
+        message: 'Envelope batch job not found',
+        statusCode: 404,
+      });
+    }
+
     const batch = await prisma.envelopeBatchJob.findFirst({
       where: {
         id: batchId,
-        teamId,
+        teamId: verifiedTeam.id,
       },
       include: {
         items: {

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { DEFAULT_DOCUMENT_DATE_FORMAT } from '@documenso/lib/constants/date-formats';
 import { DEFAULT_DOCUMENT_TIME_ZONE } from '@documenso/lib/constants/time-zones';
 import { DOCUMENT_AUDIT_LOG_TYPE, RECIPIENT_DIFF_TYPE } from '@documenso/lib/types/document-audit-logs';
@@ -60,6 +61,30 @@ export type CompleteDocumentWithTokenOptions = {
     consentedAtIso?: string;
     disclosureVersion?: string;
   };
+};
+
+const computeFieldValidationSnapshotHash = (
+  fields: ReadonlyArray<{
+    secondaryId: string;
+    externalId: string | null;
+    groupId: string | null;
+    type: FieldType;
+    customText: string;
+    inserted: boolean;
+  }>,
+): string => {
+  const canonical = [...fields]
+    .sort((a, b) => a.secondaryId.localeCompare(b.secondaryId))
+    .map((field) => ({
+      secondaryId: field.secondaryId,
+      externalId: field.externalId,
+      groupId: field.groupId,
+      type: field.type,
+      customText: field.customText,
+      inserted: field.inserted,
+    }));
+
+  return createHash('sha256').update(JSON.stringify(canonical), 'utf8').digest('hex');
 };
 
 export const completeDocumentWithToken = async ({
@@ -163,6 +188,9 @@ export const completeDocumentWithToken = async ({
 
   // Synchronous pre-seal `field.validate` hook (F092/F093 / #19): executed BEFORE
   // acquiring the envelope row lock, marking the recipient signed, or enqueueing sealing.
+  // A SHA-256 snapshot digest is re-verified inside `lockEnvelope` to prevent TOCTOU bypasses.
+  let validatedFieldsSnapshotHash: string | null = null;
+
   if (envelope.validationWebhookId) {
     const recipientFieldsForValidation = await prisma.field.findMany({
       where: {
@@ -178,6 +206,8 @@ export const completeDocumentWithToken = async ({
         inserted: true,
       },
     });
+
+    validatedFieldsSnapshotHash = computeFieldValidationSnapshotHash(recipientFieldsForValidation);
 
     await runFieldValidationWebhookHook({
       envelope: {
@@ -197,148 +227,204 @@ export const completeDocumentWithToken = async ({
 
   // Signing a field takes the same lock, so no field can change between the checks below and
   // the recipient being marked as signed.
-  const { recipientName, recipientEmail } = await prisma.$transaction(async (tx) => {
-    const lockedEnvelope = await lockEnvelope(tx, envelope.id);
+  const { recipientName, recipientEmail, hasPendingRecipients, nextRecipientsToNotify, shouldTriggerSeal } =
+    await prisma.$transaction(async (tx) => {
+      const lockedEnvelope = await lockEnvelope(tx, envelope.id);
 
-    const lockedRecipient = await tx.recipient.findFirst({
-      where: {
-        id: recipient.id,
-        envelopeId: envelope.id,
-      },
-    });
-
-    if (!lockedRecipient) {
-      throw new AppError(AppErrorCode.NOT_FOUND, {
-        message: `Document ${envelope.id} has no recipient with the provided token`,
-        statusCode: 404,
-      });
-    }
-
-    assertRecipientCanComplete(lockedEnvelope, lockedRecipient);
-
-    let fields = await tx.field.findMany({
-      where: {
-        envelopeId: envelope.id,
-        recipientId: lockedRecipient.id,
-      },
-    });
-
-    // This should be scoped to the current recipient.
-    const uninsertedDateFields = fields.filter((field) => field.type === FieldType.DATE && !field.inserted);
-
-    let recipientName = lockedRecipient.name;
-    let recipientEmail = lockedRecipient.email;
-
-    // Only trim the name if it's been derived.
-    if (!recipientName) {
-      recipientName = (
-        recipientOverride?.name ||
-        fields.find((field) => field.type === FieldType.NAME)?.customText ||
-        ''
-      ).trim();
-    }
-
-    // Only trim the email if it's been derived.
-    if (!lockedRecipient.email) {
-      recipientEmail = (
-        recipientOverride?.email ||
-        fields.find((field) => field.type === FieldType.EMAIL)?.customText ||
-        ''
-      )
-        .trim()
-        .toLowerCase();
-    }
-
-    if (!recipientEmail) {
-      throw new AppError(AppErrorCode.INVALID_BODY, {
-        message: 'Recipient email is required',
-      });
-    }
-
-    // Auto-insert all un-inserted date fields for V2 envelopes at completion time.
-    if (envelope.internalVersion === 2 && uninsertedDateFields.length > 0) {
-      const formattedDate = DateTime.now()
-        .setZone(envelope.documentMeta?.timezone ?? DEFAULT_DOCUMENT_TIME_ZONE)
-        .toFormat(envelope.documentMeta?.dateFormat ?? DEFAULT_DOCUMENT_DATE_FORMAT);
-
-      const newDateFieldValues = {
-        customText: formattedDate,
-        inserted: true,
-      };
-
-      await tx.field.updateMany({
+      const lockedRecipient = await tx.recipient.findFirst({
         where: {
-          id: {
-            in: uninsertedDateFields.map((field) => field.id),
+          id: recipient.id,
+          envelopeId: envelope.id,
+        },
+      });
+
+      if (!lockedRecipient) {
+        throw new AppError(AppErrorCode.NOT_FOUND, {
+          message: `Document ${envelope.id} has no recipient with the provided token`,
+          statusCode: 404,
+        });
+      }
+
+      assertRecipientCanComplete(lockedEnvelope, lockedRecipient);
+
+      let fields = await tx.field.findMany({
+        where: {
+          envelopeId: envelope.id,
+          recipientId: lockedRecipient.id,
+        },
+      });
+
+      if (validatedFieldsSnapshotHash !== null) {
+        const currentSnapshotHash = computeFieldValidationSnapshotHash(fields);
+
+        if (currentSnapshotHash !== validatedFieldsSnapshotHash) {
+          throw new AppError(AppErrorCode.INVALID_REQUEST, {
+            message: 'One or more fields were modified while validation was in progress. Please submit again.',
+            statusCode: 409,
+          });
+        }
+      }
+
+      // This should be scoped to the current recipient.
+      const uninsertedDateFields = fields.filter((field) => field.type === FieldType.DATE && !field.inserted);
+
+      let recipientName = lockedRecipient.name;
+      let recipientEmail = lockedRecipient.email;
+
+      // Only trim the name if it's been derived.
+      if (!recipientName) {
+        recipientName = (
+          recipientOverride?.name ||
+          fields.find((field) => field.type === FieldType.NAME)?.customText ||
+          ''
+        ).trim();
+      }
+
+      // Only trim the email if it's been derived.
+      if (!lockedRecipient.email) {
+        recipientEmail = (
+          recipientOverride?.email ||
+          fields.find((field) => field.type === FieldType.EMAIL)?.customText ||
+          ''
+        )
+          .trim()
+          .toLowerCase();
+      }
+
+      if (!recipientEmail) {
+        throw new AppError(AppErrorCode.INVALID_BODY, {
+          message: 'Recipient email is required',
+        });
+      }
+
+      // Auto-insert all un-inserted date fields for V2 envelopes at completion time.
+      if (envelope.internalVersion === 2 && uninsertedDateFields.length > 0) {
+        const formattedDate = DateTime.now()
+          .setZone(envelope.documentMeta?.timezone ?? DEFAULT_DOCUMENT_TIME_ZONE)
+          .toFormat(envelope.documentMeta?.dateFormat ?? DEFAULT_DOCUMENT_DATE_FORMAT);
+
+        const newDateFieldValues = {
+          customText: formattedDate,
+          inserted: true,
+        };
+
+        await tx.field.updateMany({
+          where: {
+            id: {
+              in: uninsertedDateFields.map((field) => field.id),
+            },
           },
+          data: {
+            ...newDateFieldValues,
+          },
+        });
+
+        // Create audit log entries for each auto-inserted date field.
+        await tx.documentAuditLog.createMany({
+          data: uninsertedDateFields.map((field) =>
+            createDocumentAuditLogData({
+              type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_FIELD_INSERTED,
+              envelopeId: envelope.id,
+              user: {
+                email: recipientEmail,
+                name: recipientName,
+              },
+              requestMetadata,
+              data: {
+                recipientEmail: recipientEmail,
+                recipientId: lockedRecipient.id,
+                recipientName: recipientName,
+                recipientRole: lockedRecipient.role,
+                fieldId: field.secondaryId,
+                field: redactAuditFieldValue({
+                  fieldId: field.secondaryId,
+                  fieldType: FieldType.DATE,
+                  value: formattedDate,
+                }),
+              },
+            }),
+          ),
+        });
+
+        // Update the local fields array so the subsequent validation check passes.
+        fields = fields.map((field) => {
+          if (field.type === FieldType.DATE && !field.inserted) {
+            return {
+              ...field,
+              ...newDateFieldValues,
+            };
+          }
+
+          return field;
+        });
+      }
+
+      assertRecipientFieldsComplete({
+        internalVersion: envelope.internalVersion,
+        recipientId: lockedRecipient.id,
+        fields,
+      });
+
+      await tx.recipient.update({
+        where: {
+          id: lockedRecipient.id,
         },
         data: {
-          ...newDateFieldValues,
+          signingStatus: SigningStatus.SIGNED,
+          signedAt: new Date(),
+          name: recipientName,
+          email: recipientEmail,
         },
       });
 
-      // Create audit log entries for each auto-inserted date field.
-      await tx.documentAuditLog.createMany({
-        data: uninsertedDateFields.map((field) =>
-          createDocumentAuditLogData({
-            type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_FIELD_INSERTED,
+      if (recipientEmail !== lockedRecipient.email || recipientName !== lockedRecipient.name) {
+        await tx.documentAuditLog.create({
+          data: createDocumentAuditLogData({
+            type: DOCUMENT_AUDIT_LOG_TYPE.RECIPIENT_UPDATED,
             envelopeId: envelope.id,
             user: {
-              email: recipientEmail,
               name: recipientName,
+              email: recipientEmail,
             },
             requestMetadata,
             data: {
-              recipientEmail: recipientEmail,
+              recipientEmail: lockedRecipient.email,
+              recipientName: lockedRecipient.name,
               recipientId: lockedRecipient.id,
-              recipientName: recipientName,
               recipientRole: lockedRecipient.role,
-              fieldId: field.secondaryId,
-              field: redactAuditFieldValue({
-                fieldId: field.secondaryId,
-                fieldType: FieldType.DATE,
-                value: formattedDate,
-              }),
+              changes: [
+                {
+                  type: RECIPIENT_DIFF_TYPE.NAME,
+                  from: lockedRecipient.name,
+                  to: recipientName,
+                },
+                {
+                  type: RECIPIENT_DIFF_TYPE.EMAIL,
+                  from: lockedRecipient.email,
+                  to: recipientEmail,
+                },
+              ],
             },
           }),
-        ),
+        });
+      }
+
+      const authOptions = extractDocumentAuthMethods({
+        documentAuth: envelope.authOptions,
+        recipientAuth: lockedRecipient.authOptions,
       });
 
-      // Update the local fields array so the subsequent validation check passes.
-      fields = fields.map((field) => {
-        if (field.type === FieldType.DATE && !field.inserted) {
-          return {
-            ...field,
-            ...newDateFieldValues,
-          };
-        }
+      const serverStampedEsignConsent = esignConsent?.accepted
+        ? {
+            accepted: true as const,
+            consentedAtIso: new Date().toISOString(),
+            disclosureVersion: esignConsent.disclosureVersion ?? 'esign-ueta-v1',
+          }
+        : undefined;
 
-        return field;
-      });
-    }
-
-    assertRecipientFieldsComplete({
-      internalVersion: envelope.internalVersion,
-      recipientId: lockedRecipient.id,
-      fields,
-    });
-
-    await tx.recipient.update({
-      where: {
-        id: lockedRecipient.id,
-      },
-      data: {
-        signingStatus: SigningStatus.SIGNED,
-        signedAt: new Date(),
-        name: recipientName,
-        email: recipientEmail,
-      },
-    });
-
-    if (recipientEmail !== lockedRecipient.email || recipientName !== lockedRecipient.name) {
       await tx.documentAuditLog.create({
         data: createDocumentAuditLogData({
-          type: DOCUMENT_AUDIT_LOG_TYPE.RECIPIENT_UPDATED,
+          type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_RECIPIENT_COMPLETED,
           envelopeId: envelope.id,
           user: {
             name: recipientName,
@@ -346,69 +432,242 @@ export const completeDocumentWithToken = async ({
           },
           requestMetadata,
           data: {
-            recipientEmail: lockedRecipient.email,
-            recipientName: lockedRecipient.name,
+            recipientEmail: recipientEmail,
+            recipientName: recipientName,
             recipientId: lockedRecipient.id,
             recipientRole: lockedRecipient.role,
-            changes: [
-              {
-                type: RECIPIENT_DIFF_TYPE.NAME,
-                from: lockedRecipient.name,
-                to: recipientName,
-              },
-              {
-                type: RECIPIENT_DIFF_TYPE.EMAIL,
-                from: lockedRecipient.email,
-                to: recipientEmail,
-              },
-            ],
+            actionAuth: authOptions.derivedRecipientActionAuth,
+            ...(serverStampedEsignConsent ? { esignConsent: serverStampedEsignConsent } : {}),
           },
         }),
       });
-    }
 
-    const authOptions = extractDocumentAuthMethods({
-      documentAuth: envelope.authOptions,
-      recipientAuth: lockedRecipient.authOptions,
-    });
+      // Evaluate sequential routing conditions, advance past SKIPPED_BY_CONDITION recipients,
+      // apply next-signer dictation, and decide sealing ALL inside the envelope row lock to
+      // prevent concurrent signers from overwriting SIGNED recipients or duplicating events/jobs.
+      let pendingRecipients = await tx.recipient.findMany({
+        select: {
+          id: true,
+          signingOrder: true,
+          signingStatus: true,
+          name: true,
+          email: true,
+          role: true,
+          routingConditionJson: true,
+        },
+        where: {
+          envelopeId: envelope.id,
+          signingStatus: SigningStatus.NOT_SIGNED,
+          role: {
+            not: RecipientRole.CC,
+          },
+        },
+        orderBy: [
+          {
+            signingOrder: {
+              sort: 'asc',
+              nulls: 'last',
+            },
+          },
+          {
+            id: 'asc',
+          },
+        ],
+      });
 
-    const serverStampedEsignConsent = esignConsent?.accepted
-      ? {
-          accepted: true as const,
-          consentedAtIso: new Date().toISOString(),
-          disclosureVersion: esignConsent.disclosureVersion ?? 'esign-ueta-v1',
+      let skippedIntermediateCount = 0;
+      let nextRecipientsToNotify: Array<{ id: number }> = [];
+
+      if (pendingRecipients.length > 0 && envelope.documentMeta?.signingOrder === DocumentSigningOrder.SEQUENTIAL) {
+        const sequencing = { strictlySequential: isTspEnvelope(envelope) };
+
+        const allEnvelopeFields = await tx.field.findMany({
+          where: {
+            envelopeId: envelope.id,
+          },
+          select: {
+            externalId: true,
+            customText: true,
+            inserted: true,
+          },
+        });
+
+        while (pendingRecipients.length > 0) {
+          const candidateStep = getRecipientsInActiveSigningStep(pendingRecipients, sequencing);
+          const hasCompletedCurrentStep = candidateStep.every((pendingRecipient) =>
+            isRecipientBefore(lockedRecipient, pendingRecipient, sequencing),
+          );
+
+          if (!hasCompletedCurrentStep || candidateStep.length === 0) {
+            break;
+          }
+
+          const skippedIds: number[] = [];
+
+          for (const candidate of candidateStep) {
+            if (!candidate.routingConditionJson) {
+              continue;
+            }
+
+            const evaluation = evaluateRecipientRoutingCondition(candidate.routingConditionJson, allEnvelopeFields);
+
+            if (!evaluation.matched && evaluation.condition) {
+              const matchedCondition = evaluation.condition;
+
+              const updated = await tx.recipient.updateMany({
+                where: {
+                  id: candidate.id,
+                  signingStatus: SigningStatus.NOT_SIGNED,
+                },
+                data: {
+                  signingStatus: SigningStatus.SKIPPED_BY_CONDITION,
+                },
+              });
+
+              if (updated.count === 1) {
+                skippedIds.push(candidate.id);
+                skippedIntermediateCount += 1;
+
+                await tx.documentAuditLog.create({
+                  data: createDocumentAuditLogData({
+                    type: DOCUMENT_AUDIT_LOG_TYPE.RECIPIENT_SKIPPED_BY_CONDITION,
+                    envelopeId: envelope.id,
+                    user: {
+                      name: recipientName,
+                      email: recipientEmail,
+                    },
+                    requestMetadata,
+                    data: {
+                      recipientId: candidate.id,
+                      recipientEmail: candidate.email,
+                      recipientName: candidate.name,
+                      whenFieldExternalId: matchedCondition.whenFieldExternalId,
+                      operator: matchedCondition.operator,
+                    },
+                  }),
+                });
+              }
+            }
+          }
+
+          if (skippedIds.length === 0) {
+            break;
+          }
+
+          pendingRecipients = pendingRecipients.filter((pending) => !skippedIds.includes(pending.id));
         }
-      : undefined;
 
-    await tx.documentAuditLog.create({
-      data: createDocumentAuditLogData({
-        type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_RECIPIENT_COMPLETED,
-        envelopeId: envelope.id,
-        user: {
-          name: recipientName,
-          email: recipientEmail,
+        if (pendingRecipients.length > 0) {
+          const nextRecipients = getRecipientsInActiveSigningStep(pendingRecipients, sequencing);
+          const hasCompletedCurrentStep = nextRecipients.every((pendingRecipient) =>
+            isRecipientBefore(lockedRecipient, pendingRecipient, sequencing),
+          );
+
+          if (
+            nextRecipients.length > 0 &&
+            hasCompletedCurrentStep &&
+            isRecipientTurnBySigningOrder(pendingRecipients, nextRecipients[0], sequencing)
+          ) {
+            // Disable dictation if an intermediate recipient was skipped by condition so
+            // Step N's prefilled identity never overwrites Step N+1.
+            const canDictateNextSigner =
+              skippedIntermediateCount === 0 &&
+              Boolean(dictatedNextSigner) &&
+              Boolean(envelope.documentMeta?.allowDictateNextSigner) &&
+              nextRecipients.length === 1;
+
+            if (canDictateNextSigner && dictatedNextSigner) {
+              const [nextRecipient] = nextRecipients;
+
+              await tx.recipient.update({
+                where: {
+                  id: nextRecipient.id,
+                },
+                data: {
+                  name: dictatedNextSigner.name,
+                  email: dictatedNextSigner.email.toLowerCase(),
+                },
+              });
+
+              await tx.documentAuditLog.create({
+                data: createDocumentAuditLogData({
+                  type: DOCUMENT_AUDIT_LOG_TYPE.RECIPIENT_UPDATED,
+                  envelopeId: envelope.id,
+                  user: {
+                    name: recipientName,
+                    email: recipientEmail,
+                  },
+                  requestMetadata,
+                  data: {
+                    recipientEmail: nextRecipient.email,
+                    recipientName: nextRecipient.name,
+                    recipientId: nextRecipient.id,
+                    recipientRole: nextRecipient.role,
+                    changes: [
+                      {
+                        type: RECIPIENT_DIFF_TYPE.NAME,
+                        from: nextRecipient.name,
+                        to: dictatedNextSigner.name,
+                      },
+                      {
+                        type: RECIPIENT_DIFF_TYPE.EMAIL,
+                        from: nextRecipient.email,
+                        to: dictatedNextSigner.email.toLowerCase(),
+                      },
+                    ],
+                  },
+                }),
+              });
+            }
+
+            nextRecipientsToNotify = nextRecipients.map((nextRecipient) => ({
+              id: nextRecipient.id,
+            }));
+          }
+        }
+      }
+
+      const haveAllRecipientsSigned = await tx.envelope.findFirst({
+        where: {
+          id: envelope.id,
+          recipients: {
+            every: {
+              OR: [
+                {
+                  signingStatus: SigningStatus.SIGNED,
+                },
+                {
+                  signingStatus: SigningStatus.SKIPPED_BY_CONDITION,
+                },
+                {
+                  role: RecipientRole.CC,
+                },
+              ],
+            },
+          },
         },
-        requestMetadata,
-        data: {
-          recipientEmail: recipientEmail,
-          recipientName: recipientName,
-          recipientId: lockedRecipient.id,
-          recipientRole: lockedRecipient.role,
-          actionAuth: authOptions.derivedRecipientActionAuth,
-          ...(serverStampedEsignConsent ? { esignConsent: serverStampedEsignConsent } : {}),
+        select: {
+          id: true,
         },
-      }),
+      });
+
+      return {
+        recipientName,
+        recipientEmail,
+        hasPendingRecipients: pendingRecipients.length > 0,
+        nextRecipientsToNotify,
+        shouldTriggerSeal: Boolean(haveAllRecipientsSigned),
+      };
     });
-
-    return {
-      recipientName,
-      recipientEmail,
-    };
-  });
 
   const envelopeWithRelations = await prisma.envelope.findUniqueOrThrow({
-    where: { id: envelope.id },
-    include: { documentMeta: true, recipients: true },
+    where: {
+      id: envelope.id,
+    },
+    include: {
+      documentMeta: true,
+      recipients: true,
+    },
   });
 
   await triggerWebhook({
@@ -425,108 +684,7 @@ export const completeDocumentWithToken = async ({
     },
   });
 
-  let pendingRecipients = await prisma.recipient.findMany({
-    select: {
-      id: true,
-      signingOrder: true,
-      signingStatus: true,
-      name: true,
-      email: true,
-      role: true,
-      routingConditionJson: true,
-    },
-    where: {
-      envelopeId: envelope.id,
-      signingStatus: SigningStatus.NOT_SIGNED,
-      role: {
-        not: RecipientRole.CC,
-      },
-    },
-    // Composite sort so our next recipient is always the one with the lowest signing order or id
-    // if there is a tie.
-    orderBy: [{ signingOrder: { sort: 'asc', nulls: 'last' } }, { id: 'asc' }],
-  });
-
-  if (pendingRecipients.length > 0 && envelope.documentMeta?.signingOrder === DocumentSigningOrder.SEQUENTIAL) {
-    const sequencing = { strictlySequential: isTspEnvelope(envelope) };
-
-    const allEnvelopeFields = await prisma.field.findMany({
-      where: {
-        envelopeId: envelope.id,
-      },
-      select: {
-        externalId: true,
-        customText: true,
-        inserted: true,
-      },
-    });
-
-    // Deterministically advance past any sequential recipients whose routingConditionJson
-    // evaluates false, recording each skip in DocumentAuditLog before activating the next step.
-    while (pendingRecipients.length > 0) {
-      const candidateStep = getRecipientsInActiveSigningStep(pendingRecipients, sequencing);
-      const hasCompletedCurrentStep = candidateStep.every((pendingRecipient) =>
-        isRecipientBefore(recipient, pendingRecipient, sequencing),
-      );
-
-      if (!hasCompletedCurrentStep || candidateStep.length === 0) {
-        break;
-      }
-
-      const skippedIds: number[] = [];
-
-      for (const candidate of candidateStep) {
-        if (!candidate.routingConditionJson) {
-          continue;
-        }
-
-        const evaluation = evaluateRecipientRoutingCondition(candidate.routingConditionJson, allEnvelopeFields);
-
-        if (!evaluation.matched && evaluation.condition) {
-          const matchedCondition = evaluation.condition;
-          skippedIds.push(candidate.id);
-
-          await prisma.$transaction(async (tx) => {
-            await tx.recipient.update({
-              where: {
-                id: candidate.id,
-              },
-              data: {
-                signingStatus: SigningStatus.SKIPPED_BY_CONDITION,
-              },
-            });
-
-            await tx.documentAuditLog.create({
-              data: createDocumentAuditLogData({
-                type: DOCUMENT_AUDIT_LOG_TYPE.RECIPIENT_SKIPPED_BY_CONDITION,
-                envelopeId: envelope.id,
-                user: {
-                  name: recipientName,
-                  email: recipientEmail,
-                },
-                requestMetadata,
-                data: {
-                  recipientId: candidate.id,
-                  recipientEmail: candidate.email,
-                  recipientName: candidate.name,
-                  whenFieldExternalId: matchedCondition.whenFieldExternalId,
-                  operator: matchedCondition.operator,
-                },
-              }),
-            });
-          });
-        }
-      }
-
-      if (skippedIds.length === 0) {
-        break;
-      }
-
-      pendingRecipients = pendingRecipients.filter((pending) => !skippedIds.includes(pending.id));
-    }
-  }
-
-  if (pendingRecipients.length > 0) {
+  if (hasPendingRecipients) {
     await jobs.triggerJob({
       name: 'send.document.pending.email',
       payload: {
@@ -535,106 +693,24 @@ export const completeDocumentWithToken = async ({
       },
     });
 
-    if (envelope.documentMeta?.signingOrder === DocumentSigningOrder.SEQUENTIAL) {
-      const sequencing = { strictlySequential: isTspEnvelope(envelope) };
-
-      const nextRecipients = getRecipientsInActiveSigningStep(pendingRecipients, sequencing);
-
-      // Peers still pending in the current step are not the "next" step:
-      // nobody advances until the whole group has completed.
-      const hasCompletedCurrentStep = nextRecipients.every((pendingRecipient) =>
-        isRecipientBefore(recipient, pendingRecipient, sequencing),
+    if (nextRecipientsToNotify.length > 0) {
+      await Promise.allSettled(
+        nextRecipientsToNotify.map((nextRecipient) =>
+          jobs.triggerJob({
+            name: 'send.signing.requested.email',
+            payload: {
+              userId: envelope.userId,
+              documentId: legacyDocumentId,
+              recipientId: nextRecipient.id,
+              requestMetadata,
+            },
+          }),
+        ),
       );
-
-      if (
-        nextRecipients.length > 0 &&
-        hasCompletedCurrentStep &&
-        // Ensure that the next recipient can actually act on the document.
-        isRecipientTurnBySigningOrder(pendingRecipients, nextRecipients[0], sequencing)
-      ) {
-        // Dictation is only allowed when advancing to a single-recipient step.
-        const canDictateNextSigner =
-          Boolean(dictatedNextSigner) &&
-          Boolean(envelope.documentMeta?.allowDictateNextSigner) &&
-          nextRecipients.length === 1;
-
-        if (canDictateNextSigner && dictatedNextSigner) {
-          await prisma.$transaction(async (tx) => {
-            const [nextRecipient] = nextRecipients;
-
-            await tx.recipient.update({
-              where: { id: nextRecipient.id },
-              data: {
-                name: dictatedNextSigner.name,
-                email: dictatedNextSigner.email.toLowerCase(),
-              },
-            });
-
-            await tx.documentAuditLog.create({
-              data: createDocumentAuditLogData({
-                type: DOCUMENT_AUDIT_LOG_TYPE.RECIPIENT_UPDATED,
-                envelopeId: envelope.id,
-                user: {
-                  name: recipientName,
-                  email: recipientEmail,
-                },
-                requestMetadata,
-                data: {
-                  recipientEmail: nextRecipient.email,
-                  recipientName: nextRecipient.name,
-                  recipientId: nextRecipient.id,
-                  recipientRole: nextRecipient.role,
-                  changes: [
-                    {
-                      type: RECIPIENT_DIFF_TYPE.NAME,
-                      from: nextRecipient.name,
-                      to: dictatedNextSigner.name,
-                    },
-                    {
-                      type: RECIPIENT_DIFF_TYPE.EMAIL,
-                      from: nextRecipient.email,
-                      to: dictatedNextSigner.email.toLowerCase(),
-                    },
-                  ],
-                },
-              }),
-            });
-          });
-        }
-
-        await Promise.allSettled(
-          nextRecipients.map((nextRecipient) =>
-            jobs.triggerJob({
-              name: 'send.signing.requested.email',
-              payload: {
-                userId: envelope.userId,
-                documentId: legacyDocumentId,
-                recipientId: nextRecipient.id,
-                requestMetadata,
-              },
-            }),
-          ),
-        );
-      }
     }
   }
 
-  const haveAllRecipientsSigned = await prisma.envelope.findFirst({
-    where: {
-      id: envelope.id,
-      recipients: {
-        every: {
-          OR: [
-            { signingStatus: SigningStatus.SIGNED },
-            { signingStatus: SigningStatus.SKIPPED_BY_CONDITION },
-            { role: RecipientRole.CC },
-          ],
-        },
-      },
-    },
-  });
-
-  if (haveAllRecipientsSigned) {
+  if (shouldTriggerSeal) {
     await jobs.triggerJob({
       name: 'internal.seal-document',
       payload: {

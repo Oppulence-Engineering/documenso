@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { AppError } from '../../errors/app-error';
 import { appendSignerExhibitsToPdf } from './merge-signer-exhibits';
 import {
+  assertSignerAttachmentParseable,
   buildSignerAttachmentTenantPrefix,
   SIGNER_ATTACHMENT_MAX_BYTES,
   validateSignerAttachment,
@@ -100,5 +101,69 @@ describe('signer binary attachment validation & exhibit merge (F019 / #17)', () 
 
     expect(added).toBe(2);
     expect(pdfDoc.getPageCount()).toBe(3);
+  });
+
+  it('rejects ZIP/PDF polyglots, APNG acTL frames, oversized PNG dimensions, and unparseable PDFs, while allowing valid XMP metadata', async () => {
+    // ZIP/JAR polyglot embedded in a PDF (local file header + EOCD record)
+    const zipPolyglotPdf = Buffer.concat([
+      Buffer.from('%PDF-1.7\n'),
+      Buffer.from([0x50, 0x4b, 0x03, 0x04]),
+      Buffer.from('payload'),
+      Buffer.from([0x50, 0x4b, 0x05, 0x06]),
+      Buffer.from('\n%%EOF'),
+    ]);
+    expect(() => validateSignerAttachment({ bytes: zipPolyglotPdf, fileName: 'polyglot.pdf' })).toThrow(
+      'Invalid file signature',
+    );
+
+    // PNG with oversized 16384x16384 IHDR decompression bomb dimensions
+    const hugePng = Buffer.from(VALID_PNG);
+    hugePng.writeUInt32BE(16384, 16);
+    hugePng.writeUInt32BE(16384, 20);
+    expect(() => validateSignerAttachment({ bytes: hugePng, fileName: 'bomb.png' })).toThrow('Invalid file signature');
+
+    // APNG containing an acTL chunk before IDAT
+    const apngHeader = VALID_PNG.subarray(0, 33);
+    const apngRest = VALID_PNG.subarray(33);
+    const acTlChunk = Buffer.from([
+      0x00,
+      0x00,
+      0x00,
+      0x08, // length = 8
+      0x61,
+      0x63,
+      0x54,
+      0x4c, // 'acTL'
+      0x00,
+      0x00,
+      0x00,
+      0x02, // num_frames
+      0x00,
+      0x00,
+      0x00,
+      0x00, // num_plays
+      0x00,
+      0x00,
+      0x00,
+      0x00, // crc placeholder
+    ]);
+    const apngBytes = Buffer.concat([apngHeader, acTlChunk, apngRest]);
+    expect(() => validateSignerAttachment({ bytes: apngBytes, fileName: 'anim.png' })).toThrow(
+      'Invalid file signature',
+    );
+
+    // Valid PDF containing standard XMP <?xml processing instruction must NOT false-positive
+    const pdfWithXmp = Buffer.concat([
+      await createMinimalPdfBytes(),
+      Buffer.from('\n% <?xml version="1.0"?><x:xmpmeta/>\n%%EOF'),
+    ]);
+    expect(validateSignerAttachment({ bytes: pdfWithXmp, fileName: 'with-xmp.pdf' }).mimeType).toBe('application/pdf');
+
+    // Corrupt PDF passes cheap header check but fails deep parse validation
+    const corruptPdf = Buffer.from('%PDF-1.7\nnot a real pdf body\n%%EOF');
+    const validatedCorrupt = validateSignerAttachment({ bytes: corruptPdf, fileName: 'corrupt.pdf' });
+    await expect(assertSignerAttachmentParseable(validatedCorrupt)).rejects.toMatchObject({
+      statusCode: 400,
+    });
   });
 });

@@ -17,6 +17,21 @@ describe('audit-log-chain (F105 / #38)', () => {
     expect(a).toBe(b);
   });
 
+  it('matches PostgreSQL trim_scale number formatting, null payloads, and UTF-8 byte-order key sorting', () => {
+    expect(canonicalizeAuditJson({ tiny: 1e-7, huge: 1e21, negZero: -0, exact: 12.5 })).toBe(
+      '{"exact":12.5,"huge":1000000000000000000000,"negZero":0,"tiny":0.0000001}',
+    );
+    expect(canonicalizeAuditJson(null)).toBe('null');
+
+    // In UTF-16 code units, U+FF01 (0xFF01) > U+1F600 (surrogate 0xD83D),
+    // while in UTF-8 bytes (and PostgreSQL ORDER BY k COLLATE "C"), U+FF01 (EF BC 81) < U+1F600 (F0 9F 98 80).
+    const nonBmpKeys = canonicalizeAuditJson({
+      '\u{1F600}': 'emoji',
+      '\uFF01': 'fullwidth',
+    });
+    expect(nonBmpKeys).toBe('{"\uFF01":"fullwidth","\u{1F600}":"emoji"}');
+  });
+
   it('verifies empty and contiguous multi-event SHA-256 chains', () => {
     expect(verifyAuditLogChain([])).toEqual({
       valid: true,

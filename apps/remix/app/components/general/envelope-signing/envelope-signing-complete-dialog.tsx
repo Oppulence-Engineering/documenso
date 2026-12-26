@@ -4,6 +4,7 @@ import { isBase64Image } from '@documenso/lib/constants/signatures';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import type { TRecipientAccessAuth } from '@documenso/lib/types/document-auth';
 import { mapSecondaryIdToDocumentId } from '@documenso/lib/utils/envelope';
+import { FIELD_VALIDATION_FAILED_CODE } from '@documenso/lib/utils/field-validation-errors';
 import { clearSigningSessionDraft, getSafeSessionStorage } from '@documenso/lib/utils/signing-session-draft';
 import { trpc } from '@documenso/trpc/react';
 import { useToast } from '@documenso/ui/primitives/use-toast';
@@ -131,11 +132,12 @@ export const EnvelopeSignerCompleteDialog = () => {
     } catch (err) {
       const error = AppError.parseError(err);
 
-      const isTwoFactorRetry =
+      const isExpectedUserRetry =
         error.code === AppErrorCode.TWO_FACTOR_AUTH_FAILED ||
+        error.code === FIELD_VALIDATION_FAILED_CODE ||
         (error.code === AppErrorCode.TOO_MANY_REQUESTS && Boolean(accessAuthOptions));
 
-      if (!isTwoFactorRetry) {
+      if (!isExpectedUserRetry) {
         analytics.captureException(err, {
           source: 'signing',
           location: 'complete_document',

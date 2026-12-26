@@ -6,7 +6,7 @@ EXCEPTION
 END $$;
 
 DO $$ BEGIN
-  CREATE TYPE "EnvelopeBatchItemStatus" AS ENUM ('PENDING', 'SUCCEEDED', 'FAILED');
+  CREATE TYPE "EnvelopeBatchItemStatus" AS ENUM ('PENDING', 'PROCESSING', 'SUCCEEDED', 'FAILED');
 EXCEPTION
   WHEN duplicate_object THEN null;
 END $$;

@@ -39,7 +39,10 @@ export const run = async ({ io }: { payload: TSealDocumentSweepJobDefinition; io
             eb
               .selectFrom('Recipient')
               .whereRef('Recipient.envelopeId', '=', 'Envelope.id')
-              .where('Recipient.signingStatus', '!=', sql.lit(SigningStatus.SIGNED))
+              .where('Recipient.signingStatus', 'not in', [
+                sql.lit(SigningStatus.SIGNED),
+                sql.lit(SigningStatus.SKIPPED_BY_CONDITION),
+              ])
               .where('Recipient.role', '!=', sql.lit(RecipientRole.CC)),
           ),
         ),

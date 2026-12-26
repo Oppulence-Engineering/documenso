@@ -1,7 +1,12 @@
 import { PDFDocument } from '@cantoo/pdf-lib';
 import { PDF } from '@libpdf/core';
 
-import type { SignerAttachmentMimeType } from './validate-signer-attachment';
+import { AppError, AppErrorCode } from '../../errors/app-error';
+import {
+  detectSignerAttachmentMimeType,
+  SIGNER_ATTACHMENT_MAX_PDF_PAGES,
+  type SignerAttachmentMimeType,
+} from './validate-signer-attachment';
 
 export type SignerExhibitInput = {
   mimeType: SignerAttachmentMimeType;
@@ -17,6 +22,15 @@ const convertImageExhibitToPdfBytes = async (
   mimeType: 'image/png' | 'image/jpeg',
   bytes: Buffer,
 ): Promise<Uint8Array> => {
+  const detected = detectSignerAttachmentMimeType(bytes);
+
+  if (detected !== mimeType) {
+    throw new AppError(AppErrorCode.INVALID_BODY, {
+      message: 'Signer image exhibit failed container validation',
+      statusCode: 400,
+    });
+  }
+
   const imageDoc = await PDFDocument.create();
   const embedded = mimeType === 'image/png' ? await imageDoc.embedPng(bytes) : await imageDoc.embedJpg(bytes);
 
@@ -40,7 +54,7 @@ const convertImageExhibitToPdfBytes = async (
 
 /**
  * Appends validated PDF/PNG/JPEG signer exhibits onto the target PDF prior to `signPdf()`,
- * returning the number of exhibit pages appended.
+ * enforcing encryption and page-count guards as defense-in-depth.
  */
 export const appendSignerExhibitsToPdf = async (
   pdfDoc: PDF,
@@ -55,7 +69,22 @@ export const appendSignerExhibitsToPdf = async (
         : await convertImageExhibitToPdfBytes(exhibit.mimeType, exhibit.bytes);
 
     const exhibitDoc = await PDF.load(exhibitPdfBytes);
+
+    if (exhibitDoc.isEncrypted && !exhibitDoc.isAuthenticated) {
+      throw new AppError(AppErrorCode.INVALID_BODY, {
+        message: 'Encrypted PDF exhibit cannot be merged into sealed PDF',
+        statusCode: 400,
+      });
+    }
+
     const pageCount = exhibitDoc.getPageCount();
+
+    if (pageCount > SIGNER_ATTACHMENT_MAX_PDF_PAGES) {
+      throw new AppError(AppErrorCode.INVALID_BODY, {
+        message: `PDF exhibit exceeds ${SIGNER_ATTACHMENT_MAX_PDF_PAGES} page limit`,
+        statusCode: 400,
+      });
+    }
 
     if (pageCount > 0) {
       await pdfDoc.copyPagesFrom(

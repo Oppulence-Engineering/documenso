@@ -317,8 +317,8 @@ export const extractSecondaryReferences = (rawInput: unknown, openapiPath = ''):
     }
 
     for (const [key, value] of Object.entries(record)) {
-      // Never inspect arbitrary user-defined PDF AcroForm field maps as database IDs.
-      if (key === 'formValues') {
+      // Never inspect arbitrary user-defined PDF AcroForm field maps or opaque envelope metadata as database IDs.
+      if (key === 'formValues' || key === 'metadata') {
         continue;
       }
 
@@ -335,7 +335,12 @@ export const extractSecondaryReferences = (rawInput: unknown, openapiPath = ''):
         addStringOrArray(organisationMemberIds, value);
       } else if (key === 'invitationId' || key === 'invitationIds') {
         addStringOrArray(invitationIds, value);
-      } else if (key === 'envelopeId' || key === 'envelopeIds') {
+      } else if (
+        key === 'envelopeId' ||
+        key === 'envelopeIds' ||
+        key === 'supersededByEnvelopeId' ||
+        key === 'targetEnvelopeId'
+      ) {
         addStringOrArray(envelopeIds, value);
       } else if (key === 'documentId' || (key === 'documentIds' && !isBatchGetManyRoute)) {
         addTypedEnvelopeIdOrArray(envelopeIds, numericDocumentIds, value);

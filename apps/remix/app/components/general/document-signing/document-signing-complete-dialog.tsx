@@ -25,7 +25,7 @@ import { Trans, useLingui } from '@lingui/react/macro';
 import type { Recipient } from '@prisma/client';
 import { RecipientRole } from '@prisma/client';
 import type { ReactNode } from 'react';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { match } from 'ts-pattern';
 import { z } from 'zod';
@@ -123,6 +123,7 @@ export const DocumentSigningCompleteDialog = ({
   const [showTwoFactorForm, setShowTwoFactorForm] = useState(false);
   const [twoFactorValidationError, setTwoFactorValidationError] = useState<string | null>(null);
   const [fieldValidationErrors, setFieldValidationErrors] = useState<FieldValidationErrorItem[]>([]);
+  const fieldValidationAlertRef = useRef<HTMLDivElement | null>(null);
   const [hasEsignConsent, setHasEsignConsent] = useState(false);
   const [esignConsentedAtIso, setEsignConsentedAtIso] = useState<string | null>(null);
   const requiresEsignConsent = recipient.role === RecipientRole.SIGNER;
@@ -182,6 +183,8 @@ export const DocumentSigningCompleteDialog = ({
       return;
     }
 
+    setFieldValidationErrors([]);
+
     try {
       let recipientOverridePayload: { name: string; email: string } | undefined;
 
@@ -220,6 +223,9 @@ export const DocumentSigningCompleteDialog = ({
       if (err.code === FIELD_VALIDATION_FAILED_CODE) {
         const parsedFieldErrors = parseFieldValidationUserMessage(err.userMessage);
         setFieldValidationErrors(parsedFieldErrors.length > 0 ? parsedFieldErrors : [{ message: err.message }]);
+        requestAnimationFrame(() => {
+          fieldValidationAlertRef.current?.focus();
+        });
         return;
       }
 
@@ -448,25 +454,32 @@ export const DocumentSigningCompleteDialog = ({
                     </div>
                   )}
 
-                  {fieldValidationErrors.length > 0 && (
-                    <div
-                      role="alert"
-                      data-testid="field-validation-errors"
-                      className="mt-4 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-destructive text-sm"
-                    >
-                      <p className="font-medium">
-                        <Trans>Please correct the following field errors before signing:</Trans>
-                      </p>
-                      <ul className="mt-1 list-disc space-y-1 pl-5">
-                        {fieldValidationErrors.map((item, idx) => (
-                          <li key={`${item.fieldId ?? item.externalId ?? 'err'}-${idx}`}>
-                            {item.externalId || item.fieldId ? `${item.externalId ?? item.fieldId}: ` : ''}
-                            {item.message}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
+                  <div
+                    ref={fieldValidationAlertRef}
+                    tabIndex={fieldValidationErrors.length > 0 ? -1 : undefined}
+                    role="alert"
+                    aria-live="assertive"
+                    aria-atomic="true"
+                  >
+                    {fieldValidationErrors.length > 0 && (
+                      <div
+                        data-testid="field-validation-errors"
+                        className="mt-4 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-red-700 text-sm dark:text-red-200"
+                      >
+                        <p className="font-medium">
+                          <Trans>Please correct the following field errors before signing:</Trans>
+                        </p>
+                        <ul className="mt-1 list-disc space-y-1 pl-5">
+                          {fieldValidationErrors.map((item, idx) => (
+                            <li key={`${item.fieldId ?? item.externalId ?? 'err'}-${idx}`}>
+                              {item.externalId || item.fieldId ? `${item.externalId ?? item.fieldId}: ` : ''}
+                              {item.message}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
 
                   <DocumentSigningDisclosure
                     requireExplicitConsent={requiresEsignConsent}

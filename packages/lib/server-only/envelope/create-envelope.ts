@@ -214,6 +214,25 @@ export const createEnvelope = async ({
     });
   }
 
+  if (supersededByEnvelopeId) {
+    const supersedingEnvelope = await prisma.envelope.findFirst({
+      where: {
+        id: supersededByEnvelopeId,
+        teamId,
+      },
+      select: {
+        id: true,
+      },
+    });
+
+    if (!supersedingEnvelope) {
+      throw new AppError(AppErrorCode.NOT_FOUND, {
+        message: 'Superseding envelope not found',
+        statusCode: 404,
+      });
+    }
+  }
+
   // Enforce the organisation document-creation limit before doing any work.
   // Only documents count towards the limit (templates are exempt).
   if (type === EnvelopeType.DOCUMENT) {

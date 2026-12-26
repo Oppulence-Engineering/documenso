@@ -4,6 +4,8 @@ import { canUseEmbedAuthoring } from '@documenso/lib/server-only/embedding-presi
 import { getOrganisationClaimByTeamId } from '@documenso/lib/server-only/organisation/get-organisation-claims';
 import { getApiTokenByToken } from '@documenso/lib/server-only/public-api/get-api-token-by-token';
 import { resolveApiTokenScope } from '@documenso/lib/server-only/public-api/resolve-api-token-scope';
+import { assertUserNotDisabled } from '@documenso/lib/server-only/user/assert-user-not-disabled';
+import { prisma } from '@documenso/prisma';
 
 import { procedure } from '../trpc';
 import {
@@ -41,6 +43,8 @@ export const createEmbeddingPresignTokenRoute = procedure
         headers: req.headers,
       });
 
+      assertUserNotDisabled(resolvedScope.user);
+
       const targetTeamId = inputTeamId ?? resolvedScope.scope.teamId;
 
       if (targetTeamId === null) {
@@ -55,6 +59,31 @@ export const createEmbeddingPresignTokenRoute = procedure
           message: 'Requested teamId does not match the scoped token target team',
           statusCode: 403,
         });
+      }
+
+      if (resolvedScope.scope.kind === 'organisation') {
+        const targetTeam = await prisma.team.findFirst({
+          where: {
+            id: targetTeamId,
+          },
+          select: {
+            organisationId: true,
+          },
+        });
+
+        if (!targetTeam) {
+          throw new AppError(AppErrorCode.NOT_FOUND, {
+            message: 'Target team not found',
+            statusCode: 404,
+          });
+        }
+
+        if (targetTeam.organisationId !== resolvedScope.scope.organisationId) {
+          throw new AppError(AppErrorCode.FORBIDDEN, {
+            message: 'Target team does not belong to the organisation this API token is scoped to',
+            statusCode: 403,
+          });
+        }
       }
 
       const organisationClaim = await getOrganisationClaimByTeamId({

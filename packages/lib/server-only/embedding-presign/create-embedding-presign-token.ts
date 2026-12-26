@@ -110,7 +110,10 @@ export const createEmbeddingPresignToken = async ({
     const target = resolveEmbedMintTeamTarget({
       tokenScope: validatedToken.scope,
       tokenTeamId: validatedToken.teamId,
-      tokenOrganisationId: resolvedTeam?.organisationId ?? validatedToken.organisationId,
+      tokenOrganisationId:
+        validatedToken.scope === ApiTokenScope.TEAM
+          ? (resolvedTeam?.organisationId ?? null)
+          : validatedToken.organisationId,
       requestedTeamId: teamId ?? null,
       resolvedTeam: resolvedTeam
         ? {

@@ -115,9 +115,12 @@ export const signEnvelopeFieldRoute = procedure
     assertRecipientNotExpired(recipient);
     assertRecipientNotExpired(field.recipient);
 
-    if (recipient.signingStatus === SigningStatus.SIGNED || field.recipient.signingStatus === SigningStatus.SIGNED) {
+    if (
+      recipient.signingStatus !== SigningStatus.NOT_SIGNED ||
+      field.recipient.signingStatus !== SigningStatus.NOT_SIGNED
+    ) {
       throw new AppError(AppErrorCode.INVALID_REQUEST, {
-        message: `Recipient ${recipient.id} has already signed`,
+        message: `Recipient ${recipient.id} is no longer eligible to sign`,
       });
     }
 

@@ -5,21 +5,59 @@ export const GDPR_AUDIT_SHRED_SESSION_FLAG = 'documenso.allow_gdpr_audit_shred';
 
 const SHA256_HEX_REGEX = /^[a-f0-9]{64}$/;
 
+const formatPlainDecimalNumber = (num: number): string => {
+  if (!Number.isFinite(num)) {
+    return 'null';
+  }
+
+  if (Object.is(num, -0) || num === 0) {
+    return '0';
+  }
+
+  const raw = String(num);
+
+  if (!/[eE]/.test(raw)) {
+    return raw;
+  }
+
+  const negative = raw.startsWith('-');
+  const unsigned = negative ? raw.slice(1) : raw;
+  const [mantissa, exponentPart] = unsigned.split(/[eE]/);
+  const exponent = Number.parseInt(exponentPart, 10);
+  const [intPart, fracPart = ''] = mantissa.split('.');
+  const digits = `${intPart}${fracPart}`;
+  const decimalPos = intPart.length + exponent;
+
+  let expanded: string;
+
+  if (decimalPos <= 0) {
+    expanded = `0.${'0'.repeat(-decimalPos)}${digits}`;
+  } else if (decimalPos >= digits.length) {
+    expanded = `${digits}${'0'.repeat(decimalPos - digits.length)}`;
+  } else {
+    expanded = `${digits.slice(0, decimalPos)}.${digits.slice(decimalPos)}`;
+  }
+
+  expanded = expanded.replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '');
+
+  return negative ? `-${expanded}` : expanded;
+};
+
 /**
- * Produces deterministic canonical JSON with UTF-16/UTF-8 code-point sorted object keys,
- * matching PostgreSQL `documenso_canonical_json(jsonb)`.
+ * Produces deterministic canonical JSON with UTF-8 byte-sorted object keys and
+ * plain decimal numbers, matching PostgreSQL `documenso_canonical_json(jsonb)`.
  */
 export const canonicalizeAuditJson = (value: unknown): string => {
   if (value === null || value === undefined) {
     return 'null';
   }
 
-  if (typeof value === 'boolean' || typeof value === 'number') {
-    if (typeof value === 'number' && !Number.isFinite(value)) {
-      return 'null';
-    }
-
+  if (typeof value === 'boolean') {
     return JSON.stringify(value);
+  }
+
+  if (typeof value === 'number') {
+    return formatPlainDecimalNumber(value);
   }
 
   if (typeof value === 'string') {
@@ -37,7 +75,7 @@ export const canonicalizeAuditJson = (value: unknown): string => {
   if (typeof value === 'object') {
     const entries = Object.entries(value as Record<string, unknown>)
       .filter(([, val]) => val !== undefined)
-      .sort(([keyA], [keyB]) => (keyA < keyB ? -1 : keyA > keyB ? 1 : 0));
+      .sort(([keyA], [keyB]) => Buffer.compare(Buffer.from(keyA, 'utf8'), Buffer.from(keyB, 'utf8')));
 
     return `{${entries.map(([key, val]) => `${JSON.stringify(key)}:${canonicalizeAuditJson(val)}`).join(',')}}`;
   }
@@ -63,7 +101,7 @@ export const computeAuditLogEventSha256 = ({
   prevEventSha256,
 }: AuditLogChainInput): string => {
   const createdAtIso = createdAt instanceof Date ? createdAt.toISOString() : new Date(createdAt).toISOString();
-  const canonicalData = canonicalizeAuditJson(data ?? {});
+  const canonicalData = canonicalizeAuditJson(data === undefined ? {} : data);
   const payload = `${envelopeId}|${sequenceNumber}|${type}|${createdAtIso}|${canonicalData}|${prevEventSha256}`;
 
   return createHash('sha256').update(payload, 'utf8').digest('hex');

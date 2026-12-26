@@ -1,4 +1,5 @@
-import { AppError } from '@documenso/lib/errors/app-error';
+import { useCurrentEnvelopeRender } from '@documenso/lib/client-only/providers/envelope-render-provider';
+import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { trpc } from '@documenso/trpc/react';
 import { Button } from '@documenso/ui/primitives/button';
 import {
@@ -16,31 +17,66 @@ import { Textarea } from '@documenso/ui/primitives/textarea';
 import { useToast } from '@documenso/ui/primitives/use-toast';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { MessageSquarePlusIcon } from 'lucide-react';
-import { useState } from 'react';
+import { type ReactNode, useId, useRef, useState } from 'react';
 
 import { useRequiredEnvelopeSigningContext } from '../document-signing/envelope-signing-provider';
 
-export const EnvelopeSignerRevisionCommentDialog = () => {
-  const { envelope, recipient } = useRequiredEnvelopeSigningContext();
+export type EnvelopeSignerRevisionCommentDialogProps = {
+  trigger?: ReactNode;
+};
+
+export const EnvelopeSignerRevisionCommentDialog = ({ trigger }: EnvelopeSignerRevisionCommentDialogProps) => {
+  const { envelope, recipient, isDirectTemplate } = useRequiredEnvelopeSigningContext();
+  const { currentEnvelopeItem } = useCurrentEnvelopeRender();
   const { t } = useLingui();
   const { toast } = useToast();
 
+  const pageInputId = useId();
+  const commentTextareaId = useId();
+  const errorAlertId = useId();
+  const errorAlertRef = useRef<HTMLDivElement | null>(null);
+
   const [isOpen, setIsOpen] = useState(false);
-  const [page, setPage] = useState(1);
+  const [pageInput, setPageInput] = useState('1');
   const [commentText, setCommentText] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
 
   const { mutateAsync: submitRevisionComments, isPending } = trpc.envelope.revisionComment.submit.useMutation();
 
-  if (!envelope.allowNegotiation) {
+  if (isDirectTemplate || !envelope.allowNegotiation) {
     return null;
   }
 
+  const handleOpenChange = (open: boolean) => {
+    if (!open) {
+      setFormError(null);
+    }
+
+    setIsOpen(open);
+  };
+
+  const announceError = (message: string) => {
+    setFormError(message);
+    requestAnimationFrame(() => {
+      errorAlertRef.current?.focus();
+    });
+  };
+
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
+    setFormError(null);
+
+    const parsedPage = Number.parseInt(pageInput.trim(), 10);
+
+    if (!Number.isInteger(parsedPage) || parsedPage < 1) {
+      announceError(t`Please enter a valid page number of 1 or greater.`);
+      return;
+    }
 
     const trimmed = commentText.trim();
 
     if (!trimmed) {
+      announceError(t`Please describe the revision you are requesting.`);
       return;
     }
 
@@ -49,8 +85,8 @@ export const EnvelopeSignerRevisionCommentDialog = () => {
         token: recipient.token,
         comments: [
           {
-            envelopeItemId: envelope.envelopeItems[0]?.id ?? null,
-            page: Math.max(1, page),
+            envelopeItemId: currentEnvelopeItem?.id ?? envelope.envelopeItems[0]?.id ?? null,
+            page: parsedPage,
             bbox: {
               x: 0.1,
               y: 0.1,
@@ -68,28 +104,35 @@ export const EnvelopeSignerRevisionCommentDialog = () => {
       });
 
       setCommentText('');
+      setPageInput('1');
+      setFormError(null);
       setIsOpen(false);
     } catch (err) {
       const error = AppError.parseError(err);
 
-      toast({
-        title: t`Unable to submit comment`,
-        description: error.message,
-        variant: 'destructive',
-      });
+      const localizedError =
+        error.code === AppErrorCode.FORBIDDEN || error.code === AppErrorCode.RECIPIENT_OUT_OF_TURN
+          ? t`Revision comments are currently unavailable for this document.`
+          : error.code === AppErrorCode.UNAUTHORIZED
+            ? t`Please verify your access before submitting a revision comment.`
+            : t`An error occurred while submitting your comment. Please try again.`;
+
+      announceError(localizedError);
     }
   };
 
   return (
-    <Dialog open={isOpen} onOpenChange={setIsOpen}>
+    <Dialog open={isOpen} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
-        <Button type="button" variant="outline" size="sm" data-testid="request-revision-button">
-          <MessageSquarePlusIcon className="mr-2 h-4 w-4" />
-          <Trans>Request revision</Trans>
-        </Button>
+        {trigger ?? (
+          <Button type="button" variant="outline" className="min-h-11" data-testid="request-revision-button">
+            <MessageSquarePlusIcon className="mr-2 h-4 w-4" />
+            <Trans>Request revision</Trans>
+          </Button>
+        )}
       </DialogTrigger>
 
-      <DialogContent>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>
             <Trans>Request a revision</Trans>
@@ -102,41 +145,66 @@ export const EnvelopeSignerRevisionCommentDialog = () => {
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit}>
+        <form onSubmit={handleSubmit} noValidate>
           <fieldset disabled={isPending} className="space-y-4">
+            <div
+              id={errorAlertId}
+              ref={errorAlertRef}
+              tabIndex={formError ? -1 : undefined}
+              role="alert"
+              aria-live="assertive"
+              aria-atomic="true"
+            >
+              {formError && (
+                <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-red-700 text-sm dark:text-red-200">
+                  {formError}
+                </div>
+              )}
+            </div>
+
             <div className="space-y-2">
-              <Label htmlFor="revision-comment-page">
+              <Label htmlFor={pageInputId}>
                 <Trans>Page number</Trans>
               </Label>
               <Input
-                id="revision-comment-page"
+                id={pageInputId}
                 type="number"
+                inputMode="numeric"
                 min={1}
-                value={page}
-                onChange={(e) => setPage(Number(e.target.value) || 1)}
+                value={pageInput}
+                onChange={(e) => setPageInput(e.target.value)}
+                onBlur={() => {
+                  const parsed = Number.parseInt(pageInput.trim(), 10);
+                  if (Number.isInteger(parsed) && parsed >= 1) {
+                    setPageInput(String(parsed));
+                  }
+                }}
+                aria-invalid={Boolean(formError)}
               />
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="revision-comment-text">
+              <Label htmlFor={commentTextareaId}>
                 <Trans>Requested change</Trans>
               </Label>
               <Textarea
-                id="revision-comment-text"
+                id={commentTextareaId}
                 rows={4}
                 maxLength={2000}
                 value={commentText}
                 onChange={(e) => setCommentText(e.target.value)}
                 placeholder={t`Describe the clause or field that needs revision...`}
+                aria-invalid={Boolean(formError)}
+                aria-describedby={formError ? errorAlertId : undefined}
                 required
               />
             </div>
 
-            <DialogFooter>
-              <Button type="button" variant="secondary" onClick={() => setIsOpen(false)}>
+            <DialogFooter className="gap-2">
+              <Button type="button" variant="secondary" className="min-h-11" onClick={() => setIsOpen(false)}>
                 <Trans>Cancel</Trans>
               </Button>
-              <Button type="submit" loading={isPending}>
+              <Button type="submit" className="min-h-11" loading={isPending}>
                 <Trans>Submit comment</Trans>
               </Button>
             </DialogFooter>

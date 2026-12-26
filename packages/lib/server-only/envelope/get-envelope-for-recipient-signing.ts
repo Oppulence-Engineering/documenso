@@ -274,6 +274,13 @@ export const getEnvelopeForRecipientSigning = async ({
     },
   });
 
+  if (recipient.signingStatus === SigningStatus.SKIPPED_BY_CONDITION) {
+    throw new AppError(AppErrorCode.FORBIDDEN, {
+      message: 'This recipient was skipped because the routing condition was not met.',
+      statusCode: 403,
+    });
+  }
+
   const isRecipientsTurn =
     envelope.documentMeta.signingOrder !== DocumentSigningOrder.SEQUENTIAL ||
     isRecipientTurnBySigningOrder(envelope.recipients, recipient, { strictlySequential: isTspEnvelope(envelope) });

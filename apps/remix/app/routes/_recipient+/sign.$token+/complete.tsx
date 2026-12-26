@@ -65,6 +65,12 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     throw new Response('Not Found', { status: 404 });
   }
 
+  if (recipient.signingStatus === SigningStatus.SKIPPED_BY_CONDITION) {
+    throw new Response('This recipient was skipped because the routing condition was not met.', {
+      status: 403,
+    });
+  }
+
   const hasVerifiedAccess2FASession = verifyRecipientOtpSessionCookie({
     cookieHeader: request.headers.get('cookie'),
     envelopeId: document.envelopeId,

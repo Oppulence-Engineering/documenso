@@ -218,17 +218,13 @@ export const verifyEmbeddingPresignToken = async ({
     teamId = team.id;
     organisationId = team.organisationId;
     orgAllowedOrigins = team.organisation.organisationGlobalSettings.embedAllowedOrigins ?? [];
-    actingUser = apiToken.user
-      ? {
-          id: apiToken.user.id,
-          name: apiToken.user.name,
-          email: apiToken.user.email,
-        }
-      : {
-          id: team.organisation.owner.id,
-          name: team.organisation.owner.name,
-          email: team.organisation.owner.email,
-        };
+    // Act as the target organisation owner for ORGANISATION and INSTANCE scoped tokens,
+    // matching resolveApiTokenScope so downstream team-membership checks succeed.
+    actingUser = {
+      id: team.organisation.owner.id,
+      name: team.organisation.owner.name,
+      email: team.organisation.owner.email,
+    };
   }
 
   if (verifiedPayload.scope && scope && verifiedPayload.scope !== scope) {
@@ -264,6 +260,13 @@ export const verifyEmbeddingPresignToken = async ({
     }
   } else if (expectedOrigin && orgAllowedOrigins.length > 0) {
     const normalizedExpected = normalizeEmbedOrigin(expectedOrigin, { allowLocalhost: isDevelopment });
+
+    if (!normalizedExpected) {
+      throw new AppError(AppErrorCode.UNAUTHORIZED, {
+        message: 'Origin is not permitted by organisation embedAllowedOrigins',
+      });
+    }
+
     const intersection = intersectBoundOriginWithAllowlist({
       boundOrigin: normalizedExpected,
       orgAllowedOrigins,

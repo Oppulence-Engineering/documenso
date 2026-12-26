@@ -52,422 +52,445 @@ import type { TSealDocumentJobDefinition } from './seal-document';
 export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition; io: JobRunIO }) => {
   const { documentId, sendEmail = true, isResealing = false, requestMetadata } = payload;
 
-  const { envelopeId, envelopeStatus, isRejected } = await io.runTask('seal-document', async () => {
-    const envelope = await prisma.envelope.findFirstOrThrow({
-      where: {
-        type: EnvelopeType.DOCUMENT,
-        secondaryId: mapDocumentIdToSecondaryId(documentId),
-      },
-      include: {
-        user: {
-          select: {
-            name: true,
-            email: true,
+  const { envelopeId, envelopeStatus, isRejected, signerAttachmentsPayload } = await io.runTask(
+    'seal-document',
+    async () => {
+      const envelope = await prisma.envelope.findFirstOrThrow({
+        where: {
+          type: EnvelopeType.DOCUMENT,
+          secondaryId: mapDocumentIdToSecondaryId(documentId),
+        },
+        include: {
+          user: {
+            select: {
+              name: true,
+              email: true,
+            },
           },
-        },
-        documentMeta: true,
-        recipients: true,
-        signerAttachments: {
-          orderBy: [
-            {
-              createdAt: 'asc',
-            },
-            {
-              id: 'asc',
-            },
-          ],
-        },
-        fields: {
-          include: {
-            signature: true,
-          },
-        },
-        envelopeItems: {
-          orderBy: [
-            {
-              order: 'asc',
-            },
-            {
-              id: 'asc',
-            },
-          ],
-          include: {
-            documentData: true,
-            field: {
-              include: {
-                signature: true,
+          documentMeta: true,
+          recipients: true,
+          signerAttachments: {
+            orderBy: [
+              {
+                createdAt: 'asc',
               },
+              {
+                id: 'asc',
+              },
+            ],
+          },
+          fields: {
+            include: {
+              signature: true,
             },
-            contents: true,
+          },
+          envelopeItems: {
+            orderBy: [
+              {
+                order: 'asc',
+              },
+              {
+                id: 'asc',
+              },
+            ],
+            include: {
+              documentData: true,
+              field: {
+                include: {
+                  signature: true,
+                },
+              },
+              contents: true,
+            },
           },
         },
-      },
-    });
+      });
 
-    if (envelope.envelopeItems.length === 0) {
-      throw new Error('At least one envelope item required');
-    }
+      if (envelope.envelopeItems.length === 0) {
+        throw new Error('At least one envelope item required');
+      }
 
-    const settings = await getTeamSettings({
-      userId: envelope.userId,
-      teamId: envelope.teamId,
-    });
+      const settings = await getTeamSettings({
+        userId: envelope.userId,
+        teamId: envelope.teamId,
+      });
 
-    // Ensure all CC recipients are marked as signed
-    await prisma.recipient.updateMany({
-      where: {
-        envelopeId: envelope.id,
-        role: RecipientRole.CC,
-      },
-      data: {
-        signingStatus: SigningStatus.SIGNED,
-      },
-    });
+      // Ensure all CC recipients are marked as signed
+      await prisma.recipient.updateMany({
+        where: {
+          envelopeId: envelope.id,
+          role: RecipientRole.CC,
+        },
+        data: {
+          signingStatus: SigningStatus.SIGNED,
+        },
+      });
 
-    const isComplete =
-      envelope.recipients.some((recipient) => recipient.signingStatus === SigningStatus.REJECTED) ||
-      envelope.recipients.every(
-        (recipient) =>
-          recipient.signingStatus === SigningStatus.SIGNED ||
-          recipient.signingStatus === SigningStatus.SKIPPED_BY_CONDITION ||
-          recipient.role === RecipientRole.CC,
+      const isComplete =
+        envelope.recipients.some((recipient) => recipient.signingStatus === SigningStatus.REJECTED) ||
+        envelope.recipients.every(
+          (recipient) =>
+            recipient.signingStatus === SigningStatus.SIGNED ||
+            recipient.signingStatus === SigningStatus.SKIPPED_BY_CONDITION ||
+            recipient.role === RecipientRole.CC,
+        );
+
+      if (!isComplete) {
+        throw new AppError(AppErrorCode.UNKNOWN_ERROR, {
+          message: 'Document is not complete',
+        });
+      }
+
+      let { envelopeItems } = envelope;
+
+      const fields = envelope.fields;
+
+      if (envelopeItems.length < 1) {
+        throw new Error(`Document ${envelope.id} has no envelope items`);
+      }
+
+      const recipientsWithoutCCers = envelope.recipients.filter((recipient) => recipient.role !== RecipientRole.CC);
+
+      // Determine if the document has been rejected by checking if any recipient has rejected it
+      const rejectedRecipient = recipientsWithoutCCers.find(
+        (recipient) => recipient.signingStatus === SigningStatus.REJECTED,
       );
 
-    if (!isComplete) {
-      throw new AppError(AppErrorCode.UNKNOWN_ERROR, {
-        message: 'Document is not complete',
-      });
-    }
+      const isRejected = Boolean(rejectedRecipient);
 
-    let { envelopeItems } = envelope;
+      // Get the rejection reason from the rejected recipient
+      const rejectionReason = rejectedRecipient?.rejectionReason ?? '';
 
-    const fields = envelope.fields;
+      const skippedRecipientIds = new Set(
+        envelope.recipients
+          .filter((recipient) => recipient.signingStatus === SigningStatus.SKIPPED_BY_CONDITION)
+          .map((recipient) => recipient.id),
+      );
+      const activeRecipientFields = fields.filter((field) => !skippedRecipientIds.has(field.recipientId));
 
-    if (envelopeItems.length < 1) {
-      throw new Error(`Document ${envelope.id} has no envelope items`);
-    }
-
-    const recipientsWithoutCCers = envelope.recipients.filter((recipient) => recipient.role !== RecipientRole.CC);
-
-    // Determine if the document has been rejected by checking if any recipient has rejected it
-    const rejectedRecipient = recipientsWithoutCCers.find(
-      (recipient) => recipient.signingStatus === SigningStatus.REJECTED,
-    );
-
-    const isRejected = Boolean(rejectedRecipient);
-
-    // Get the rejection reason from the rejected recipient
-    const rejectionReason = rejectedRecipient?.rejectionReason ?? '';
-
-    const skippedRecipientIds = new Set(
-      envelope.recipients
-        .filter((recipient) => recipient.signingStatus === SigningStatus.SKIPPED_BY_CONDITION)
-        .map((recipient) => recipient.id),
-    );
-    const activeRecipientFields = fields.filter((field) => !skippedRecipientIds.has(field.recipientId));
-
-    // Skip the field check if the document is rejected
-    if (!isRejected && hasIncompleteFields(envelope.internalVersion, activeRecipientFields)) {
-      throw new Error(`Document ${envelope.id} has unsigned or invalid required fields`);
-    }
-
-    if (isResealing) {
-      // If we're resealing we want to use the initial data for the document
-      // so we aren't placing fields on top of eachother.
-      envelopeItems = envelopeItems.map((envelopeItem) => ({
-        ...envelopeItem,
-        documentData: {
-          ...envelopeItem.documentData,
-          data: envelopeItem.documentData.initialData,
-        },
-      }));
-    }
-
-    let qrToken = envelope.qrToken;
-
-    if (!qrToken) {
-      qrToken = prefixedId('qr');
-
-      await prisma.envelope.update({
-        where: {
-          id: envelope.id,
-        },
-        data: {
-          qrToken,
-        },
-      });
-    }
-
-    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
-    const envelopeCompletedAuditLog = createDocumentAuditLogData({
-      type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_COMPLETED,
-      envelopeId: envelope.id,
-      requestMetadata,
-      user: null,
-      data: {
-        transactionId: nanoid(),
-        ...(isRejected ? { isRejected: true, rejectionReason: rejectionReason } : {}),
-      },
-    });
-
-    const finalEnvelopeStatus = isRejected ? DocumentStatus.REJECTED : DocumentStatus.COMPLETED;
-
-    if (isTspEnvelope(envelope)) {
-      throw new AppError(AppErrorCode.NOT_SETUP, {
-        message: `Signature level ${envelope.signatureLevel} is not available on this instance.`,
-      });
-    }
-
-    // Pre-fetch all PDF data (plus immutable initialData bytes for deterministic pre-seal hashing across reseals).
-    const prefetchedItems = await Promise.all(
-      envelopeItems.map(async (envelopeItem) => {
-        const pdfData = await getFileServerSide(envelopeItem.documentData);
-        const initialPdfData =
-          envelopeItem.documentData.data === envelopeItem.documentData.initialData
-            ? pdfData
-            : await getFileServerSide({
-                ...envelopeItem.documentData,
-                data: envelopeItem.documentData.initialData,
-              });
-        const preSealDocumentSha256 = sha256Hex(initialPdfData);
-
-        return { envelopeItem, pdfData, preSealDocumentSha256 };
-      }),
-    );
-
-    const envelopeAggregatePreSealSha256 =
-      prefetchedItems.length === 1
-        ? prefetchedItems[0].preSealDocumentSha256
-        : sha256Hex(
-            [...prefetchedItems]
-              .sort((a, b) => a.envelopeItem.id.localeCompare(b.envelopeItem.id))
-              .map((item) => item.preSealDocumentSha256)
-              .join(':'),
-          );
-
-    const usePlaywrightPdf = NEXT_PRIVATE_USE_PLAYWRIGHT_PDF();
-
-    const needsCertificate = settings.includeSigningCertificate;
-    const needsAuditLog = settings.includeAuditLog;
-
-    const newDocumentData: Array<{
-      oldDocumentDataId: string;
-      newDocumentDataId: string;
-      envelopeItemId: string;
-      title: string;
-      preSealSha256: string;
-      postSealSha256: string;
-      byteLength: number;
-      certThumbprintSha256: string | null;
-      certSubject: string | null;
-      tsaUrl: string | null;
-      sealedAt: string;
-    }> = [];
-
-    const mergeableExhibits: SignerExhibitInput[] = [];
-
-    if (!isRejected && envelope.signerAttachments.length > 0) {
-      for (const attachment of envelope.signerAttachments) {
-        if (!attachment.mergeIntoSealedPdf) {
-          continue;
-        }
-
-        if (
-          attachment.mimeType !== 'application/pdf' &&
-          attachment.mimeType !== 'image/png' &&
-          attachment.mimeType !== 'image/jpeg'
-        ) {
-          continue;
-        }
-
-        const exhibitBytes = await getFileServerSide({
-          type: attachment.storageType,
-          data: attachment.storageKey,
-        });
-
-        mergeableExhibits.push({
-          mimeType: attachment.mimeType as SignerAttachmentMimeType,
-          bytes: Buffer.from(exhibitBytes),
-          label: attachment.label,
-        });
-      }
-    }
-
-    const sealTimestamp = new Date();
-
-    for (let itemIndex = 0; itemIndex < prefetchedItems.length; itemIndex += 1) {
-      const { envelopeItem, pdfData, preSealDocumentSha256 } = prefetchedItems[itemIndex];
-      const isLastItem = itemIndex === prefetchedItems.length - 1;
-      const originalEnvelopeItem = envelope.envelopeItems.find((item) => item.id === envelopeItem.id);
-
-      if (!originalEnvelopeItem) {
-        throw new Error(`Envelope item fields not found for envelope item ${envelopeItem.id}`);
+      // Skip the field check if the document is rejected
+      if (!isRejected && hasIncompleteFields(envelope.internalVersion, activeRecipientFields)) {
+        throw new Error(`Document ${envelope.id} has unsigned or invalid required fields`);
       }
 
-      const envelopeItemFields = originalEnvelopeItem.field;
-
-      // Contents are inserted into the PDF when the envelope is sent, so the
-      // current bytes already carry them and must not be drawn again. Only a
-      // reseal starts over from the `initialData` and has to reinsert them.
-      const envelopeItemContents = isResealing ? originalEnvelopeItem.contents : [];
-
-      let certificateDoc: PDF | null = null;
-      let auditLogDoc: PDF | null = null;
-
-      if (needsCertificate || needsAuditLog) {
-        const pdfDoc = await PDF.load(pdfData);
-
-        const { width: pageWidth, height: pageHeight } = getLastPageDimensions(pdfDoc);
-
-        const additionalAuditLogs = [
-          // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
-          {
-            ...envelopeCompletedAuditLog,
-            id: '',
-            createdAt: sealTimestamp,
-          } as TDocumentAuditLog,
-        ];
-
-        const certificatePayload = {
-          envelope: {
-            ...envelope,
-            qrToken,
-            status: finalEnvelopeStatus,
+      if (isResealing) {
+        // If we're resealing we want to use the initial data for the document
+        // so we aren't placing fields on top of eachother.
+        envelopeItems = envelopeItems.map((envelopeItem) => ({
+          ...envelopeItem,
+          documentData: {
+            ...envelopeItem.documentData,
+            data: envelopeItem.documentData.initialData,
           },
-          recipients: envelope.recipients,
-          fields,
-          language: envelope.documentMeta.language,
-          envelopeOwner: {
-            email: envelope.user.email,
-            name: envelope.user.name || '',
-          },
-          envelopeItems: envelopeItems.map((item) => item.title),
-          pageWidth,
-          pageHeight,
-          preSealDocumentSha256: envelopeAggregatePreSealSha256,
-          completedAt: sealTimestamp,
-          additionalAuditLogs,
-        };
-
-        const makeCertificatePdf = async () =>
-          usePlaywrightPdf
-            ? getCertificatePdf({
-                documentId,
-                language: envelope.documentMeta.language,
-              }).then(async (buffer) => PDF.load(buffer))
-            : generateCertificatePdf(certificatePayload);
-
-        const makeAuditLogPdf = async () =>
-          usePlaywrightPdf
-            ? getAuditLogsPdf({
-                documentId,
-                language: envelope.documentMeta.language,
-              }).then(async (buffer) => PDF.load(buffer))
-            : generateAuditLogPdf(certificatePayload);
-
-        [certificateDoc, auditLogDoc] = await Promise.all([
-          needsCertificate ? makeCertificatePdf() : null,
-          needsAuditLog ? makeAuditLogPdf() : null,
-        ]);
+        }));
       }
 
-      const result = await decorateAndSignPdf({
-        envelope,
-        envelopeItem,
-        envelopeItemFields,
-        envelopeItemContents,
-        isRejected,
-        rejectionReason,
-        pdfData,
-        preSealDocumentSha256,
-        certificateDoc,
-        auditLogDoc,
-        signerExhibits: isLastItem ? mergeableExhibits : [],
-      });
+      let qrToken = envelope.qrToken;
 
-      newDocumentData.push(result);
-    }
+      if (!qrToken) {
+        qrToken = prefixedId('qr');
 
-    const sealProof = buildDetachedSealProof({
-      envelopeId: envelope.id,
-      externalId: envelope.externalId,
-      status: finalEnvelopeStatus,
-      sealedAt: newDocumentData[0]?.sealedAt ?? new Date().toISOString(),
-      aatlCertThumbprint: newDocumentData[0]?.certThumbprintSha256 ?? null,
-      certSubject: newDocumentData[0]?.certSubject ?? null,
-      tsaUrl: newDocumentData[0]?.tsaUrl ?? null,
-      items: newDocumentData.map((item) => ({
-        envelopeItemId: item.envelopeItemId,
-        title: item.title,
-        preSealSha256: item.preSealSha256,
-        postSealSha256: item.postSealSha256,
-        byteLength: item.byteLength,
-      })),
-    });
-
-    await prisma.$transaction(async (tx) => {
-      for (const { oldDocumentDataId, newDocumentDataId } of newDocumentData) {
-        await tx.envelopeItem.update({
+        await prisma.envelope.update({
           where: {
-            envelopeId: envelope.id,
-            documentDataId: oldDocumentDataId,
+            id: envelope.id,
           },
           data: {
-            documentDataId: newDocumentDataId,
+            qrToken,
           },
         });
       }
 
-      await tx.envelope.update({
-        where: {
-          id: envelope.id,
-        },
+      // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+      const envelopeCompletedAuditLog = createDocumentAuditLogData({
+        type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_COMPLETED,
+        envelopeId: envelope.id,
+        requestMetadata,
+        user: null,
         data: {
-          status: finalEnvelopeStatus,
-          completedAt: sealTimestamp,
+          transactionId: nanoid(),
+          ...(isRejected ? { isRejected: true, rejectionReason: rejectionReason } : {}),
         },
       });
 
-      const createdAuditLog = await tx.documentAuditLog.create({
-        data: envelopeCompletedAuditLog,
-        select: {
-          eventSha256: true,
-        },
+      const finalEnvelopeStatus = isRejected ? DocumentStatus.REJECTED : DocumentStatus.COMPLETED;
+
+      if (isTspEnvelope(envelope)) {
+        throw new AppError(AppErrorCode.NOT_SETUP, {
+          message: `Signature level ${envelope.signatureLevel} is not available on this instance.`,
+        });
+      }
+
+      // Pre-fetch all PDF data (plus immutable initialData bytes for deterministic pre-seal hashing across reseals).
+      const prefetchedItems = await Promise.all(
+        envelopeItems.map(async (envelopeItem) => {
+          const pdfData = await getFileServerSide(envelopeItem.documentData);
+          const initialPdfData =
+            envelopeItem.documentData.data === envelopeItem.documentData.initialData
+              ? pdfData
+              : await getFileServerSide({
+                  ...envelopeItem.documentData,
+                  data: envelopeItem.documentData.initialData,
+                });
+          const preSealDocumentSha256 = sha256Hex(initialPdfData);
+
+          return { envelopeItem, pdfData, preSealDocumentSha256 };
+        }),
+      );
+
+      const envelopeAggregatePreSealSha256 =
+        prefetchedItems.length === 1
+          ? prefetchedItems[0].preSealDocumentSha256
+          : sha256Hex(
+              [...prefetchedItems]
+                .sort((a, b) => a.envelopeItem.id.localeCompare(b.envelopeItem.id))
+                .map((item) => item.preSealDocumentSha256)
+                .join(':'),
+            );
+
+      const usePlaywrightPdf = NEXT_PRIVATE_USE_PLAYWRIGHT_PDF();
+
+      const needsCertificate = settings.includeSigningCertificate;
+      const needsAuditLog = settings.includeAuditLog;
+
+      const newDocumentData: Array<{
+        oldDocumentDataId: string;
+        newDocumentDataId: string;
+        envelopeItemId: string;
+        title: string;
+        preSealSha256: string;
+        postSealSha256: string;
+        byteLength: number;
+        certThumbprintSha256: string | null;
+        certSubject: string | null;
+        tsaUrl: string | null;
+        sealedAt: string;
+      }> = [];
+
+      const mergeableExhibits: SignerExhibitInput[] = [];
+      const activeSignerAttachments = envelope.signerAttachments.filter(
+        (attachment) => !skippedRecipientIds.has(attachment.recipientId),
+      );
+
+      if (!isRejected && activeSignerAttachments.length > 0) {
+        for (const attachment of activeSignerAttachments) {
+          if (!attachment.mergeIntoSealedPdf) {
+            continue;
+          }
+
+          if (
+            attachment.mimeType !== 'application/pdf' &&
+            attachment.mimeType !== 'image/png' &&
+            attachment.mimeType !== 'image/jpeg'
+          ) {
+            continue;
+          }
+
+          const exhibitBytes = await getFileServerSide({
+            type: attachment.storageType,
+            data: attachment.storageKey,
+          });
+
+          mergeableExhibits.push({
+            mimeType: attachment.mimeType as SignerAttachmentMimeType,
+            bytes: Buffer.from(exhibitBytes),
+            label: attachment.label,
+          });
+        }
+      }
+
+      const sealTimestamp = new Date();
+
+      for (let itemIndex = 0; itemIndex < prefetchedItems.length; itemIndex += 1) {
+        const { envelopeItem, pdfData, preSealDocumentSha256 } = prefetchedItems[itemIndex];
+        const isLastItem = itemIndex === prefetchedItems.length - 1;
+        const originalEnvelopeItem = envelope.envelopeItems.find((item) => item.id === envelopeItem.id);
+
+        if (!originalEnvelopeItem) {
+          throw new Error(`Envelope item fields not found for envelope item ${envelopeItem.id}`);
+        }
+
+        const envelopeItemFields = originalEnvelopeItem.field.filter(
+          (field) => !skippedRecipientIds.has(field.recipientId),
+        );
+
+        // Contents are inserted into the PDF when the envelope is sent, so the
+        // current bytes already carry them and must not be drawn again. Only a
+        // reseal starts over from the `initialData` and has to reinsert them.
+        const envelopeItemContents = isResealing ? originalEnvelopeItem.contents : [];
+
+        let certificateDoc: PDF | null = null;
+        let auditLogDoc: PDF | null = null;
+
+        if (needsCertificate || needsAuditLog) {
+          const pdfDoc = await PDF.load(pdfData);
+
+          const { width: pageWidth, height: pageHeight } = getLastPageDimensions(pdfDoc);
+
+          const additionalAuditLogs = [
+            // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+            {
+              ...envelopeCompletedAuditLog,
+              id: '',
+              createdAt: sealTimestamp,
+            } as TDocumentAuditLog,
+          ];
+
+          const certificatePayload = {
+            envelope: {
+              ...envelope,
+              qrToken,
+              status: finalEnvelopeStatus,
+            },
+            recipients: envelope.recipients,
+            fields,
+            language: envelope.documentMeta.language,
+            envelopeOwner: {
+              email: envelope.user.email,
+              name: envelope.user.name || '',
+            },
+            envelopeItems: envelopeItems.map((item) => item.title),
+            pageWidth,
+            pageHeight,
+            preSealDocumentSha256: envelopeAggregatePreSealSha256,
+            completedAt: sealTimestamp,
+            additionalAuditLogs,
+          };
+
+          const makeCertificatePdf = async () =>
+            usePlaywrightPdf
+              ? getCertificatePdf({
+                  documentId,
+                  language: envelope.documentMeta.language,
+                }).then(async (buffer) => PDF.load(buffer))
+              : generateCertificatePdf(certificatePayload);
+
+          const makeAuditLogPdf = async () =>
+            usePlaywrightPdf
+              ? getAuditLogsPdf({
+                  documentId,
+                  language: envelope.documentMeta.language,
+                }).then(async (buffer) => PDF.load(buffer))
+              : generateAuditLogPdf(certificatePayload);
+
+          [certificateDoc, auditLogDoc] = await Promise.all([
+            needsCertificate ? makeCertificatePdf() : null,
+            needsAuditLog ? makeAuditLogPdf() : null,
+          ]);
+        }
+
+        const result = await decorateAndSignPdf({
+          envelope,
+          envelopeItem,
+          envelopeItemFields,
+          envelopeItemContents,
+          isRejected,
+          rejectionReason,
+          pdfData,
+          preSealDocumentSha256,
+          certificateDoc,
+          auditLogDoc,
+          signerExhibits: isLastItem ? mergeableExhibits : [],
+        });
+
+        newDocumentData.push(result);
+      }
+
+      const sealProof = buildDetachedSealProof({
+        envelopeId: envelope.id,
+        externalId: envelope.externalId,
+        status: finalEnvelopeStatus,
+        sealedAt: newDocumentData[0]?.sealedAt ?? new Date().toISOString(),
+        aatlCertThumbprint: newDocumentData[0]?.certThumbprintSha256 ?? null,
+        certSubject: newDocumentData[0]?.certSubject ?? null,
+        tsaUrl: newDocumentData[0]?.tsaUrl ?? null,
+        items: newDocumentData.map((item) => ({
+          envelopeItemId: item.envelopeItemId,
+          title: item.title,
+          preSealSha256: item.preSealSha256,
+          postSealSha256: item.postSealSha256,
+          byteLength: item.byteLength,
+        })),
       });
 
-      const finalSealProof = {
-        ...sealProof,
-        auditChainHeadSha256: createdAuditLog.eventSha256 ?? null,
+      await prisma.$transaction(async (tx) => {
+        for (const { oldDocumentDataId, newDocumentDataId } of newDocumentData) {
+          await tx.envelopeItem.update({
+            where: {
+              envelopeId: envelope.id,
+              documentDataId: oldDocumentDataId,
+            },
+            data: {
+              documentDataId: newDocumentDataId,
+            },
+          });
+        }
+
+        await tx.envelope.update({
+          where: {
+            id: envelope.id,
+          },
+          data: {
+            status: finalEnvelopeStatus,
+            completedAt: sealTimestamp,
+          },
+        });
+
+        const createdAuditLog = await tx.documentAuditLog.create({
+          data: envelopeCompletedAuditLog,
+          select: {
+            eventSha256: true,
+          },
+        });
+
+        const finalSealProof = {
+          ...sealProof,
+          auditChainHeadSha256: createdAuditLog.eventSha256 ?? null,
+        };
+
+        const itemHashes = finalSealProof.items.map((item) => item.postSealSha256);
+
+        await tx.envelopeSealProof.upsert({
+          where: {
+            envelopeId: envelope.id,
+          },
+          create: {
+            envelopeId: envelope.id,
+            postSealSha256: finalSealProof.postSealSha256,
+            itemHashes,
+            // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+            proof: finalSealProof as unknown as Prisma.InputJsonValue,
+          },
+          update: {
+            postSealSha256: finalSealProof.postSealSha256,
+            itemHashes,
+            // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+            proof: finalSealProof as unknown as Prisma.InputJsonValue,
+          },
+        });
+      });
+
+      const signerAttachmentsPayload = activeSignerAttachments.map((item) => ({
+        id: item.id,
+        recipientId: item.recipientId,
+        label: item.label,
+        fileName: item.fileName,
+        mimeType: item.mimeType,
+        byteLength: item.byteLength,
+        sha256: item.sha256,
+        storageType: item.storageType,
+        storageKey: item.storageType === DocumentDataType.S3_PATH ? item.storageKey : null,
+        mergeIntoSealedPdf: item.mergeIntoSealedPdf,
+        createdAt: item.createdAt.toISOString(),
+      }));
+
+      return {
+        envelopeId: envelope.id,
+        envelopeStatus: envelope.status,
+        isRejected,
+        signerAttachmentsPayload,
       };
-
-      const itemHashes = finalSealProof.items.map((item) => item.postSealSha256);
-
-      await tx.envelopeSealProof.upsert({
-        where: {
-          envelopeId: envelope.id,
-        },
-        create: {
-          envelopeId: envelope.id,
-          postSealSha256: finalSealProof.postSealSha256,
-          itemHashes,
-          // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
-          proof: finalSealProof as unknown as Prisma.InputJsonValue,
-        },
-        update: {
-          postSealSha256: finalSealProof.postSealSha256,
-          itemHashes,
-          // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
-          proof: finalSealProof as unknown as Prisma.InputJsonValue,
-        },
-      });
-    });
-
-    return {
-      envelopeId: envelope.id,
-      envelopeStatus: envelope.status,
-      isRejected,
-    };
-  });
+    },
+  );
 
   const updatedEnvelope = await prisma.envelope.findFirstOrThrow({
     where: {
@@ -477,32 +500,8 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
       documentMeta: true,
       recipients: true,
       sealProof: true,
-      signerAttachments: {
-        orderBy: [
-          {
-            createdAt: 'asc',
-          },
-          {
-            id: 'asc',
-          },
-        ],
-      },
     },
   });
-
-  const signerAttachmentsPayload = updatedEnvelope.signerAttachments.map((item) => ({
-    id: item.id,
-    recipientId: item.recipientId,
-    label: item.label,
-    fileName: item.fileName,
-    mimeType: item.mimeType,
-    byteLength: item.byteLength,
-    sha256: item.sha256,
-    storageType: item.storageType,
-    storageKey: item.storageType === DocumentDataType.S3_PATH ? item.storageKey : null,
-    mergeIntoSealedPdf: item.mergeIntoSealedPdf,
-    createdAt: item.createdAt.toISOString(),
-  }));
 
   await triggerWebhook({
     event: isRejected ? WebhookTriggerEvents.DOCUMENT_REJECTED : WebhookTriggerEvents.DOCUMENT_COMPLETED,

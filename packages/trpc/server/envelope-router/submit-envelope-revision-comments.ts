@@ -1,3 +1,4 @@
+import { assertRecipientTokenAccess } from '@documenso/lib/server-only/document/assert-recipient-token-access';
 import { submitEnvelopeRevisionComments } from '@documenso/lib/server-only/envelope/revision-comments';
 
 import { maybeAuthenticatedProcedure } from '../trpc';
@@ -18,6 +19,12 @@ export const submitEnvelopeRevisionCommentsRoute = maybeAuthenticatedProcedure
       input: {
         commentCount: comments.length,
       },
+    });
+
+    await assertRecipientTokenAccess({
+      token,
+      cookieHeader: ctx.req.headers.get('cookie'),
+      userId: ctx.user?.id,
     });
 
     return await submitEnvelopeRevisionComments({

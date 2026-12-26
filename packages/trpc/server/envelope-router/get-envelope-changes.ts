@@ -1,6 +1,7 @@
+import { TEAM_DOCUMENT_VISIBILITY_MAP } from '@documenso/lib/constants/teams';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
+import { getTeamById } from '@documenso/lib/server-only/team/get-team';
 import { decodeEnvelopeChangesCursor, encodeEnvelopeChangesCursor } from '@documenso/lib/types/envelope-metadata';
-import { buildTeamWhereQuery } from '@documenso/lib/utils/teams';
 import { prisma } from '@documenso/prisma';
 import type { Prisma } from '@prisma/client';
 
@@ -58,15 +59,10 @@ export const getEnvelopeChangesRoute = authenticatedProcedure
         });
       }
 
-      const team = await prisma.team.findFirst({
-        where: buildTeamWhereQuery({
-          teamId,
-          userId: user.id,
-        }),
-        select: {
-          id: true,
-        },
-      });
+      const team = await getTeamById({
+        teamId,
+        userId: user.id,
+      }).catch(() => null);
 
       if (!team) {
         throw new AppError(AppErrorCode.NOT_FOUND, {
@@ -76,7 +72,30 @@ export const getEnvelopeChangesRoute = authenticatedProcedure
       }
 
       tenantFilter = {
-        teamId: team.id,
+        OR: [
+          {
+            userId: user.id,
+            teamId: team.id,
+          },
+          {
+            teamId: team.id,
+            visibility: {
+              in: TEAM_DOCUMENT_VISIBILITY_MAP[team.currentTeamRole],
+            },
+          },
+          ...(team.teamEmail
+            ? [
+                {
+                  teamId: team.id,
+                  recipients: {
+                    some: {
+                      email: team.teamEmail.email,
+                    },
+                  },
+                },
+              ]
+            : []),
+        ],
       };
     }
 

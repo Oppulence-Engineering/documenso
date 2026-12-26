@@ -74,6 +74,21 @@ export const run = async ({ payload, io }: { payload: TProcessBulkEnvelopeBatchJ
 
   await io.runTask(`process-batch-${batch.id}`, async () => {
     await runWithBoundedConcurrency(pendingItems, concurrency, async (item) => {
+      // Atomically claim PENDING -> PROCESSING so concurrent retries never double-create envelopes.
+      const claimed = await prisma.envelopeBatchItem.updateMany({
+        where: {
+          id: item.id,
+          status: EnvelopeBatchItemStatus.PENDING,
+        },
+        data: {
+          status: EnvelopeBatchItemStatus.PROCESSING,
+        },
+      });
+
+      if (claimed.count !== 1) {
+        return;
+      }
+
       try {
         const parsedPayload = ZStoredBatchItemPayloadSchema.safeParse(item.payloadJson);
 
@@ -105,6 +120,17 @@ export const run = async ({ payload, io }: { payload: TProcessBulkEnvelopeBatchJ
           metadata: parsedPayload.data.metadata,
           manifestSha256: parsedPayload.data.manifestSha256,
           requestMetadata: apiRequestMetadata,
+        });
+
+        // Persist envelopeId before distribution so even if email dispatch fails, the created
+        // envelope is recorded and never duplicated on retry.
+        await prisma.envelopeBatchItem.update({
+          where: {
+            id: item.id,
+          },
+          data: {
+            envelopeId: createdEnvelope.id,
+          },
         });
 
         if (batch.distributeDocument) {

@@ -5,8 +5,11 @@ import { shouldUseSecureCookies } from '@documenso/lib/constants/auth';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { validateTwoFactorTokenFromEmail } from '@documenso/lib/server-only/2fa/email/validate-2fa-token-from-email';
 import {
+  assertSignerAttachmentParseable,
   buildSignerAttachmentTenantPrefix,
   SIGNER_ATTACHMENT_MAX_BYTES,
+  SIGNER_ATTACHMENT_MAX_COUNT_PER_ENVELOPE,
+  SIGNER_ATTACHMENT_MAX_TOTAL_BYTES_PER_ENVELOPE,
   validateSignerAttachment,
 } from '@documenso/lib/server-only/attachment/validate-signer-attachment';
 import { assertRecipientAccess2FA } from '@documenso/lib/server-only/document/assert-recipient-access-2fa';
@@ -15,9 +18,12 @@ import {
   createRecipientOtpSessionCookieValue,
 } from '@documenso/lib/server-only/document/recipient-access-otp-session';
 import { verifyEmbeddingPresignToken } from '@documenso/lib/server-only/embedding-presign/verify-embedding-presign-token';
+import { lockEnvelope } from '@documenso/lib/server-only/envelope/lock-envelope';
 import { assertRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limit-middleware';
 import { verifyAccess2FACodeRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limits';
+import { getIsRecipientsTurnToSign } from '@documenso/lib/server-only/recipient/get-is-recipient-turn';
 import { findSmsOtpWebhook, maskSmsDestination, verifySmsOtpCode } from '@documenso/lib/server-only/sms-otp/sms-otp';
+import { assertSenderNotDisabled } from '@documenso/lib/server-only/user/assert-user-not-disabled';
 import { DOCUMENT_AUDIT_LOG_TYPE } from '@documenso/lib/types/document-audit-logs';
 import { DocumentAuth } from '@documenso/lib/types/document-auth';
 import { putFileServerSide, putNormalizedPdfFileServerSide } from '@documenso/lib/universal/upload/put-file.server';
@@ -26,7 +32,14 @@ import { extractDocumentAuthMethods } from '@documenso/lib/utils/document-auth';
 import { isRecipientExpired } from '@documenso/lib/utils/recipients';
 import { prisma } from '@documenso/prisma';
 import { sValidator } from '@hono/standard-validator';
-import { DocumentStatus, EnvelopeType, type Prisma, SigningStatus } from '@prisma/client';
+import {
+  DocumentSigningOrder,
+  DocumentStatus,
+  EnvelopeType,
+  type Prisma,
+  RecipientRole,
+  SigningStatus,
+} from '@prisma/client';
 import { Hono } from 'hono';
 import { z } from 'zod';
 
@@ -538,14 +551,22 @@ export const filesRoute = new Hono<HonoEnv>()
         select: {
           id: true,
           envelopeId: true,
+          role: true,
           signingStatus: true,
           expiresAt: true,
           envelope: {
             select: {
               id: true,
+              userId: true,
               type: true,
               status: true,
+              deletedAt: true,
               teamId: true,
+              documentMeta: {
+                select: {
+                  signingOrder: true,
+                },
+              },
               team: {
                 select: {
                   organisationId: true,
@@ -556,8 +577,12 @@ export const filesRoute = new Hono<HonoEnv>()
         },
       });
 
-      if (!recipient || recipient.envelope.type !== EnvelopeType.DOCUMENT) {
+      if (!recipient || recipient.envelope.type !== EnvelopeType.DOCUMENT || recipient.envelope.deletedAt !== null) {
         return c.json({ error: 'Envelope not found' }, 404);
+      }
+
+      if (recipient.role === RecipientRole.CC || recipient.role === RecipientRole.VIEWER) {
+        return c.json({ error: 'Only signing recipients can upload attachments' }, 403);
       }
 
       if (
@@ -566,6 +591,25 @@ export const filesRoute = new Hono<HonoEnv>()
         isRecipientExpired(recipient)
       ) {
         return c.json({ error: 'Envelope is no longer accepting signer uploads' }, 403);
+      }
+
+      try {
+        await assertSenderNotDisabled({ userId: recipient.envelope.userId });
+      } catch (error) {
+        if (error instanceof AppError) {
+          const { status, body } = AppError.toRestAPIError(error);
+          return c.json({ error: body.message, code: error.code }, status);
+        }
+
+        return c.json({ error: 'Forbidden' }, 403);
+      }
+
+      if (recipient.envelope.documentMeta?.signingOrder === DocumentSigningOrder.SEQUENTIAL) {
+        const isTurn = await getIsRecipientsTurnToSign({ token });
+
+        if (!isTurn) {
+          return c.json({ error: 'It is not yet your turn to sign this envelope' }, 403);
+        }
       }
 
       const formData = await c.req.formData().catch(() => null);
@@ -600,6 +644,8 @@ export const filesRoute = new Hono<HonoEnv>()
           fileName: uploaded.name || 'attachment',
         });
 
+        await assertSignerAttachmentParseable(validated);
+
         const tenantPrefixOverride = buildSignerAttachmentTenantPrefix({
           organisationId: recipient.envelope.team.organisationId,
           teamId: recipient.envelope.teamId,
@@ -620,19 +666,76 @@ export const filesRoute = new Hono<HonoEnv>()
           },
         );
 
-        const created = await prisma.envelopeSignerAttachment.create({
-          data: {
-            envelopeId: recipient.envelope.id,
-            recipientId: recipient.id,
-            label,
-            fileName: validated.fileName,
-            mimeType: validated.mimeType,
-            byteLength: validated.byteLength,
-            sha256: validated.sha256,
-            storageType: stored.type,
-            storageKey: stored.data,
-            mergeIntoSealedPdf,
-          },
+        const created = await prisma.$transaction(async (tx) => {
+          const lockedEnvelope = await lockEnvelope(tx, recipient.envelope.id);
+          const lockedRecipient = await tx.recipient.findFirst({
+            where: {
+              id: recipient.id,
+              envelopeId: recipient.envelope.id,
+            },
+            select: {
+              id: true,
+              signingStatus: true,
+              expiresAt: true,
+            },
+          });
+
+          if (
+            !lockedRecipient ||
+            lockedEnvelope.deletedAt !== null ||
+            lockedEnvelope.status !== DocumentStatus.PENDING ||
+            lockedRecipient.signingStatus !== SigningStatus.NOT_SIGNED ||
+            isRecipientExpired(lockedRecipient)
+          ) {
+            throw new AppError(AppErrorCode.FORBIDDEN, {
+              message: 'Envelope is no longer accepting signer uploads',
+              statusCode: 403,
+            });
+          }
+
+          const existingStats = await tx.envelopeSignerAttachment.aggregate({
+            where: {
+              envelopeId: recipient.envelope.id,
+            },
+            _count: {
+              id: true,
+            },
+            _sum: {
+              byteLength: true,
+            },
+          });
+
+          const existingCount = existingStats._count.id;
+          const existingBytes = existingStats._sum.byteLength ?? 0;
+
+          if (existingCount >= SIGNER_ATTACHMENT_MAX_COUNT_PER_ENVELOPE) {
+            throw new AppError(AppErrorCode.INVALID_BODY, {
+              message: `Maximum of ${SIGNER_ATTACHMENT_MAX_COUNT_PER_ENVELOPE} signer attachments per envelope exceeded`,
+              statusCode: 400,
+            });
+          }
+
+          if (existingBytes + validated.byteLength > SIGNER_ATTACHMENT_MAX_TOTAL_BYTES_PER_ENVELOPE) {
+            throw new AppError(AppErrorCode.INVALID_BODY, {
+              message: 'Total signer attachment size limit for this envelope exceeded',
+              statusCode: 413,
+            });
+          }
+
+          return await tx.envelopeSignerAttachment.create({
+            data: {
+              envelopeId: recipient.envelope.id,
+              recipientId: recipient.id,
+              label,
+              fileName: validated.fileName,
+              mimeType: validated.mimeType,
+              byteLength: validated.byteLength,
+              sha256: validated.sha256,
+              storageType: stored.type,
+              storageKey: stored.data,
+              mergeIntoSealedPdf,
+            },
+          });
         });
 
         return c.json(

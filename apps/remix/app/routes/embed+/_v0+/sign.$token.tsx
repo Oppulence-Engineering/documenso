@@ -546,6 +546,7 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
       },
     },
     select: {
+      signingStatus: true,
       envelope: {
         select: {
           internalVersion: true,
@@ -558,6 +559,12 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
 
   if (!foundRecipient) {
     throw new Response('Not Found', { status: 404 });
+  }
+
+  if (foundRecipient.signingStatus === SigningStatus.SKIPPED_BY_CONDITION) {
+    throw new Response('This recipient was skipped because the routing condition was not met.', {
+      status: 403,
+    });
   }
 
   try {

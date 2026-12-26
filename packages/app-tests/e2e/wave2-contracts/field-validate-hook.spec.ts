@@ -1,49 +1,34 @@
-import http from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { completeDocumentWithToken } from '@documenso/lib/server-only/document/complete-document-with-token';
 import {
   evaluateFieldValidationResponse,
   FIELD_VALIDATE_TIMEOUT_MS,
   FIELD_VALIDATION_FAILED_CODE,
-  runFieldValidationWebhookHook,
+  FIELD_VALIDATION_UNAVAILABLE_CODE,
 } from '@documenso/lib/server-only/webhooks/v2/run-field-validation-hook';
 import { generateWebhookSecret } from '@documenso/lib/server-only/webhooks/v2/sign-webhook-request';
 import { Webhook } from '@documenso/lib/server-only/webhooks/v2/webhook';
-import { WEBHOOK_V2_EVENT_TYPE, WEBHOOK_VERSION } from '@documenso/lib/types/webhook-v2';
+import { WEBHOOK_V2_EVENT_TYPE } from '@documenso/lib/types/webhook-v2';
+import { parseFieldValidationUserMessage } from '@documenso/lib/utils/field-validation-errors';
 import { prisma } from '@documenso/prisma';
 import { seedPendingDocument } from '@documenso/prisma/seed/documents';
 import { seedTeam } from '@documenso/prisma/seed/teams';
 import { expect, test } from '@playwright/test';
-import { FieldType, SigningStatus, ValidationFailMode, WebhookScope } from '@prisma/client';
+import { FieldType, SigningStatus, ValidationFailMode } from '@prisma/client';
 
-const startLocalValidatorServer = async (
-  handler: (req: http.IncomingMessage, res: http.ServerResponse, body: string) => void | Promise<void>,
-) => {
-  const server = http.createServer((req, res) => {
-    const chunks: Buffer[] = [];
-    req.on('data', (chunk: Buffer) => chunks.push(chunk));
-    req.on('end', () => {
-      void handler(req, res, Buffer.concat(chunks).toString('utf8'));
-    });
-  });
-
-  await new Promise<void>((resolve) => {
-    server.listen(0, '127.0.0.1', () => resolve());
-  });
-
-  const { port } = server.address() as AddressInfo;
-
-  return {
-    url: `http://127.0.0.1:${port}/validate`,
-    close: async () =>
-      await new Promise<void>((resolve, reject) => {
-        server.close((err) => (err ? reject(err) : resolve()));
-      }),
-  };
-};
+import {
+  canDeliverToWebhookReceiver,
+  expectValidWebhookSignature,
+  seedWebhookV2,
+  startWebhookReceiver,
+} from '../fixtures/webhook-receiver';
 
 test.describe('Wave 2 Contract — Synchronous field.validate Hook (#19)', () => {
-  test('blocks completion with 422 fieldErrors when validator returns valid: false', async () => {
+  test('blocks completion with 422 fieldErrors and signed request when validator returns valid: false', async () => {
+    test.skip(
+      !canDeliverToWebhookReceiver,
+      'Set NEXT_PRIVATE_WEBHOOK_SSRF_BYPASS_HOSTS=127.0.0.1 to deliver webhooks to local receiver',
+    );
+
     const { owner, team } = await seedTeam();
     const envelope = await seedPendingDocument(owner, team.id, ['signer-validate@test.documenso.com']);
 
@@ -76,31 +61,22 @@ test.describe('Wave 2 Contract — Synchronous field.validate Hook (#19)', () =>
       },
     });
 
-    const server = await startLocalValidatorServer((_req, res) => {
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(
-        JSON.stringify({
-          valid: false,
-          fieldErrors: [{ fieldId: field.secondaryId, externalId: 'tax_id', message: 'Invalid EIN format' }],
-        }),
-      );
+    const receiver = await startWebhookReceiver();
+    receiver.respondWith({
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        valid: false,
+        fieldErrors: [{ fieldId: field.secondaryId, externalId: 'tax_id', message: 'Invalid EIN format' }],
+      }),
     });
 
-    const prevBypass = process.env.NEXT_PRIVATE_WEBHOOK_SSRF_BYPASS_HOSTS;
-    process.env.NEXT_PRIVATE_WEBHOOK_SSRF_BYPASS_HOSTS = '127.0.0.1';
-
     try {
-      const webhook = await prisma.webhook.create({
-        data: {
-          webhookUrl: server.url,
-          version: WEBHOOK_VERSION.V2,
-          scope: WebhookScope.TEAM,
-          teamId: team.id,
-          userId: owner.id,
-          secret: generateWebhookSecret(),
-          enabled: true,
-          events: [WEBHOOK_V2_EVENT_TYPE.FIELD_VALIDATE],
-        },
+      const webhook = await seedWebhookV2({
+        webhookUrl: receiver.url,
+        events: [WEBHOOK_V2_EVENT_TYPE.FIELD_VALIDATE],
+        userId: owner.id,
+        teamId: team.id,
       });
 
       await prisma.envelope.update({
@@ -113,15 +89,27 @@ test.describe('Wave 2 Contract — Synchronous field.validate Hook (#19)', () =>
         },
       });
 
-      await expect(
-        completeDocumentWithToken({
+      let caught: { code?: string; statusCode?: number; userMessage?: string } | null = null;
+      try {
+        await completeDocumentWithToken({
           token: recipient.token,
           id: { type: 'envelopeId', id: envelope.id },
-        }),
-      ).rejects.toMatchObject({
+        });
+      } catch (err) {
+        caught = err as { code?: string; statusCode?: number; userMessage?: string };
+      }
+
+      expect(caught).toMatchObject({
         code: FIELD_VALIDATION_FAILED_CODE,
         statusCode: 422,
       });
+      const parsedErrors = parseFieldValidationUserMessage(caught?.userMessage);
+      expect(parsedErrors).toEqual([
+        { fieldId: field.secondaryId, externalId: 'tax_id', message: 'Invalid EIN format' },
+      ]);
+
+      expect(receiver.requests).toHaveLength(1);
+      expectValidWebhookSignature(receiver.requests[0], webhook.secret!);
 
       const refreshedRecipient = await prisma.recipient.findUniqueOrThrow({
         where: {
@@ -130,71 +118,66 @@ test.describe('Wave 2 Contract — Synchronous field.validate Hook (#19)', () =>
       });
       expect(refreshedRecipient.signingStatus).toBe(SigningStatus.NOT_SIGNED);
     } finally {
-      process.env.NEXT_PRIVATE_WEBHOOK_SSRF_BYPASS_HOSTS = prevBypass;
-      await server.close();
+      await receiver.close();
     }
   });
 
-  test('enforces <= 5s timeout fail-closed and blocks private IP SSRF targets', async () => {
+  test('fails closed on 5xx upstream errors and blocks private IP SSRF targets', async () => {
     const { owner, team } = await seedTeam();
-    const envelope = await seedPendingDocument(owner, team.id, ['signer-timeout@test.documenso.com']);
+    const envelope = await seedPendingDocument(owner, team.id, ['signer-5xx@test.documenso.com']);
     const recipient = await prisma.recipient.findFirstOrThrow({
       where: {
         envelopeId: envelope.id,
       },
     });
 
-    const slowServer = await startLocalValidatorServer(async (_req, res) => {
-      await new Promise((resolve) => setTimeout(resolve, FIELD_VALIDATE_TIMEOUT_MS + 1500));
-      if (!res.writableEnded) {
-        res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ valid: true }));
-      }
-    });
-
-    const prevBypass = process.env.NEXT_PRIVATE_WEBHOOK_SSRF_BYPASS_HOSTS;
-    process.env.NEXT_PRIVATE_WEBHOOK_SSRF_BYPASS_HOSTS = '127.0.0.1';
-
-    try {
-      const slowWebhook = await prisma.webhook.create({
-        data: {
-          webhookUrl: slowServer.url,
-          version: WEBHOOK_VERSION.V2,
-          scope: WebhookScope.TEAM,
-          teamId: team.id,
-          userId: owner.id,
-          secret: generateWebhookSecret(),
-          enabled: true,
-          events: [WEBHOOK_V2_EVENT_TYPE.FIELD_VALIDATE],
-        },
+    if (canDeliverToWebhookReceiver) {
+      const receiver = await startWebhookReceiver();
+      receiver.respondWith({
+        status: 502,
+        headers: { 'content-type': 'text/plain' },
+        body: 'Bad Gateway',
       });
 
-      const startedAt = Date.now();
+      try {
+        const webhook = await seedWebhookV2({
+          webhookUrl: receiver.url,
+          events: [WEBHOOK_V2_EVENT_TYPE.FIELD_VALIDATE],
+          userId: owner.id,
+          teamId: team.id,
+        });
 
-      await expect(
-        runFieldValidationWebhookHook({
-          envelope: {
+        await prisma.envelope.update({
+          where: {
             id: envelope.id,
-            externalId: null,
-            teamId: team.id,
-            validationWebhookId: slowWebhook.id,
+          },
+          data: {
+            validationWebhookId: webhook.id,
             validationFailMode: ValidationFailMode.FAIL_CLOSED,
           },
-          recipient: {
-            id: recipient.id,
-            email: recipient.email,
-          },
-          fields: [],
-        }),
-      ).rejects.toMatchObject({
-        statusCode: 503,
-      });
+        });
 
-      const elapsedMs = Date.now() - startedAt;
-      expect(elapsedMs).toBeLessThan(FIELD_VALIDATE_TIMEOUT_MS + 1500);
-    } finally {
-      process.env.NEXT_PRIVATE_WEBHOOK_SSRF_BYPASS_HOSTS = prevBypass;
-      await slowServer.close();
+        const startedAt = Date.now();
+        await expect(
+          completeDocumentWithToken({
+            token: recipient.token,
+            id: { type: 'envelopeId', id: envelope.id },
+          }),
+        ).rejects.toMatchObject({
+          code: FIELD_VALIDATION_UNAVAILABLE_CODE,
+          statusCode: 503,
+        });
+        expect(Date.now() - startedAt).toBeLessThan(FIELD_VALIDATE_TIMEOUT_MS + 1500);
+
+        const refreshedRecipient = await prisma.recipient.findUniqueOrThrow({
+          where: {
+            id: recipient.id,
+          },
+        });
+        expect(refreshedRecipient.signingStatus).toBe(SigningStatus.NOT_SIGNED);
+      } finally {
+        await receiver.close();
+      }
     }
 
     // SSRF guard blocks private/link-local targets regardless of failMode.

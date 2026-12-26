@@ -14,12 +14,14 @@ export const getEnvelopeRevisionCommentsRoute = authenticatedProcedure
   .input(ZGetEnvelopeRevisionCommentsRequestSchema)
   .output(ZGetEnvelopeRevisionCommentsResponseSchema)
   .query(async ({ input, ctx }) => {
-    const { envelopeId } = input;
+    const { envelopeId, page, perPage } = input;
     const { teamId, user } = ctx;
 
     ctx.logger.info({
       input: {
         envelopeId,
+        page,
+        perPage,
       },
     });
 
@@ -39,28 +41,6 @@ export const getEnvelopeRevisionCommentsRoute = authenticatedProcedure
         id: true,
         allowNegotiation: true,
         supersededByEnvelopeId: true,
-        revisionComments: {
-          orderBy: [
-            {
-              createdAt: 'asc',
-            },
-            {
-              id: 'asc',
-            },
-          ],
-          select: {
-            id: true,
-            recipientId: true,
-            envelopeItemId: true,
-            page: true,
-            x: true,
-            y: true,
-            w: true,
-            h: true,
-            text: true,
-            createdAt: true,
-          },
-        },
       },
     });
 
@@ -71,11 +51,50 @@ export const getEnvelopeRevisionCommentsRoute = authenticatedProcedure
       });
     }
 
+    const [comments, count] = await Promise.all([
+      prisma.envelopeRevisionComment.findMany({
+        where: {
+          envelopeId: envelope.id,
+        },
+        orderBy: [
+          {
+            createdAt: 'asc',
+          },
+          {
+            id: 'asc',
+          },
+        ],
+        skip: (page - 1) * perPage,
+        take: perPage,
+        select: {
+          id: true,
+          recipientId: true,
+          envelopeItemId: true,
+          page: true,
+          x: true,
+          y: true,
+          w: true,
+          h: true,
+          text: true,
+          createdAt: true,
+        },
+      }),
+      prisma.envelopeRevisionComment.count({
+        where: {
+          envelopeId: envelope.id,
+        },
+      }),
+    ]);
+
     return {
       envelopeId: envelope.id,
       allowNegotiation: envelope.allowNegotiation,
       supersededByEnvelopeId: envelope.supersededByEnvelopeId,
-      comments: envelope.revisionComments.map((comment) => ({
+      count,
+      currentPage: page,
+      perPage,
+      totalPages: Math.ceil(count / perPage),
+      comments: comments.map((comment) => ({
         id: comment.id,
         recipientId: comment.recipientId,
         envelopeItemId: comment.envelopeItemId,

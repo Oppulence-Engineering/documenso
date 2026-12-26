@@ -569,6 +569,9 @@ model Envelope {
   @@index([folderId])
   @@index([createdAt])
   @@index([updatedAt, id])
+  @@index([metadata], map: "Envelope_metadata_gin_idx", type: Gin)
+  @@index([supersededByEnvelopeId])
+  @@index([validationWebhookId])
 }
 
 enum EnvelopeRelationType {
@@ -608,6 +611,7 @@ enum EnvelopeBatchStatus {
 
 enum EnvelopeBatchItemStatus {
   PENDING
+  PROCESSING
   SUCCEEDED
   FAILED
 }
@@ -626,7 +630,7 @@ model EnvelopeBatchJob {
   failedItems        Int                 @default(0)
   completedAt        DateTime?
   createdAt          DateTime            @default(now())
-  updatedAt          DateTime            @updatedAt
+  updatedAt          DateTime            @default(now()) @updatedAt
 
   items EnvelopeBatchItem[]
 
@@ -647,7 +651,7 @@ model EnvelopeBatchItem {
   envelopeId         String?
   errorMessage       String?
   createdAt          DateTime                @default(now())
-  updatedAt          DateTime                @updatedAt
+  updatedAt          DateTime                @default(now()) @updatedAt
 
   batch EnvelopeBatchJob @relation(fields: [batchId], references: [id], onDelete: Cascade)
 
