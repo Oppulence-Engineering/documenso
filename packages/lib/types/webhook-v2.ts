@@ -62,6 +62,7 @@ export const WEBHOOK_V2_EVENT_TYPE = {
   FIELD_VALIDATE: 'field.validate',
   OTP_DISPATCH: 'otp.dispatch',
   SIEM_AUDIT_EVENT: 'siem.audit_event',
+  ENVELOPE_ACTIVITY: 'envelope.activity',
 } as const;
 
 export type TWebhookV2EventType = (typeof WEBHOOK_V2_EVENT_TYPE)[keyof typeof WEBHOOK_V2_EVENT_TYPE];
@@ -198,6 +199,16 @@ export type TWebhookV2EventData = {
     occurredAt: string;
     sanitizedMetadata: Record<string, Prisma.InputJsonValue>;
   };
+  [WEBHOOK_V2_EVENT_TYPE.ENVELOPE_ACTIVITY]: {
+    envelopeId: string;
+    recipientId: number | null;
+    eventType: 'OPENED' | 'PAGE_VIEWED' | 'DOWNLOADED' | 'PRINTED';
+    page: number | null;
+    dwellMs: number | null;
+    deviceCategory: string | null;
+    sessionHash: string | null;
+    occurredAt: string;
+  };
 };
 
 /**
@@ -225,6 +236,7 @@ export const WEBHOOK_V2_REDACTED_FIELDS: Record<TWebhookV2EventType, string[]> =
   [WEBHOOK_V2_EVENT_TYPE.FIELD_VALIDATE]: ['fields'],
   [WEBHOOK_V2_EVENT_TYPE.OTP_DISPATCH]: ['code', 'destinationMaskedOrRef'],
   [WEBHOOK_V2_EVENT_TYPE.SIEM_AUDIT_EVENT]: [],
+  [WEBHOOK_V2_EVENT_TYPE.ENVELOPE_ACTIVITY]: [],
 };
 
 export const isWebhookV2ReplayableEventType = (eventType: string | null | undefined): boolean => {

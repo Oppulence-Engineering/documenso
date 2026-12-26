@@ -19,6 +19,7 @@ import { downloadEnvelopeAuditLogPdfRoute } from './download-envelope-audit-log-
 import { downloadEnvelopeCertificatePdfRoute } from './download-envelope-certificate-pdf';
 import { downloadEnvelopeItemRoute } from './download-envelope-item';
 import { duplicateEnvelopeRoute } from './duplicate-envelope';
+import { getEnvelopeEngagementRoute, recordEnvelopeEngagementRoute } from './envelope-engagement';
 import { createEnvelopeFieldsRoute } from './envelope-fields/create-envelope-fields';
 import { deleteEnvelopeFieldRoute } from './envelope-fields/delete-envelope-field';
 import { getEnvelopeFieldRoute } from './envelope-fields/get-envelope-field';
@@ -126,6 +127,10 @@ export const envelopeRouter = router({
   },
   evidenceBundle: {
     get: getEnvelopeEvidenceBundleRoute,
+  },
+  engagement: {
+    record: recordEnvelopeEngagementRoute,
+    get: getEnvelopeEngagementRoute,
   },
   changes: getEnvelopeChangesRoute,
   structuredValues: {
