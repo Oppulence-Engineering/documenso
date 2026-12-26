@@ -171,6 +171,7 @@ export const signFieldWithToken = async ({
       envelopeId: envelope.id,
       fieldId: field.id,
       recipientId: recipient.id,
+      recipientToken: token,
     });
 
     if (lockedField.inserted) {

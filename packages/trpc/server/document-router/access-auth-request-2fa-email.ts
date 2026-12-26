@@ -2,6 +2,7 @@ import { AppError } from '@documenso/lib/errors/app-error';
 import { TWO_FACTOR_EMAIL_EXPIRATION_MINUTES } from '@documenso/lib/server-only/2fa/email/constants';
 import { send2FATokenEmail } from '@documenso/lib/server-only/2fa/email/send-2fa-token-email';
 import { assertRecipientTokenAccessPolicy } from '@documenso/lib/server-only/document/assert-recipient-token-access';
+import { isEnvelopeExpired } from '@documenso/lib/server-only/envelope/scheduling-policy';
 import { assertRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limit-middleware';
 import { request2FAEmailRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limits';
 import { DocumentAuth } from '@documenso/lib/types/document-auth';
@@ -77,6 +78,7 @@ export const accessAuthRequest2FAEmailRoute = procedure
         derivedRecipientAccessAuth.includes(DocumentAuth.EXTERNAL_TWO_FACTOR_AUTH) &&
         (envelope.status !== DocumentStatus.PENDING ||
           recipient.signingStatus !== SigningStatus.NOT_SIGNED ||
+          isEnvelopeExpired(envelope) ||
           isRecipientExpired(recipient));
 
       if (!derivedRecipientAccessAuth.includes(DocumentAuth.TWO_FACTOR_AUTH) && !isTerminalExternal2FA) {

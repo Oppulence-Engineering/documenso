@@ -131,7 +131,19 @@ route.get(
       }
     }
 
-    const watermarkConfig = parseWatermarkConfig(envelopeItem.envelope.watermarkConfigJson);
+    const rawWatermarkConfig = envelopeItem.envelope.watermarkConfigJson;
+    const watermarkConfig = parseWatermarkConfig(rawWatermarkConfig);
+
+    if (
+      envelopeItem.envelope.status !== DocumentStatus.COMPLETED &&
+      rawWatermarkConfig !== null &&
+      rawWatermarkConfig !== undefined &&
+      !watermarkConfig
+    ) {
+      c.header('Cache-Control', 'private, no-store');
+      return c.json({ error: 'Invalid pre-sign watermark configuration', code: 'WATERMARK_FAILED' }, 500);
+    }
+
     const shouldWatermark =
       envelopeItem.envelope.status !== DocumentStatus.COMPLETED && Boolean(watermarkConfig?.enabled);
 

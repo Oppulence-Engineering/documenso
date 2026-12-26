@@ -443,11 +443,32 @@ export const UNSAFE_replaceEnvelopeItemPdf = async ({
   });
 
   if (versionReferenceCount === 0) {
-    await prisma.documentData.delete({
+    const oldDocDataRow = await prisma.documentData.findUnique({
       where: {
         id: oldDocumentDataId,
       },
+      select: {
+        type: true,
+        data: true,
+        initialData: true,
+      },
     });
+
+    const deleted = await prisma.documentData.deleteMany({
+      where: {
+        id: oldDocumentDataId,
+        envelopeItem: {
+          is: null,
+        },
+      },
+    });
+
+    if (deleted.count === 1 && oldDocDataRow?.type === DocumentDataType.S3_PATH) {
+      const storage = getStorageProvider();
+      const s3Keys = Array.from(new Set([oldDocDataRow.data, oldDocDataRow.initialData].filter(Boolean)));
+
+      await Promise.allSettled(s3Keys.map((key) => storage.deleteFile(key).catch(() => undefined)));
+    }
   }
 
   let fields: Field[] | undefined;

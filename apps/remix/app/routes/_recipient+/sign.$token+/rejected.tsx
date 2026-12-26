@@ -4,6 +4,7 @@ import { loadRecipientBrandingByTeamId } from '@documenso/lib/server-only/brandi
 import { getDocumentAndSenderByToken } from '@documenso/lib/server-only/document/get-document-by-token';
 import { isRecipientAuthorized } from '@documenso/lib/server-only/document/is-recipient-authorized';
 import { verifyRecipientOtpSessionCookie } from '@documenso/lib/server-only/document/recipient-access-otp-session';
+import { isEnvelopeExpired } from '@documenso/lib/server-only/envelope/scheduling-policy';
 import { getFieldsForToken } from '@documenso/lib/server-only/field/get-fields-for-token';
 import { getRecipientByToken } from '@documenso/lib/server-only/recipient/get-recipient-by-token';
 import { DocumentAccessAuth } from '@documenso/lib/types/document-auth';
@@ -105,6 +106,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   const isTerminalRecipient =
     document.status !== DocumentStatus.PENDING ||
     recipient.signingStatus !== SigningStatus.NOT_SIGNED ||
+    isEnvelopeExpired(document) ||
     isRecipientExpired(recipient);
 
   // Don't leak data if access is denied.

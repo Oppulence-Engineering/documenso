@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 
 import { prisma } from '@documenso/prisma';
-import { DocumentStatus, EnvelopeEngagementEventType, EnvelopeType, WebhookScope } from '@prisma/client';
+import { DocumentStatus, EnvelopeEngagementEventType, EnvelopeType, SigningStatus, WebhookScope } from '@prisma/client';
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
 import { type TWebhookV2EventData, WEBHOOK_V2_EVENT_TYPE, WEBHOOK_VERSION } from '../../types/webhook-v2';
@@ -268,6 +268,7 @@ export const recordEnvelopeEngagementEvent = async ({
     },
     select: {
       id: true,
+      signingStatus: true,
       expiresAt: true,
       envelope: {
         select: {
@@ -293,12 +294,20 @@ export const recordEnvelopeEngagementEvent = async ({
     !recipient ||
     recipient.envelope.type !== EnvelopeType.DOCUMENT ||
     recipient.envelope.status === DocumentStatus.DRAFT ||
+    recipient.envelope.status === DocumentStatus.CANCELLED ||
     recipient.envelope.deletedAt !== null ||
     recipient.envelope.shreddedAt !== null
   ) {
     throw new AppError(AppErrorCode.NOT_FOUND, {
       message: 'Envelope not found',
       statusCode: 404,
+    });
+  }
+
+  if (recipient.signingStatus === SigningStatus.SKIPPED_BY_CONDITION) {
+    throw new AppError(AppErrorCode.FORBIDDEN, {
+      message: 'Recipient was skipped and cannot record engagement events',
+      statusCode: 403,
     });
   }
 

@@ -22,7 +22,7 @@ import { assertSenderNotDisabled } from '@documenso/lib/server-only/user/assert-
 import { isTspEnvelope } from '@documenso/lib/types/signature-level';
 import { unsafeBuildEnvelopeIdQuery } from '@documenso/lib/utils/envelope';
 import { prisma } from '@documenso/prisma';
-import { EnvelopeType } from '@prisma/client';
+import { DocumentStatus, EnvelopeType, RecipientRole, SigningStatus } from '@prisma/client';
 import { ZGenericSuccessResponse, ZSuccessResponseSchema } from '../schema';
 import { authenticatedProcedure, procedure, router } from '../trpc';
 import { findRecipientSuggestionsRoute } from './find-recipient-suggestions';
@@ -747,20 +747,33 @@ export const recipientRouter = router({
             message: 'Recipient attempted to complete a document they have already signed',
           });
 
+          // Enforce pre-view access gates before revealing ALREADY_SIGNED or minting a handoff token.
+          await assertRecipientTokenAccess({
+            token: input.token,
+            cookieHeader: ctx.req.headers.get('cookie'),
+            userId: ctx.user?.id,
+            getHeader: (headerName) => ctx.req.headers.get(headerName),
+            socketRemoteAddress: ctx.metadata.requestMetadata.socketRemoteAddress,
+          });
+
           let handoffToken: string | undefined;
 
           try {
-            await assertRecipientTokenAccess({
-              token: input.token,
-              cookieHeader: ctx.req.headers.get('cookie'),
-              userId: ctx.user?.id,
-              getHeader: (headerName) => ctx.req.headers.get(headerName),
-              socketRemoteAddress: ctx.metadata.requestMetadata.socketRemoteAddress,
-            });
-
             const recipientRecord = await prisma.recipient.findFirst({
               where: {
                 token: input.token,
+                role: {
+                  not: RecipientRole.CC,
+                },
+                signingStatus: SigningStatus.SIGNED,
+                envelope: {
+                  ...unsafeBuildEnvelopeIdQuery({ type: 'documentId', id: input.documentId }, EnvelopeType.DOCUMENT),
+                  status: {
+                    in: [DocumentStatus.PENDING, DocumentStatus.COMPLETED],
+                  },
+                  deletedAt: null,
+                  shreddedAt: null,
+                },
               },
               select: {
                 id: true,
@@ -772,7 +785,7 @@ export const recipientRouter = router({
                       where: {
                         inserted: true,
                         recipient: {
-                          signingStatus: 'SIGNED',
+                          signingStatus: SigningStatus.SIGNED,
                         },
                       },
                       orderBy: {

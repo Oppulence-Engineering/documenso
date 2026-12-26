@@ -100,4 +100,29 @@ describe('viewer-attributed pre-sign watermarking', () => {
     const reloaded = await PDF.load(pendingOutput);
     expect(reloaded.getPages()).toHaveLength(2);
   });
+
+  it('preserves date and IP attribution even when textTemplate and recipientEmail are very long', () => {
+    const config = parseWatermarkConfig({
+      enabled: true,
+      textTemplate: 'A'.repeat(120),
+      includeEmail: true,
+      includeDate: true,
+      includeIpHash: true,
+    });
+
+    if (!config) {
+      throw new Error('Expected valid watermark config');
+    }
+
+    const text = buildWatermarkText({
+      config,
+      recipientEmail: `${'very.long.recipient.name'.repeat(3)}@enterprise-customer.example.com`,
+      viewerIp: '198.51.100.42',
+      now: new Date('2026-06-15T00:00:00Z'),
+      secretOverride: 'unit-test-watermark-secret-key',
+    });
+
+    expect(text).toContain('2026-06-15');
+    expect(text).toMatch(/IP:[a-f0-9]{10}$/);
+  });
 });

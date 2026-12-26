@@ -126,7 +126,12 @@ export const resolveEffectiveAccessPinHash = ({
 };
 
 const derivePinCookieKey = (overrideSecret?: string): Buffer => {
-  const master = overrideSecret ?? (env('NEXT_PRIVATE_ENCRYPTION_KEY') || env('NEXTAUTH_SECRET'));
+  const master =
+    overrideSecret?.trim() ||
+    env('NEXT_PRIVATE_ENCRYPTION_KEY')?.trim() ||
+    env('NEXT_PRIVATE_ENCRYPTION_SECONDARY_KEY')?.trim() ||
+    env('NEXTAUTH_SECRET')?.trim() ||
+    '';
 
   if (!master) {
     throw new AppError(AppErrorCode.UNKNOWN_ERROR, {

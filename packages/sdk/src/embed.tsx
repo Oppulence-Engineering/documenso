@@ -19,7 +19,13 @@ export type DocumensoEmbedSignProps = {
   style?: CSSProperties;
   title?: string;
   onDocumentReady?: () => void;
-  onDocumentCompleted?: (data: { token: string; documentId: number; envelopeId: string; recipientId: number }) => void;
+  onDocumentCompleted?: (data: {
+    token: string;
+    documentId: number;
+    envelopeId: string;
+    recipientId: number;
+    handoffToken?: string | null;
+  }) => void;
   onDocumentRejected?: (data: {
     token: string;
     documentId: number;

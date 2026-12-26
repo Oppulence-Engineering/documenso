@@ -1,6 +1,9 @@
 import { PDF_SIZE_A4_72PPI } from '@documenso/lib/constants/pdf';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
-import { buildEvidenceBundleZip } from '@documenso/lib/server-only/envelope/evidence-bundle';
+import {
+  buildEvidenceBundleZip,
+  normalizeDeterministicPdfTrailerId,
+} from '@documenso/lib/server-only/envelope/evidence-bundle';
 import { getEnvelopeWhereInput } from '@documenso/lib/server-only/envelope/get-envelope-by-id';
 import { extractPreSealSha256FromProof } from '@documenso/lib/server-only/pdf/certificate-metadata';
 import { generateCertificatePdf } from '@documenso/lib/server-only/pdf/generate-certificate-pdf';
@@ -38,17 +41,29 @@ export const getEnvelopeEvidenceBundleRoute = authenticatedProcedure
       where: envelopeWhereInput,
       include: {
         envelopeItems: {
-          orderBy: {
-            order: 'asc',
-          },
+          orderBy: [
+            {
+              order: 'asc',
+            },
+            {
+              id: 'asc',
+            },
+          ],
           include: {
             documentData: true,
           },
         },
         sealProof: true,
         documentMeta: true,
-        recipients: true,
+        recipients: {
+          orderBy: {
+            id: 'asc',
+          },
+        },
         fields: {
+          orderBy: {
+            id: 'asc',
+          },
           include: {
             signature: true,
           },
@@ -144,7 +159,11 @@ export const getEnvelopeEvidenceBundleRoute = authenticatedProcedure
         pageHeight: PDF_SIZE_A4_72PPI.height,
       });
 
-      completionCertificatePdf = Buffer.from(await certPdf.save());
+      const rawCertBytes = Buffer.from(await certPdf.save());
+      completionCertificatePdf = normalizeDeterministicPdfTrailerId(
+        rawCertBytes,
+        `evidence-cert-id-v1:${envelope.id}:${envelope.completedAt?.toISOString() ?? ''}`,
+      );
     }
 
     const bundle = buildEvidenceBundleZip({

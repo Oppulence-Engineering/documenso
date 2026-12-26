@@ -429,7 +429,7 @@ async function handleV2Loader({ params, request }: Route.LoaderArgs) {
     );
   }
 
-  if (isExpired) {
+  if (!isCompleted && !isRejected && isExpired) {
     throw data(
       {
         type: 'embed-recipient-expired',

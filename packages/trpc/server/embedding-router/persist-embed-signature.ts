@@ -2,6 +2,7 @@ import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { assertRecipientTokenAccess } from '@documenso/lib/server-only/document/assert-recipient-token-access';
 import { getEmbedSignatureSettingsByTeamId } from '@documenso/lib/server-only/embedding/get-embed-signature-settings';
 import { upsertEmbedSignature } from '@documenso/lib/server-only/embedding/upsert-embed-signature';
+import { isEnvelopeExpired } from '@documenso/lib/server-only/envelope/scheduling-policy';
 import { assertRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limit-middleware';
 import { persistEmbedSignatureRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limits';
 import { isRecipientExpired } from '@documenso/lib/utils/recipients';
@@ -38,6 +39,7 @@ export const persistEmbedSignatureRoute = maybeAuthenticatedProcedure
           type: EnvelopeType.DOCUMENT,
           status: DocumentStatus.PENDING,
           deletedAt: null,
+          shreddedAt: null,
         },
       },
       select: {
@@ -47,12 +49,13 @@ export const persistEmbedSignatureRoute = maybeAuthenticatedProcedure
         envelope: {
           select: {
             teamId: true,
+            expiresAt: true,
           },
         },
       },
     });
 
-    if (!recipient || isRecipientExpired(recipient)) {
+    if (!recipient || isEnvelopeExpired(recipient.envelope) || isRecipientExpired(recipient)) {
       throw new AppError(AppErrorCode.NOT_FOUND, {
         message: 'Recipient not found',
       });

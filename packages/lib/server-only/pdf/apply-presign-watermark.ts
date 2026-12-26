@@ -40,7 +40,7 @@ export const parseWatermarkConfig = (raw: unknown): WatermarkConfig | null => {
  * Normalizes watermark text to printable ASCII so standard PDF Helvetica rendering
  * never throws on unsupported glyphs or control characters.
  */
-const sanitizeWatermarkAscii = (text: string): string => {
+const sanitizeWatermarkAscii = (text: string, maxLength: number): string => {
   let out = '';
 
   for (let i = 0; i < text.length; i += 1) {
@@ -52,14 +52,22 @@ const sanitizeWatermarkAscii = (text: string): string => {
     }
   }
 
-  return out.trim().slice(0, 180);
+  return out.trim().slice(0, maxLength);
 };
 
-const computeViewerIpTag = (viewerIp: string): string => {
+const computeViewerIpTag = (viewerIp: string, secretOverride?: string): string => {
   const secret =
+    secretOverride?.trim() ||
     env('NEXT_PRIVATE_ENCRYPTION_SECONDARY_KEY')?.trim() ||
     env('NEXT_PRIVATE_ENCRYPTION_KEY')?.trim() ||
-    'documenso-watermark-fallback-key';
+    (process.env.NODE_ENV === 'test' ? 'test-watermark-ip-hmac-key-only' : '');
+
+  if (!secret) {
+    throw new AppError('WATERMARK_FAILED', {
+      message: 'Server encryption secret is not configured for viewer IP watermarking',
+      statusCode: 500,
+    });
+  }
 
   const key = Buffer.from(
     crypto.hkdfSync('sha256', Buffer.from(secret, 'utf8'), WATERMARK_IP_HKDF_SALT, WATERMARK_IP_HKDF_INFO, 32),
@@ -73,18 +81,25 @@ export const buildWatermarkText = ({
   recipientEmail,
   viewerIp,
   now = new Date(),
+  secretOverride,
 }: {
   config: WatermarkConfig;
   recipientEmail?: string | null;
   viewerIp?: string | null;
   now?: Date;
+  secretOverride?: string;
 }): string => {
   const parts: string[] = [];
 
-  parts.push(config.textTemplate ?? 'CONFIDENTIAL');
+  // Bound template and email individually so date and viewer IP attribution are never truncated.
+  const templatePart = sanitizeWatermarkAscii(config.textTemplate ?? 'CONFIDENTIAL', 80) || 'CONFIDENTIAL';
+  parts.push(templatePart);
 
   if (config.includeEmail && recipientEmail) {
-    parts.push(recipientEmail.trim().toLowerCase());
+    const emailPart = sanitizeWatermarkAscii(recipientEmail.trim().toLowerCase(), 64);
+    if (emailPart) {
+      parts.push(emailPart);
+    }
   }
 
   if (config.includeDate) {
@@ -92,10 +107,10 @@ export const buildWatermarkText = ({
   }
 
   if (config.includeIpHash && viewerIp) {
-    parts.push(`IP:${computeViewerIpTag(viewerIp)}`);
+    parts.push(`IP:${computeViewerIpTag(viewerIp, secretOverride)}`);
   }
 
-  return sanitizeWatermarkAscii(parts.join(' | ')) || 'CONFIDENTIAL';
+  return parts.join(' | ');
 };
 
 export const applyPresignWatermarkToPdf = async ({
@@ -105,6 +120,7 @@ export const applyPresignWatermarkToPdf = async ({
   recipientEmail,
   viewerIp,
   now = new Date(),
+  secretOverride,
 }: {
   pdfBytes: Uint8Array;
   config: WatermarkConfig | null | undefined;
@@ -112,6 +128,7 @@ export const applyPresignWatermarkToPdf = async ({
   recipientEmail?: string | null;
   viewerIp?: string | null;
   now?: Date;
+  secretOverride?: string;
 }): Promise<Uint8Array> => {
   // Never mutate sealed/completed PDF bytes so PAdES-LTV signatures remain cryptographically intact.
   if (envelopeStatus === DocumentStatus.COMPLETED || !config || !config.enabled) {
@@ -123,6 +140,7 @@ export const applyPresignWatermarkToPdf = async ({
     recipientEmail,
     viewerIp,
     now,
+    secretOverride,
   });
 
   try {
@@ -136,16 +154,25 @@ export const applyPresignWatermarkToPdf = async ({
     }
 
     const pages = pdf.getPages();
+    const diagRad = (35 * Math.PI) / 180;
+    const cosDiag = Math.cos(diagRad);
+    const sinDiag = Math.sin(diagRad);
 
     for (const page of pages) {
       const cropBox = page.getCropBox();
       const rotation = ((page.rotation % 360) + 360) % 360;
       const cx = cropBox.x + cropBox.width / 2;
       const cy = cropBox.y + cropBox.height / 2;
-      const maxSpan = Math.hypot(cropBox.width, cropBox.height) * 0.78;
 
-      const rawTextWidthAtUnitSize = Math.max(1, watermarkText.length * 0.56);
-      const effectiveFontSize = Math.max(8, Math.min(config.fontSize, Math.floor(maxSpan / rawTextWidthAtUnitSize)));
+      const visWidth = rotation === 90 || rotation === 270 ? cropBox.height : cropBox.width;
+      const visHeight = rotation === 90 || rotation === 270 ? cropBox.width : cropBox.height;
+
+      // Exact maximum centered 35-degree chord fitting inside the visible CropBox on portrait, narrow, or wide pages.
+      const maxSpan = Math.min(visWidth / cosDiag, visHeight / sinDiag) * 0.84;
+
+      // Conservative Helvetica glyph-width factor (0.68 em) prevents uppercase/wide strings from clipping margins.
+      const rawTextWidthAtUnitSize = Math.max(1, watermarkText.length * 0.68);
+      const effectiveFontSize = Math.max(4, Math.min(config.fontSize, Math.floor(maxSpan / rawTextWidthAtUnitSize)));
       const estimatedTextWidth = rawTextWidthAtUnitSize * effectiveFontSize;
 
       page.drawText(watermarkText, {

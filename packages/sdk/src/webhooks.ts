@@ -169,7 +169,7 @@ export const ZFieldValidationErrorSchema = z.object({
   fieldId: z.string().min(1).optional(),
   externalId: z.string().min(1).optional(),
   fieldExternalId: z.string().min(1).optional(),
-  message: z.string().min(1),
+  message: z.string().min(1).max(500),
 });
 
 export type FieldValidationError = z.infer<typeof ZFieldValidationErrorSchema>;
@@ -622,13 +622,24 @@ export const createDocumensoWebhookConsumer = ({
         });
       }
 
-      return jsonResult(422, {
-        valid: false,
-        fieldErrors: outcome.fieldErrors.map((err) => ({
+      const normalizedErrors = outcome.fieldErrors
+        .map((err) => ({
           ...(err.fieldId ? { fieldId: err.fieldId } : {}),
           ...(err.externalId || err.fieldExternalId ? { externalId: err.externalId ?? err.fieldExternalId } : {}),
-          message: err.message,
-        })),
+          message: err.message.trim().slice(0, 500),
+        }))
+        .filter((err) => err.message.length > 0);
+
+      return jsonResult(422, {
+        valid: false,
+        fieldErrors:
+          normalizedErrors.length > 0
+            ? normalizedErrors
+            : [
+                {
+                  message: 'Field validation failed',
+                },
+              ],
       });
     }
 

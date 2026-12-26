@@ -35,6 +35,7 @@ const CODE_WINDOW = 10;
 export type External2FACodeOptions = {
   envelopeId: string;
   recipientId: number;
+  recipientToken?: string;
 };
 
 export type ValidateExternal2FACodeOptions = External2FACodeOptions & {
@@ -259,6 +260,7 @@ export class External2FA {
     const { code, expiresAt } = await External2FA.generateCode({
       envelopeId: envelope.id,
       recipientId: recipient.id,
+      recipientToken: recipient.token,
     });
 
     const result = await Webhook.sendSync({
@@ -309,10 +311,18 @@ export class External2FA {
   }
 }
 
-const getCodeSecret = ({ envelopeId, recipientId }: External2FACodeOptions) => {
+const getCodeSecret = ({ envelopeId, recipientId, recipientToken }: External2FACodeOptions) => {
   if (!DOCUMENSO_ENCRYPTION_KEY) {
     throw new Error('Missing DOCUMENSO_ENCRYPTION_KEY');
   }
 
-  return hmac(sha256, DOCUMENSO_ENCRYPTION_KEY, `external-2fa|v1|recipient:${recipientId}|id:${envelopeId}`);
+  const tokenPart = recipientToken
+    ? `|tfp:${createHash('sha256').update(recipientToken, 'utf8').digest('hex').slice(0, 32)}`
+    : '';
+
+  return hmac(
+    sha256,
+    DOCUMENSO_ENCRYPTION_KEY,
+    `external-2fa|v1|recipient:${recipientId}|id:${envelopeId}${tokenPart}`,
+  );
 };

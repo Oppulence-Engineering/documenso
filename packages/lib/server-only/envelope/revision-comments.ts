@@ -245,6 +245,7 @@ export const submitEnvelopeRevisionComments = async ({
         where: {
           id: recipient.id,
           envelopeId: recipient.envelope.id,
+          token,
         },
         select: {
           id: true,

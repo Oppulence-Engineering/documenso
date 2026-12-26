@@ -61,9 +61,10 @@ const sanitizeZipPath = (rawPath: string): string => {
   return normalized;
 };
 
-const MAX_ZIP32_ENTRIES = 0xffff;
+// Exclude PKZIP ZIP64 sentinel values (0xffff / 0xffffffff) so pure ZIP32 archives stay compliant.
+const MAX_ZIP32_ENTRIES = 0xfffe;
 const MAX_ZIP32_UINT16 = 0xffff;
-const MAX_ZIP32_UINT32 = 0xffffffff;
+const MAX_ZIP32_UINT32 = 0xfffffffe;
 
 /**
  * Builds a deterministic standard PKZIP archive (DEFLATE via `node:zlib` with fixed
@@ -165,6 +166,58 @@ export const buildDeterministicZip = (entries: readonly ZipEntryInput[]): Buffer
   eocd.writeUInt16LE(0, 20);
 
   return Buffer.concat([...localParts, centralDirectory, eocd]);
+};
+
+/**
+ * Replaces any random PDF trailer `/ID [<hex> <hex>]` entry in-place with an
+ * equal-length deterministic hex ID derived from `seed`, preserving exact xref
+ * byte offsets while guaranteeing byte-identical certificates across calls.
+ */
+export const normalizeDeterministicPdfTrailerId = (pdfBytes: Buffer, seed: string): Buffer => {
+  const out = Buffer.from(pdfBytes);
+  const scanStart = Math.max(0, out.length - 4096);
+  const tail = out.subarray(scanStart).toString('latin1');
+  const idIndex = tail.lastIndexOf('/ID');
+
+  if (idIndex === -1) {
+    return out;
+  }
+
+  const bracketOpen = tail.indexOf('[', idIndex + 3);
+  const bracketClose = bracketOpen === -1 ? -1 : tail.indexOf(']', bracketOpen + 1);
+
+  if (bracketOpen === -1 || bracketClose === -1) {
+    return out;
+  }
+
+  const deterministicHex = createHash('sha256').update(seed, 'utf8').digest('hex').toUpperCase();
+  const inner = tail.slice(bracketOpen + 1, bracketClose);
+  let pos = 0;
+
+  while (pos < inner.length) {
+    const lt = inner.indexOf('<', pos);
+
+    if (lt === -1) {
+      break;
+    }
+
+    const gt = inner.indexOf('>', lt + 1);
+
+    if (gt === -1) {
+      break;
+    }
+
+    const hexLen = gt - lt - 1;
+
+    if (hexLen > 0 && hexLen <= 64) {
+      const replacement = deterministicHex.repeat(Math.ceil(hexLen / deterministicHex.length)).slice(0, hexLen);
+      out.write(replacement, scanStart + bracketOpen + 1 + lt + 1, hexLen, 'latin1');
+    }
+
+    pos = gt + 1;
+  }
+
+  return out;
 };
 
 export type EvidenceBundleBatesEntry = {

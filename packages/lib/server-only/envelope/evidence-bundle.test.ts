@@ -2,7 +2,12 @@ import { createHash } from 'node:crypto';
 import { inflateRawSync, crc32 as zlibCrc32 } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 
-import { buildDeterministicZip, buildEvidenceBundleZip, computeCrc32 } from './evidence-bundle';
+import {
+  buildDeterministicZip,
+  buildEvidenceBundleZip,
+  computeCrc32,
+  normalizeDeterministicPdfTrailerId,
+} from './evidence-bundle';
 
 const parseZipAndVerifyCentralDirectory = (zip: Buffer): Map<string, Buffer> => {
   const entries = new Map<string, Buffer>();
@@ -171,5 +176,24 @@ describe('evidence-bundle deterministic PKZIP exporter', () => {
         { path: 'dir\\file.txt', data: Buffer.from('two') },
       ]),
     ).toThrow(/Duplicate ZIP entry path/i);
+  });
+
+  it('normalizes random PDF trailer /ID hex strings deterministically without altering byte length', () => {
+    const pdfA = Buffer.from(
+      '%PDF-1.7\n1 0 obj <<>> endobj\ntrailer << /Size 2 /ID [<0123456789ABCDEF0123456789ABCDEF> <FEDCBA9876543210FEDCBA9876543210>] >>\n%%EOF\n',
+      'latin1',
+    );
+    const pdfB = Buffer.from(
+      '%PDF-1.7\n1 0 obj <<>> endobj\ntrailer << /Size 2 /ID [<AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA> <BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB>] >>\n%%EOF\n',
+      'latin1',
+    );
+
+    const normA = normalizeDeterministicPdfTrailerId(pdfA, 'env_123:2026-01-01');
+    const normB = normalizeDeterministicPdfTrailerId(pdfB, 'env_123:2026-01-01');
+
+    expect(normA.byteLength).toBe(pdfA.byteLength);
+    expect(normB.byteLength).toBe(pdfB.byteLength);
+    expect(normA.equals(normB)).toBe(true);
+    expect(normA.equals(pdfA)).toBe(false);
   });
 });

@@ -7,6 +7,7 @@ import {
   EnvelopeType,
   IdvVerificationStatus,
   ReadStatus,
+  RecipientRole,
   SendStatus,
   SigningStatus,
   WebhookScope,
@@ -31,7 +32,7 @@ import {
   shouldDispatchViaWebhook,
 } from '../webhooks/v2/dispatch-multi-channel-delivery';
 import { type SendWebhookSyncResult, Webhook } from '../webhooks/v2/webhook';
-import { assertReassignmentAllowed, extractEmailDomain } from './reassign-recipient-policy';
+import { assertReassignmentAllowed, extractEmailDomain, normalizeReassignmentEmail } from './reassign-recipient-policy';
 import { updateRecipientNextReminder } from './update-recipient-next-reminder';
 
 export { assertReassignmentAllowed, extractEmailDomain };
@@ -72,7 +73,15 @@ export const reassignRecipient = async ({
   apiRequestMetadata,
   sendWebhookEvent,
 }: ReassignRecipientOptions) => {
-  const normalizedNewEmail = newEmail.trim().toLowerCase();
+  const normalizedNewEmail = normalizeReassignmentEmail(newEmail);
+
+  if (!normalizedNewEmail) {
+    throw new AppError(AppErrorCode.INVALID_BODY, {
+      message: 'New recipient email must be a valid email address',
+      statusCode: 400,
+    });
+  }
+
   const normalizedNewName = newName.trim();
   const normalizedReason = reason?.trim() ? reason.trim() : null;
 
@@ -491,7 +500,11 @@ export const reassignRecipient = async ({
     }
   }
 
-  if (shouldNotifyNow && shouldDispatchViaWebhook(txResult.distributionChannels)) {
+  if (
+    shouldNotifyNow &&
+    txResult.recipientRole !== RecipientRole.CC &&
+    shouldDispatchViaWebhook(txResult.distributionChannels)
+  ) {
     const deliveryResult = await dispatchMultiChannelDelivery({
       envelope: {
         id: txResult.envelopeId,
@@ -513,7 +526,7 @@ export const reassignRecipient = async ({
       locale: txResult.locale,
     }).catch(() => ({ delivered: 0, attempted: 0 }));
 
-    if (!shouldDispatchViaEmail(txResult.distributionChannels) && deliveryResult.delivered > 0) {
+    if (!emailDispatched && deliveryResult.delivered > 0) {
       const sentAt = new Date();
       await prisma.recipient.updateMany({
         where: {

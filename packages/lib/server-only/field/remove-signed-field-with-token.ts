@@ -77,6 +77,7 @@ export const removeSignedFieldWithToken = async ({
       envelopeId: envelope.id,
       fieldId: field.id,
       recipientId: recipient.id,
+      recipientToken: token,
     });
 
     await tx.field.update({

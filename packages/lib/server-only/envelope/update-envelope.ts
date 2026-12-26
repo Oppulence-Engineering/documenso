@@ -443,27 +443,43 @@ export const updateEnvelope = async ({
   const updatedEnvelope = await prisma.$transaction(async (tx) => {
     await assertEnvelopeMutable(envelope, tx);
 
-    if (nextScheduledSendAt !== undefined && envelope.status !== DocumentStatus.DRAFT) {
+    const currentSchedule = await tx.envelope.findUnique({
+      where: {
+        id: envelope.id,
+      },
+      select: {
+        status: true,
+        shreddedAt: true,
+        scheduledSendAt: true,
+        expiresAt: true,
+      },
+    });
+
+    if (!currentSchedule || currentSchedule.shreddedAt !== null) {
+      throw new AppError(AppErrorCode.FORBIDDEN, {
+        message: 'Envelope has been shredded and cannot be modified',
+        statusCode: 403,
+      });
+    }
+
+    if (nextScheduledSendAt !== undefined && currentSchedule.status !== DocumentStatus.DRAFT) {
       throw new AppError(AppErrorCode.INVALID_REQUEST, {
         message: 'scheduledSendAt can only be modified while the envelope is in DRAFT status',
         statusCode: 400,
       });
     }
 
-    const currentSchedule = await tx.envelope.findUnique({
-      where: {
-        id: envelope.id,
-      },
-      select: {
-        scheduledSendAt: true,
-        expiresAt: true,
-      },
-    });
+    if (nextExpiresAt !== undefined && currentSchedule.status === DocumentStatus.COMPLETED) {
+      throw new AppError(AppErrorCode.INVALID_REQUEST, {
+        message: 'expiresAt cannot be modified on a completed envelope',
+        statusCode: 400,
+      });
+    }
 
     assertValidScheduleWindow({
       scheduledSendAt:
-        nextScheduledSendAt === undefined ? (currentSchedule?.scheduledSendAt ?? null) : nextScheduledSendAt,
-      expiresAt: nextExpiresAt === undefined ? (currentSchedule?.expiresAt ?? null) : nextExpiresAt,
+        nextScheduledSendAt === undefined ? (currentSchedule.scheduledSendAt ?? null) : nextScheduledSendAt,
+      expiresAt: nextExpiresAt === undefined ? (currentSchedule.expiresAt ?? null) : nextExpiresAt,
     });
 
     const result = await tx.envelope.update({
@@ -521,13 +537,13 @@ export const updateEnvelope = async ({
       });
     }
 
+    // Recompute reminders inside the envelope lock so concurrent signing or sweeps cannot be overwritten.
+    if ((meta && 'reminderSettings' in meta) || data.reminderScheduleJson !== undefined) {
+      await recomputeNextReminderForEnvelope(result.id, tx);
+    }
+
     return result;
   });
-
-  // Recompute reminders for active recipients when reminder settings or schedule change.
-  if ((meta && 'reminderSettings' in meta) || data.reminderScheduleJson !== undefined) {
-    await recomputeNextReminderForEnvelope(envelope.id);
-  }
 
   if (envelope.type === EnvelopeType.TEMPLATE) {
     await triggerWebhook({

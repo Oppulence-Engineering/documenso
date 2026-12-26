@@ -29,7 +29,10 @@ type RecipientOtpSessionPayload =
 
 const deriveSigningKey = (secretOverride?: string): Buffer => {
   const baseSecret =
-    secretOverride ?? env('NEXT_PRIVATE_ENCRYPTION_KEY') ?? env('NEXT_PRIVATE_ENCRYPTION_SECONDARY_KEY') ?? '';
+    secretOverride?.trim() ||
+    env('NEXT_PRIVATE_ENCRYPTION_KEY')?.trim() ||
+    env('NEXT_PRIVATE_ENCRYPTION_SECONDARY_KEY')?.trim() ||
+    '';
 
   if (!baseSecret) {
     throw new Error('NEXT_PRIVATE_ENCRYPTION_KEY is required to sign recipient OTP session cookies');

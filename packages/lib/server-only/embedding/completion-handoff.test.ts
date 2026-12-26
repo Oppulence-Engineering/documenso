@@ -153,4 +153,59 @@ describe('signed post-completion handoff tokens', () => {
     expect(summary.netTotalMinor).toBe(50_000);
     expect(summary.currency).toBe('EUR');
   });
+
+  it('nulls netTotalMinor on cross-currency tables and binds currency strictly to the total field', () => {
+    const usdTable = {
+      currency: 'USD',
+      rows: [{ id: 'r1', label: 'A', unitPriceMinor: 1000, defaultQuantity: 1, minQuantity: 1, maxQuantity: 5 }],
+    };
+    const eurTable = {
+      currency: 'EUR',
+      rows: [{ id: 'r2', label: 'B', unitPriceMinor: 2000, defaultQuantity: 1, minQuantity: 1, maxQuantity: 5 }],
+    };
+
+    const crossCurrency = extractCompletionFinancialSummary([
+      {
+        id: 1,
+        externalId: 'table_a',
+        type: 'TEXT',
+        inserted: true,
+        customText: JSON.stringify({ selections: [{ id: 'r1', selected: true, quantity: 1 }] }),
+        fieldMeta: { lineItemTable: usdTable },
+      },
+      {
+        id: 2,
+        externalId: 'table_b',
+        type: 'TEXT',
+        inserted: true,
+        customText: JSON.stringify({ selections: [{ id: 'r2', selected: true, quantity: 1 }] }),
+        fieldMeta: { lineItemTable: eurTable },
+      },
+    ]);
+
+    expect(crossCurrency.netTotalMinor).toBeNull();
+    expect(crossCurrency.currency).toBeNull();
+
+    const scopedCurrency = extractCompletionFinancialSummary([
+      {
+        id: 1,
+        externalId: 'aaa_unrelated_fee',
+        type: 'TEXT',
+        inserted: true,
+        customText: '500',
+        fieldMeta: { typedFormat: { kind: 'currency_minor', currency: 'EUR' } },
+      },
+      {
+        id: 2,
+        externalId: 'zzz_net_total_minor',
+        type: 'TEXT',
+        inserted: true,
+        customText: '95000',
+        fieldMeta: { typedFormat: { kind: 'currency_minor', currency: 'USD' } },
+      },
+    ]);
+
+    expect(scopedCurrency.netTotalMinor).toBe(95_000);
+    expect(scopedCurrency.currency).toBe('USD');
+  });
 });

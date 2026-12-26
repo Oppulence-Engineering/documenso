@@ -446,7 +446,11 @@ test('[DOCUMENT_AUTH]: with sequential signing, an external 2FA code is sent onl
   expect(await requestCode(request, second)).toBe(AppErrorCode.RECIPIENT_OUT_OF_TURN);
   expect(receiver.requests).toHaveLength(0);
 
-  const { code } = await External2FA.generateCode({ envelopeId, recipientId: first.id });
+  const { code } = await External2FA.generateCode({
+    envelopeId,
+    recipientId: first.id,
+    recipientToken: first.token,
+  });
 
   expect(
     await completeDocument(request, {
@@ -471,13 +475,20 @@ test('[DOCUMENT_AUTH]: completion refuses each code that is not the current exte
 
   const otherDocument = await seedDocument([EXTERNAL]);
 
-  const external = async (recipientId: number, id = envelopeId, now?: number): Promise<TRecipientAccessAuth> => {
-    const { code } = await External2FA.generateCode({ envelopeId: id, recipientId }, now);
+  const external = async (
+    rec: Pick<Recipient, 'id' | 'token'>,
+    id = envelopeId,
+    now?: number,
+  ): Promise<TRecipientAccessAuth> => {
+    const { code } = await External2FA.generateCode(
+      { envelopeId: id, recipientId: rec.id, recipientToken: rec.token },
+      now,
+    );
 
     return { type: 'EXTERNAL_TWO_FACTOR_AUTH', token: code };
   };
 
-  const peerCode = await external(peer.id);
+  const peerCode = await external(peer);
 
   expect(await completeDocument(request, { documentId, recipient: peer, accessAuthOptions: peerCode })).toBe('SIGNED');
 
@@ -493,13 +504,13 @@ test('[DOCUMENT_AUTH]: completion refuses each code that is not the current exte
     {
       name: 'code of a recipient of another envelope',
       recipient: target,
-      accessAuthOptions: await external(otherDocument.recipients[0].id, otherDocument.envelopeId),
+      accessAuthOptions: await external(otherDocument.recipients[0], otherDocument.envelopeId),
       method: 'external',
     },
     {
       name: 'code that expired',
       recipient: target,
-      accessAuthOptions: await external(target.id, envelopeId, Date.now() - 5 * 60_000),
+      accessAuthOptions: await external(target, envelopeId, Date.now() - 5 * 60_000),
       method: 'external',
     },
     {
@@ -515,7 +526,7 @@ test('[DOCUMENT_AUTH]: completion refuses each code that is not the current exte
     {
       name: 'external code for a recipient with only internal 2FA',
       recipient: emailOnly,
-      accessAuthOptions: await external(emailOnly.id),
+      accessAuthOptions: await external(emailOnly),
       method: 'external',
     },
   ] satisfies { name: string; recipient: Recipient; accessAuthOptions: TRecipientAccessAuth; method: string }[];
@@ -562,7 +573,11 @@ test('[DOCUMENT_AUTH]: a signed-in recipient cannot use account auth in place of
     AppErrorCode.TWO_FACTOR_AUTH_FAILED,
   );
 
-  const { code } = await External2FA.generateCode({ envelopeId, recipientId: recipient.id });
+  const { code } = await External2FA.generateCode({
+    envelopeId,
+    recipientId: recipient.id,
+    recipientToken: recipient.token,
+  });
 
   expect(
     await completeDocument(request, {
@@ -705,7 +720,11 @@ test('[DOCUMENT_AUTH]: recipient cannot try more than 5 2FA codes in 15 minutes'
     recipients: [recipient],
   } = await seedDocument([EXTERNAL]);
 
-  const { code } = await External2FA.generateCode({ envelopeId, recipientId: recipient.id });
+  const { code } = await External2FA.generateCode({
+    envelopeId,
+    recipientId: recipient.id,
+    recipientToken: recipient.token,
+  });
   const wrongCode = code === '000000' ? '111111' : '000000';
 
   // The limit counts in fixed 15-minute buckets. When a reset is close, wait for it so that all attempts share one bucket.

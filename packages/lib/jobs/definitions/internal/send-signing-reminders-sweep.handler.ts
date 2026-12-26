@@ -13,29 +13,66 @@ const MAX_SCAN_PAGES = 20;
 export const run = async ({ io }: { payload: TSendSigningRemindersSweepJobDefinition; io: JobRunIO }) => {
   const now = new Date();
   const eligibleRecipientIds: number[] = [];
-  let cursorId: number | undefined;
+  let lastNextReminderAt: Date | null = null;
+  let lastId: number | null = null;
 
   for (let page = 0; page < MAX_SCAN_PAGES && eligibleRecipientIds.length < MAX_ELIGIBLE_PER_SWEEP; page += 1) {
-    const batch = await prisma.recipient.findMany({
+    const batch: Array<{
+      id: number;
+      nextReminderAt: Date | null;
+      envelope: {
+        reminderScheduleJson: unknown;
+        _count: {
+          revisionComments: number;
+        };
+      };
+    }> = await prisma.recipient.findMany({
       where: {
-        nextReminderAt: {
-          lte: now,
-        },
+        AND: [
+          ...(lastNextReminderAt !== null && lastId !== null
+            ? [
+                {
+                  OR: [
+                    {
+                      nextReminderAt: {
+                        gt: lastNextReminderAt,
+                        lte: now,
+                      },
+                    },
+                    {
+                      nextReminderAt: lastNextReminderAt,
+                      id: {
+                        gt: lastId,
+                      },
+                    },
+                  ],
+                },
+              ]
+            : [
+                {
+                  nextReminderAt: {
+                    lte: now,
+                  },
+                },
+              ]),
+          {
+            OR: [
+              {
+                expiresAt: null,
+              },
+              {
+                expiresAt: {
+                  gt: now,
+                },
+              },
+            ],
+          },
+        ],
         signingStatus: SigningStatus.NOT_SIGNED,
         sendStatus: SendStatus.SENT,
         role: {
           not: RecipientRole.CC,
         },
-        OR: [
-          {
-            expiresAt: null,
-          },
-          {
-            expiresAt: {
-              gt: now,
-            },
-          },
-        ],
         envelope: {
           status: DocumentStatus.PENDING,
           deletedAt: null,
@@ -60,16 +97,9 @@ export const run = async ({ io }: { payload: TSendSigningRemindersSweepJobDefini
           id: 'asc',
         },
       ],
-      ...(cursorId !== undefined
-        ? {
-            cursor: {
-              id: cursorId,
-            },
-            skip: 1,
-          }
-        : {}),
       select: {
         id: true,
+        nextReminderAt: true,
         envelope: {
           select: {
             reminderScheduleJson: true,
@@ -92,7 +122,9 @@ export const run = async ({ io }: { payload: TSendSigningRemindersSweepJobDefini
       break;
     }
 
-    cursorId = batch[batch.length - 1].id;
+    const lastRow = batch[batch.length - 1];
+    lastNextReminderAt = lastRow.nextReminderAt;
+    lastId = lastRow.id;
 
     for (const recipient of batch) {
       if (

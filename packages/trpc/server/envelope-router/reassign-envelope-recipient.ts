@@ -35,6 +35,13 @@ export const reassignEnvelopeRecipientRoute = maybeAuthenticatedProcedure
       });
     }
 
+    if (ctx.session?.isEmbed) {
+      throw new AppError(AppErrorCode.FORBIDDEN, {
+        message: 'Embed sessions must provide a recipientToken to reassign a recipient',
+        statusCode: 403,
+      });
+    }
+
     if (!ctx.user || !ctx.teamId) {
       throw new AppError(AppErrorCode.UNAUTHORIZED, {
         message: 'Authentication required when reassigning without a recipientToken',

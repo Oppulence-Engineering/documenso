@@ -97,7 +97,7 @@ export const setEnvelopeScheduleRoute = authenticatedProcedure
         expiresAt: nextExpiresAt,
       });
 
-      return await tx.envelope.update({
+      const result = await tx.envelope.update({
         where: {
           id: locked.id,
         },
@@ -125,11 +125,13 @@ export const setEnvelopeScheduleRoute = authenticatedProcedure
           reminderScheduleJson: true,
         },
       });
-    });
 
-    if (reminderSchedule !== undefined) {
-      await recomputeNextReminderForEnvelope(updated.id);
-    }
+      if (reminderSchedule !== undefined) {
+        await recomputeNextReminderForEnvelope(result.id, tx);
+      }
+
+      return result;
+    });
 
     return {
       envelopeId: updated.id,

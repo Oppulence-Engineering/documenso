@@ -354,6 +354,7 @@ export const filesRoute = new Hono<HonoEnv>()
               type: true,
               teamId: true,
               status: true,
+              expiresAt: true,
               authOptions: true,
               accessPolicyJson: true,
               team: {
@@ -414,6 +415,7 @@ export const filesRoute = new Hono<HonoEnv>()
         !derivedRecipientAccessAuth.includes(DocumentAuth.TWO_FACTOR_AUTH) &&
         (recipient.envelope.status !== DocumentStatus.PENDING ||
           recipient.signingStatus !== SigningStatus.NOT_SIGNED ||
+          isEnvelopeExpired(recipient.envelope) ||
           isRecipientExpired(recipient));
 
       try {
@@ -629,8 +631,10 @@ export const filesRoute = new Hono<HonoEnv>()
           envelope: {
             select: {
               id: true,
+              userId: true,
               type: true,
               status: true,
+              expiresAt: true,
               deletedAt: true,
               shreddedAt: true,
               accessPinHash: true,
@@ -806,8 +810,10 @@ export const filesRoute = new Hono<HonoEnv>()
           envelope: {
             select: {
               id: true,
+              userId: true,
               type: true,
               status: true,
+              expiresAt: true,
               deletedAt: true,
               shreddedAt: true,
               accessPinHash: true,
@@ -909,9 +915,21 @@ export const filesRoute = new Hono<HonoEnv>()
       if (
         recipient.envelope.status !== DocumentStatus.PENDING ||
         recipient.signingStatus !== SigningStatus.NOT_SIGNED ||
+        isEnvelopeExpired(recipient.envelope) ||
         isRecipientExpired(recipient)
       ) {
         return c.json({ error: 'Envelope is no longer eligible for identity verification' }, 403);
+      }
+
+      try {
+        await assertSenderNotDisabled({ userId: recipient.envelope.userId });
+      } catch (error) {
+        if (error instanceof AppError) {
+          const { status, body } = AppError.toRestAPIError(error);
+          return c.json({ error: body.message, code: error.code }, error.statusCode === 413 ? 413 : status);
+        }
+
+        return c.json({ error: 'Forbidden' }, 403);
       }
 
       try {
@@ -942,11 +960,26 @@ export const filesRoute = new Hono<HonoEnv>()
 
         const idvOutcome = await prisma.$transaction(async (tx) => {
           const lockedEnvelope = await lockEnvelope(tx, recipient.envelope.id);
+          const lockedRecipient = await tx.recipient.findFirst({
+            where: {
+              id: recipient.id,
+              envelopeId: recipient.envelope.id,
+              token,
+            },
+            select: {
+              signingStatus: true,
+              expiresAt: true,
+            },
+          });
 
           if (
+            !lockedRecipient ||
             lockedEnvelope.shreddedAt !== null ||
             lockedEnvelope.deletedAt !== null ||
-            lockedEnvelope.status !== DocumentStatus.PENDING
+            lockedEnvelope.status !== DocumentStatus.PENDING ||
+            lockedRecipient.signingStatus !== SigningStatus.NOT_SIGNED ||
+            isEnvelopeExpired(lockedEnvelope) ||
+            isRecipientExpired(lockedRecipient)
           ) {
             return {
               outcome: 'INELIGIBLE' as const,
@@ -1097,6 +1130,7 @@ export const filesRoute = new Hono<HonoEnv>()
               userId: true,
               type: true,
               status: true,
+              expiresAt: true,
               deletedAt: true,
               shreddedAt: true,
               teamId: true,
@@ -1131,6 +1165,7 @@ export const filesRoute = new Hono<HonoEnv>()
       if (
         recipient.envelope.status !== DocumentStatus.PENDING ||
         recipient.signingStatus !== SigningStatus.NOT_SIGNED ||
+        isEnvelopeExpired(recipient.envelope) ||
         isRecipientExpired(recipient)
       ) {
         return c.json({ error: 'Envelope is no longer accepting signer uploads' }, 403);
@@ -1252,6 +1287,7 @@ export const filesRoute = new Hono<HonoEnv>()
               where: {
                 id: recipient.id,
                 envelopeId: recipient.envelope.id,
+                token,
               },
               select: {
                 id: true,
@@ -1266,6 +1302,7 @@ export const filesRoute = new Hono<HonoEnv>()
               lockedEnvelope.shreddedAt !== null ||
               lockedEnvelope.status !== DocumentStatus.PENDING ||
               lockedRecipient.signingStatus !== SigningStatus.NOT_SIGNED ||
+              isEnvelopeExpired(lockedEnvelope) ||
               isRecipientExpired(lockedRecipient)
             ) {
               throw new AppError(AppErrorCode.FORBIDDEN, {
@@ -1448,7 +1485,19 @@ export const filesRoute = new Hono<HonoEnv>()
         }
       }
 
-      const watermarkConfig = parseWatermarkConfig(envelopeItem.envelope.watermarkConfigJson);
+      const rawWatermarkConfig = envelopeItem.envelope.watermarkConfigJson;
+      const watermarkConfig = parseWatermarkConfig(rawWatermarkConfig);
+
+      if (
+        envelopeItem.envelope.status !== DocumentStatus.COMPLETED &&
+        rawWatermarkConfig !== null &&
+        rawWatermarkConfig !== undefined &&
+        !watermarkConfig
+      ) {
+        c.header('Cache-Control', 'private, no-store');
+        return c.json({ error: 'Invalid pre-sign watermark configuration', code: 'WATERMARK_FAILED' }, 500);
+      }
+
       const shouldWatermark =
         envelopeItem.envelope.status !== DocumentStatus.COMPLETED && Boolean(watermarkConfig?.enabled);
       const recipientEmail = envelopeItem.envelope.recipients[0]?.email ?? null;
@@ -1577,7 +1626,19 @@ export const filesRoute = new Hono<HonoEnv>()
         }
       }
 
-      const watermarkConfig = parseWatermarkConfig(envelopeItem.envelope.watermarkConfigJson);
+      const rawWatermarkConfig = envelopeItem.envelope.watermarkConfigJson;
+      const watermarkConfig = parseWatermarkConfig(rawWatermarkConfig);
+
+      if (
+        envelopeItem.envelope.status !== DocumentStatus.COMPLETED &&
+        rawWatermarkConfig !== null &&
+        rawWatermarkConfig !== undefined &&
+        !watermarkConfig
+      ) {
+        c.header('Cache-Control', 'private, no-store');
+        return c.json({ error: 'Invalid pre-sign watermark configuration', code: 'WATERMARK_FAILED' }, 500);
+      }
+
       const shouldWatermark =
         envelopeItem.envelope.status !== DocumentStatus.COMPLETED && Boolean(watermarkConfig?.enabled);
       const recipientEmail = envelopeItem.envelope.recipients[0]?.email ?? null;

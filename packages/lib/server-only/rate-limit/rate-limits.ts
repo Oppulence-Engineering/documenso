@@ -242,6 +242,13 @@ export const dryRunFieldValidateRateLimit = createRateLimit({
   window: '15m',
 });
 
+// Bounds synchronous V2 DLQ replay bursts and outbound HTTP amplification.
+export const replayWebhookDlqRateLimit = createRateLimit({
+  action: 'webhook.dlq-replay',
+  max: 30,
+  window: '15m',
+});
+
 // Bounds anonymous signing-token engagement telemetry bursts per IP/token.
 export const recordEnvelopeEngagementRateLimit = createRateLimit({
   action: 'envelope.record-engagement',

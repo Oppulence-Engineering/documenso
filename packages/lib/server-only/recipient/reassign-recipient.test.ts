@@ -1,7 +1,7 @@
 import { ReassignmentPolicy } from '@prisma/client';
 import { describe, expect, it } from 'vitest';
 
-import { assertReassignmentAllowed, extractEmailDomain } from './reassign-recipient-policy';
+import { assertReassignmentAllowed, extractEmailDomain, normalizeReassignmentEmail } from './reassign-recipient-policy';
 
 describe('governed signer reassignment policy', () => {
   it('blocks reassignment when policy is DISABLED', () => {
@@ -77,5 +77,8 @@ describe('governed signer reassignment policy', () => {
     expect(extractEmailDomain('a@b@acme.com')).toBeNull();
     expect(extractEmailDomain('user@acme.com.')).toBeNull();
     expect(extractEmailDomain('user@sub.domain.co')).toBe('sub.domain.co');
+    expect(extractEmailDomain('bob@ac\u00ADme.com')).toBeNull();
+    expect(extractEmailDomain('bob\u202E@acme.com')).toBeNull();
+    expect(normalizeReassignmentEmail('Bob@ACME\u3002com')).toBe('bob@acme.com');
   });
 });

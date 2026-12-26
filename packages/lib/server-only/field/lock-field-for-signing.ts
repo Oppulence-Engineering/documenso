@@ -11,6 +11,8 @@ export type LockFieldForSigningOptions = {
   fieldId: number;
   /** The recipient acting on the field: an assistant when prefilling another recipient's field. */
   recipientId: number;
+  /** When set, re-verifies the recipient's live signing token under lock so concurrent reassignment cannot be bypassed. */
+  recipientToken?: string;
 };
 
 /**
@@ -19,7 +21,7 @@ export type LockFieldForSigningOptions = {
  */
 export const lockFieldForSigning = async (
   tx: Prisma.TransactionClient,
-  { envelopeId, fieldId, recipientId }: LockFieldForSigningOptions,
+  { envelopeId, fieldId, recipientId, recipientToken }: LockFieldForSigningOptions,
 ) => {
   const envelope = await lockEnvelope(tx, envelopeId);
 
@@ -41,6 +43,11 @@ export const lockFieldForSigning = async (
     where: {
       id: recipientId,
       envelopeId,
+      ...(recipientToken
+        ? {
+            token: recipientToken,
+          }
+        : {}),
     },
   });
 

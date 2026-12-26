@@ -92,9 +92,12 @@ export const extractCompletionFinancialSummary = (
   const structuredValuesSha256 = createHash('sha256').update(JSON.stringify(canonicalEntries), 'utf8').digest('hex');
 
   let lineItemGrandTotalMinor: number | null = null;
+  let lineItemCurrency: string | null = null;
+  let lineItemInvalidated = false;
   let explicitNetTotalMinor: number | null = null;
+  let explicitNetTotalCurrency: string | null = null;
   let depositMinor: number | null = null;
-  let currency: string | null = null;
+  let depositCurrency: string | null = null;
 
   for (const field of sortedInserted) {
     const trimmed = field.customText.trim();
@@ -114,50 +117,47 @@ export const extractCompletionFinancialSummary = (
           const recomputed = parseAndRecomputeLineItemTableValue(parsedConfig.data, trimmed, {
             allowExistingComputed: true,
           });
+          const tableCurrency = /^[A-Z]{3}$/.test(recomputed.currency) ? recomputed.currency : null;
 
-          if (lineItemGrandTotalMinor === null) {
-            lineItemGrandTotalMinor = recomputed.grandTotalMinor;
-          } else {
-            const sum: number = lineItemGrandTotalMinor + recomputed.grandTotalMinor;
-            if (Number.isSafeInteger(sum)) {
-              lineItemGrandTotalMinor = sum;
-            }
-          }
+          if (!lineItemInvalidated) {
+            if (lineItemCurrency !== null && tableCurrency !== null && lineItemCurrency !== tableCurrency) {
+              // Never sum minor units across mismatched currencies.
+              lineItemInvalidated = true;
+              lineItemGrandTotalMinor = null;
+              lineItemCurrency = null;
+            } else if (lineItemGrandTotalMinor === null) {
+              lineItemGrandTotalMinor = recomputed.grandTotalMinor;
+              lineItemCurrency = tableCurrency;
+            } else {
+              const sum: number = lineItemGrandTotalMinor + recomputed.grandTotalMinor;
 
-          if (!currency && /^[A-Z]{3}$/.test(recomputed.currency)) {
-            currency = recomputed.currency;
-          }
-        } catch {
-          // Ignore malformed or non-recomputable line-item payloads.
-        }
-      } else if (trimmed.startsWith('{')) {
-        try {
-          const parsed = JSON.parse(trimmed) as {
-            kind?: unknown;
-            currency?: unknown;
-            grandTotalMinor?: unknown;
-          };
-
-          if (
-            parsed.kind === 'line_item_table' &&
-            typeof parsed.grandTotalMinor === 'number' &&
-            Number.isSafeInteger(parsed.grandTotalMinor)
-          ) {
-            if (lineItemGrandTotalMinor === null) {
-              lineItemGrandTotalMinor = parsed.grandTotalMinor;
-            }
-
-            if (!currency && typeof parsed.currency === 'string' && /^[A-Z]{3}$/.test(parsed.currency)) {
-              currency = parsed.currency;
+              if (Number.isSafeInteger(sum)) {
+                lineItemGrandTotalMinor = sum;
+                if (!lineItemCurrency && tableCurrency) {
+                  lineItemCurrency = tableCurrency;
+                }
+              } else {
+                // Fail closed to null rather than emitting a truncated partial total on integer overflow.
+                lineItemInvalidated = true;
+                lineItemGrandTotalMinor = null;
+                lineItemCurrency = null;
+              }
             }
           }
         } catch {
-          // Ignore malformed non-JSON text.
+          // Ignore malformed or non-recomputable line-item payloads; never trust unverified client JSON.
         }
       }
     }
 
     const ext = (field.externalId ?? '').toLowerCase();
+    const typedFormat = meta?.typedFormat as { kind?: unknown; currency?: unknown } | undefined;
+    const fieldTypedCurrency =
+      typedFormat?.kind === 'currency_minor' &&
+      typeof typedFormat.currency === 'string' &&
+      /^[A-Z]{3}$/.test(typedFormat.currency)
+        ? typedFormat.currency
+        : null;
 
     if (/^-?\d+$/.test(trimmed)) {
       const parsedInt = Number(trimmed);
@@ -165,24 +165,23 @@ export const extractCompletionFinancialSummary = (
       if (Number.isSafeInteger(parsedInt)) {
         if (ext.includes('net_total_minor') || ext.includes('grand_total_minor')) {
           explicitNetTotalMinor = parsedInt;
+          explicitNetTotalCurrency = fieldTypedCurrency;
         } else if (ext.includes('deposit_minor')) {
           depositMinor = parsedInt;
+          depositCurrency = fieldTypedCurrency;
         }
       }
     }
-
-    const typedFormat = meta?.typedFormat as { kind?: unknown; currency?: unknown } | undefined;
-    const lineItemTableMeta = meta?.lineItemTable as { currency?: unknown } | undefined;
-    const candidateCurrency =
-      typedFormat?.kind === 'currency_minor' ? typedFormat.currency : lineItemTableMeta?.currency;
-
-    if (!currency && typeof candidateCurrency === 'string' && /^[A-Z]{3}$/.test(candidateCurrency)) {
-      currency = candidateCurrency;
-    }
   }
 
+  const netTotalMinor = explicitNetTotalMinor ?? lineItemGrandTotalMinor;
+  const currency =
+    explicitNetTotalMinor !== null
+      ? (explicitNetTotalCurrency ?? lineItemCurrency ?? depositCurrency)
+      : (lineItemCurrency ?? depositCurrency);
+
   return {
-    netTotalMinor: explicitNetTotalMinor ?? lineItemGrandTotalMinor,
+    netTotalMinor,
     depositMinor,
     currency,
     structuredValuesSha256,

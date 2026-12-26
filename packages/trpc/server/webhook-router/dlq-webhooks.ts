@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { TEAM_MEMBER_ROLE_PERMISSIONS_MAP } from '@documenso/lib/constants/teams';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { jobs } from '@documenso/lib/jobs/client';
+import { assertRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limit-middleware';
+import { replayWebhookDlqRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limits';
 import { Webhook } from '@documenso/lib/server-only/webhooks/v2/webhook';
 import { ZWebhookPayloadSchema } from '@documenso/lib/types/webhook-payload';
 import {
@@ -370,6 +372,13 @@ export const replayOrganisationWebhookDlqRoute = authenticatedProcedure
   .mutation(async ({ input, ctx }) => {
     const { organisationId, webhookCallId } = input;
 
+    assertRateLimit(
+      await replayWebhookDlqRateLimit.check({
+        ip: ctx.metadata.requestMetadata.ipAddress ?? 'unknown',
+        identifier: `org:${organisationId}`,
+      }),
+    );
+
     const organisation = await prisma.organisation.findFirst({
       where: buildOrganisationWhereQuery({
         organisationId,
@@ -425,8 +434,15 @@ export const replayInstanceWebhookDlqRoute = adminProcedure
   .meta(replayInstanceWebhookDlqMeta)
   .input(ZReplayInstanceWebhookDlqRequestSchema)
   .output(ZReplayWebhookDlqResponseSchema)
-  .mutation(async ({ input }) => {
+  .mutation(async ({ input, ctx }) => {
     const { webhookCallId } = input;
+
+    assertRateLimit(
+      await replayWebhookDlqRateLimit.check({
+        ip: ctx.metadata.requestMetadata.ipAddress ?? 'unknown',
+        identifier: `admin:${ctx.user.id}`,
+      }),
+    );
 
     return await replayWebhookDlqCall({
       id: webhookCallId,
@@ -482,6 +498,13 @@ export const replayTeamWebhookDlqRoute = authenticatedProcedure
   .output(ZReplayWebhookDlqResponseSchema)
   .mutation(async ({ input, ctx }) => {
     const { webhookCallId } = input;
+
+    assertRateLimit(
+      await replayWebhookDlqRateLimit.check({
+        ip: ctx.metadata.requestMetadata.ipAddress ?? 'unknown',
+        identifier: `team:${ctx.teamId}`,
+      }),
+    );
 
     const team = await prisma.team.findFirst({
       where: buildTeamWhereQuery({

@@ -1,5 +1,5 @@
 import { prisma } from '@documenso/prisma';
-import { DocumentDistributionMethod, RecipientRole, SendStatus, SigningStatus } from '@prisma/client';
+import { DocumentDistributionMethod, type Prisma, RecipientRole, SendStatus, SigningStatus } from '@prisma/client';
 
 import { resolveNextReminderAt, ZEnvelopeReminderSettings } from '../../constants/envelope-reminder';
 import { computeNextReminderAt, parseReminderSchedule } from '../envelope/scheduling-policy';
@@ -20,29 +20,38 @@ export const updateRecipientNextReminder = async (options: {
   reminderCount?: number;
   resetReminderCount?: boolean;
   reminderSettings?: ReturnType<typeof ZEnvelopeReminderSettings.parse> | null;
+  tx?: Prisma.TransactionClient;
 }) => {
-  const { recipientId, envelopeId, sentAt, lastReminderSentAt, reminderCount = 0, resetReminderCount } = options;
+  const { recipientId, envelopeId, sentAt, lastReminderSentAt, reminderCount = 0, resetReminderCount, tx } = options;
+  const db = tx ?? prisma;
   const effectiveReminderCount = resetReminderCount ? 0 : reminderCount;
 
-  const envelope = await prisma.envelope.findFirst({
+  const envelope = await db.envelope.findFirst({
     where: {
       id: envelopeId,
     },
     select: {
       reminderScheduleJson: true,
+      distributionChannels: true,
       documentMeta: {
         select: {
           reminderSettings: true,
+          distributionMethod: true,
         },
       },
     },
   });
 
+  const isEmailDistribution = envelope?.documentMeta?.distributionMethod !== DocumentDistributionMethod.NONE;
+  const isWebhookDistribution = shouldDispatchViaWebhook(envelope?.distributionChannels);
+  const canDeliverReminders = isEmailDistribution || isWebhookDistribution;
   const customSchedule = parseReminderSchedule(envelope?.reminderScheduleJson);
 
   let nextReminderAt: Date | null;
 
-  if (customSchedule) {
+  if (!canDeliverReminders) {
+    nextReminderAt = null;
+  } else if (customSchedule) {
     nextReminderAt = computeNextReminderAt({
       sentAt,
       reminderCount: effectiveReminderCount,
@@ -65,9 +74,10 @@ export const updateRecipientNextReminder = async (options: {
     });
   }
 
-  await prisma.recipient.update({
+  await db.recipient.updateMany({
     where: {
       id: recipientId,
+      signingStatus: SigningStatus.NOT_SIGNED,
     },
     data: {
       nextReminderAt,
@@ -82,11 +92,14 @@ export const updateRecipientNextReminder = async (options: {
 
 /**
  * Recompute `nextReminderAt` for all active (unsigned, sent) recipients
- * of a given envelope. Call when document-level reminder settings or
- * `reminderScheduleJson` change.
+ * of a given envelope. Pass `tx` when executing inside a `lockEnvelope`
+ * transaction to prevent lost-update races against concurrent signing or
+ * reminder sweeps.
  */
-export const recomputeNextReminderForEnvelope = async (envelopeId: string) => {
-  const envelope = await prisma.envelope.findFirst({
+export const recomputeNextReminderForEnvelope = async (envelopeId: string, tx?: Prisma.TransactionClient) => {
+  const db = tx ?? prisma;
+
+  const envelope = await db.envelope.findFirst({
     where: {
       id: envelopeId,
     },
@@ -113,7 +126,7 @@ export const recomputeNextReminderForEnvelope = async (envelopeId: string) => {
 
   const now = new Date();
 
-  const recipients = await prisma.recipient.findMany({
+  const recipients = await db.recipient.findMany({
     where: {
       envelopeId,
       signingStatus: SigningStatus.NOT_SIGNED,
@@ -143,34 +156,34 @@ export const recomputeNextReminderForEnvelope = async (envelopeId: string) => {
     },
   });
 
-  await Promise.all(
-    recipients.map(async (recipient) => {
-      if (!recipient.sentAt) {
-        return;
-      }
+  for (const recipient of recipients) {
+    if (!recipient.sentAt) {
+      continue;
+    }
 
-      const nextReminderAt =
-        customSchedule && (isEmailDistribution || isWebhookDistribution)
-          ? computeNextReminderAt({
-              sentAt: recipient.sentAt,
-              reminderCount: recipient.reminderCount,
-              schedule: customSchedule,
-            })
-          : resolveNextReminderAt({
-              config: settings,
-              sentAt: recipient.sentAt,
-              lastReminderSentAt: recipient.lastReminderSentAt,
-              reminderCount: recipient.reminderCount,
-            });
+    const nextReminderAt =
+      customSchedule && (isEmailDistribution || isWebhookDistribution)
+        ? computeNextReminderAt({
+            sentAt: recipient.sentAt,
+            reminderCount: recipient.reminderCount,
+            schedule: customSchedule,
+          })
+        : resolveNextReminderAt({
+            config: settings,
+            sentAt: recipient.sentAt,
+            lastReminderSentAt: recipient.lastReminderSentAt,
+            reminderCount: recipient.reminderCount,
+          });
 
-      await prisma.recipient.update({
-        where: {
-          id: recipient.id,
-        },
-        data: {
-          nextReminderAt,
-        },
-      });
-    }),
-  );
+    await db.recipient.updateMany({
+      where: {
+        id: recipient.id,
+        signingStatus: SigningStatus.NOT_SIGNED,
+        reminderCount: recipient.reminderCount,
+      },
+      data: {
+        nextReminderAt,
+      },
+    });
+  }
 };

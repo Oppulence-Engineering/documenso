@@ -257,6 +257,7 @@ export const isRecipientAuthorized = async ({
       return await External2FA.validateCode({
         envelopeId: recipient.envelopeId,
         recipientId: recipient.id,
+        recipientToken: recipient.token,
         code: token,
       });
     })

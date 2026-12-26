@@ -4,6 +4,7 @@ import { AppError } from '@documenso/lib/errors/app-error';
 import type { TTemplate } from '@documenso/lib/types/template';
 import { extractFormulaConfigFromMeta } from '@documenso/lib/universal/formula-ast';
 import { isRequiredField } from '@documenso/lib/utils/advanced-fields-helpers';
+import { buildSafeCompletionRedirectUrl } from '@documenso/lib/utils/completion-redirect-url';
 import { getDocumentDataUrlForPdfViewer } from '@documenso/lib/utils/envelope-download';
 import { trpc } from '@documenso/trpc/react';
 import { Card, CardContent } from '@documenso/ui/primitives/card';
@@ -122,10 +123,10 @@ export const DirectTemplatePageView = ({
           }),
       });
 
-      const redirectUrl = template.templateMeta?.redirectUrl;
+      const safeRedirectUrl = buildSafeCompletionRedirectUrl(template.templateMeta?.redirectUrl);
 
-      if (redirectUrl) {
-        window.location.href = redirectUrl;
+      if (safeRedirectUrl) {
+        window.location.href = safeRedirectUrl;
       } else {
         window.location.href = `/sign/${token}/complete`;
       }

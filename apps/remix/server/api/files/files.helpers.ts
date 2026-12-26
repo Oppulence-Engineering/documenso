@@ -233,8 +233,11 @@ const handleStaticFileRequest = async ({
 
     c.header('Content-Disposition', contentDisposition(filename));
 
-    // For downloads, prevent caching to ensure fresh data
-    c.header('Cache-Control', 'no-cache, no-store, must-revalidate');
+    // For downloads, prevent caching to ensure fresh data; include `private` when viewer-attributed/protected.
+    c.header(
+      'Cache-Control',
+      disableCaching ? 'private, no-cache, no-store, must-revalidate' : 'no-cache, no-store, must-revalidate',
+    );
     c.header('Pragma', 'no-cache');
     c.header('Expires', '0');
   }
@@ -251,6 +254,8 @@ const handlePendingFileRequest = async ({
   documentData,
   context: c,
   cmekContext,
+  noStoreCache,
+  transformPdf,
 }: PendingFileRequestOptions) => {
   if (envelope.status !== DocumentStatus.PENDING) {
     const errorCode = match(envelope.status)
@@ -300,8 +305,9 @@ const handlePendingFileRequest = async ({
   ).toString('hex');
 
   const isCmekProtected = await hasEnvelopeCmekKey(cmekContext);
+  const disableCaching = Boolean(noStoreCache || transformPdf || isCmekProtected);
 
-  if (!isCmekProtected && c.req.header('If-None-Match') === etag) {
+  if (!disableCaching && c.req.header('If-None-Match') === etag) {
     c.header('ETag', etag);
     c.header('Cache-Control', 'no-store, private');
 
@@ -333,11 +339,26 @@ const handlePendingFileRequest = async ({
     },
   });
 
-  const pdf = await generatePartialSignedPdf({
+  let pdf = await generatePartialSignedPdf({
     pdfData: file,
     fields,
     contents,
   });
+
+  if (transformPdf) {
+    try {
+      pdf = await transformPdf(pdf);
+    } catch (error) {
+      c.header('Cache-Control', 'private, no-store');
+
+      if (error instanceof AppError) {
+        const { status: errorStatus, body } = AppError.toRestAPIError(error);
+        return c.json({ error: body.message, code: error.code }, errorStatus);
+      }
+
+      return c.json({ error: 'Failed to prepare protected PDF', code: 'WATERMARK_FAILED' }, 500);
+    }
+  }
 
   c.get('logger').info({
     source: 'pendingPdfDownload',
@@ -348,8 +369,11 @@ const handlePendingFileRequest = async ({
   });
 
   c.header('Content-Type', 'application/pdf');
-  c.header('Cache-Control', 'no-store, private');
-  c.header('ETag', etag);
+  c.header('Cache-Control', 'private, no-store');
+
+  if (!disableCaching) {
+    c.header('ETag', etag);
+  }
 
   const baseTitle = removePdfExtension(title);
   const filename = `${baseTitle}_pending.pdf`;

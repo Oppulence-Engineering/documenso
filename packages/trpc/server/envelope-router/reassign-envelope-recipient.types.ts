@@ -5,6 +5,7 @@ import { z } from 'zod';
 import type { TrpcRouteMeta } from '../trpc';
 
 export const reassignEnvelopeRecipientMeta: TrpcRouteMeta = {
+  allowEmbedSession: true,
   openapi: {
     method: 'POST',
     path: '/envelope/recipient/reassign',

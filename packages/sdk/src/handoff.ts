@@ -43,7 +43,9 @@ export const verifyCompletionHandoffToken = ({
   secret: string;
   nowSeconds?: number;
 }): VerifyCompletionHandoffResult => {
-  if (!secret) {
+  const trimmedSecret = secret.trim();
+
+  if (!trimmedSecret) {
     return { valid: false, reason: 'signature_mismatch' };
   }
 
@@ -54,7 +56,7 @@ export const verifyCompletionHandoffToken = ({
   }
 
   const signingInput = `${parts[0]}.${parts[1]}`;
-  const key = deriveHandoffKey(secret);
+  const key = deriveHandoffKey(trimmedSecret);
   const expectedSig = Buffer.from(createHmac('sha256', key).update(signingInput, 'utf8').digest('base64url'), 'utf8');
   const providedSig = Buffer.from(parts[2], 'utf8');
 

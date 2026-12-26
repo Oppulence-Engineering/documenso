@@ -132,7 +132,17 @@ export async function rejectDocumentOnBehalfOf({
       });
     }
 
-    if (lockedRecipient?.signingStatus !== SigningStatus.NOT_SIGNED) {
+    assertEnvelopeNotExpired(lockedEnvelope);
+
+    if (!lockedRecipient) {
+      throw new AppError(AppErrorCode.NOT_FOUND, {
+        message: `Recipient ${recipient.id} not found`,
+      });
+    }
+
+    assertRecipientNotExpired(lockedRecipient);
+
+    if (lockedRecipient.signingStatus !== SigningStatus.NOT_SIGNED) {
       throw new AppError(AppErrorCode.INVALID_REQUEST, {
         message: `Recipient ${recipient.id} has already actioned this document`,
       });

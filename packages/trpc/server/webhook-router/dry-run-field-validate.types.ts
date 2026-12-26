@@ -17,9 +17,7 @@ export const dryRunFieldValidateMeta: TrpcRouteMeta = {
 
 export const ZDryRunFieldValidateRequestSchema = z.object({
   webhookId: z.string().min(1),
-  envelopeId: z.string().min(1).optional().default('env_dry_run'),
   externalId: z.string().nullable().optional().default(null),
-  recipientId: z.number().int().positive().optional().default(1),
   recipientEmail: z.string().email().optional().default('dry-run@example.com'),
   failMode: z.nativeEnum(ValidationFailMode).optional().default(ValidationFailMode.FAIL_CLOSED),
   fields: z

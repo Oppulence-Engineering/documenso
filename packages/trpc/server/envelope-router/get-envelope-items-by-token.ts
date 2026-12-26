@@ -2,9 +2,12 @@ import { assertNotEmbedSession } from '@documenso/auth/server/lib/session/embed-
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { assertRecipientTokenAccess } from '@documenso/lib/server-only/document/assert-recipient-token-access';
 import { getEnvelopeWhereInput } from '@documenso/lib/server-only/envelope/get-envelope-by-id';
+import { isEnvelopeExpired } from '@documenso/lib/server-only/envelope/scheduling-policy';
 import { getOrganisationTemplateWhereInput } from '@documenso/lib/server-only/template/get-organisation-template-by-id';
+import { assertSenderNotDisabled } from '@documenso/lib/server-only/user/assert-user-not-disabled';
+import { isRecipientExpired } from '@documenso/lib/utils/recipients';
 import { prisma } from '@documenso/prisma';
-import { EnvelopeType } from '@prisma/client';
+import { DocumentStatus, EnvelopeType, SigningStatus } from '@prisma/client';
 
 import { maybeAuthenticatedProcedure } from '../trpc';
 import {
@@ -73,6 +76,8 @@ const handleGetEnvelopeItemsByToken = async ({ envelopeId, token }: { envelopeId
     where: {
       id: envelopeId,
       type: EnvelopeType.DOCUMENT, // You cannot get template envelope items by token.
+      deletedAt: null,
+      shreddedAt: null,
       recipients: {
         some: {
           token,
@@ -85,12 +90,37 @@ const handleGetEnvelopeItemsByToken = async ({ envelopeId, token }: { envelopeId
           documentData: true,
         },
       },
+      recipients: {
+        where: {
+          token,
+        },
+        select: {
+          signingStatus: true,
+          expiresAt: true,
+        },
+        take: 1,
+      },
     },
   });
 
   if (!envelope) {
     throw new AppError(AppErrorCode.NOT_FOUND, {
       message: 'Envelope could not be found',
+    });
+  }
+
+  await assertSenderNotDisabled({ userId: envelope.userId });
+
+  const recipient = envelope.recipients[0];
+  const isActioned =
+    envelope.status === DocumentStatus.COMPLETED ||
+    recipient?.signingStatus === SigningStatus.SIGNED ||
+    recipient?.signingStatus === SigningStatus.REJECTED;
+
+  if (!isActioned && (isEnvelopeExpired(envelope) || (recipient && isRecipientExpired(recipient)))) {
+    throw new AppError(AppErrorCode.RECIPIENT_EXPIRED, {
+      message: 'Envelope has expired',
+      statusCode: 410,
     });
   }
 

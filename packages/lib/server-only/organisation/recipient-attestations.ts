@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { prisma } from '@documenso/prisma';
 import type { Prisma, RecipientAttestationType } from '@prisma/client';
 
+import { AppError, AppErrorCode } from '../../errors/app-error';
 import { env } from '../../utils/env';
 
 export const DEFAULT_IDV_ATTESTATION_TTL_DAYS = 90;
@@ -14,7 +15,14 @@ const deriveAttestationHashKey = (): Buffer => {
   const secret =
     env('NEXT_PRIVATE_ENCRYPTION_SECONDARY_KEY')?.trim() ||
     env('NEXT_PRIVATE_ENCRYPTION_KEY')?.trim() ||
-    'documenso-attestation-fallback-key';
+    (process.env.NODE_ENV === 'test' ? 'test-attestation-hmac-key-only' : '');
+
+  if (!secret) {
+    throw new AppError(AppErrorCode.UNKNOWN_ERROR, {
+      message: 'Server encryption secret is not configured for recipient attestation hashing',
+      statusCode: 500,
+    });
+  }
 
   return Buffer.from(
     crypto.hkdfSync('sha256', Buffer.from(secret, 'utf8'), ATTESTATION_HKDF_SALT, ATTESTATION_HKDF_INFO, 32),

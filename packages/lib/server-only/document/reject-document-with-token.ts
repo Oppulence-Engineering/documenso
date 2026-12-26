@@ -82,9 +82,11 @@ export async function rejectDocumentWithToken({ token, id, reason, requestMetada
         where: {
           id: recipient.id,
           envelopeId: envelope.id,
+          token,
         },
         select: {
           signingStatus: true,
+          expiresAt: true,
         },
       }),
       tx.documentMeta.findUniqueOrThrow({
@@ -97,7 +99,16 @@ export async function rejectDocumentWithToken({ token, id, reason, requestMetada
       }),
     ]);
 
-    if (lockedRecipient?.signingStatus !== SigningStatus.NOT_SIGNED) {
+    if (!lockedRecipient) {
+      throw new AppError(AppErrorCode.NOT_FOUND, {
+        message: `Recipient ${recipient.id} not found for the provided token`,
+        statusCode: 404,
+      });
+    }
+
+    assertRecipientNotExpired(lockedRecipient);
+
+    if (lockedRecipient.signingStatus !== SigningStatus.NOT_SIGNED) {
       throw new AppError(AppErrorCode.INVALID_REQUEST, {
         message: `Recipient ${recipient.id} has already actioned this document`,
       });

@@ -146,7 +146,16 @@ export const issueStepUpReceiptRoute = authenticatedProcedure
       const replaySecret =
         env('NEXT_PRIVATE_ENCRYPTION_SECONDARY_KEY')?.trim() ||
         env('NEXT_PRIVATE_ENCRYPTION_KEY')?.trim() ||
-        'documenso-stepup-replay-key';
+        env('NEXTAUTH_SECRET')?.trim() ||
+        (process.env.NODE_ENV === 'test' ? 'test-stepup-totp-replay-key-only' : '');
+
+      if (!replaySecret) {
+        throw new AppError(AppErrorCode.UNKNOWN_ERROR, {
+          message: 'Server encryption secret is not configured for step-up replay protection',
+          statusCode: 500,
+        });
+      }
+
       const replayKey = Buffer.from(
         hkdfSync(
           'sha256',

@@ -5,17 +5,10 @@ import { ReassignmentPolicy } from '@prisma/client';
 import { AppError, AppErrorCode } from '../../errors/app-error';
 
 const STRICT_ASCII_DOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+const DISALLOWED_UNICODE_RE = /\p{C}|\p{Z}/u;
 
 const hasWhitespaceOrControlChar = (value: string): boolean => {
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i);
-
-    if (code <= 32 || code === 127 || code === 0x00a0 || code === 0x200b) {
-      return true;
-    }
-  }
-
-  return false;
+  return DISALLOWED_UNICODE_RE.test(value);
 };
 
 export const extractEmailDomain = (email: string): string | null => {
@@ -40,11 +33,28 @@ export const extractEmailDomain = (email: string): string | null => {
 
   const asciiDomain = domainToASCII(rawDomain).toLowerCase();
 
-  if (!asciiDomain || !STRICT_ASCII_DOMAIN_RE.test(asciiDomain)) {
+  if (!asciiDomain || asciiDomain.length > 253 || !STRICT_ASCII_DOMAIN_RE.test(asciiDomain)) {
     return null;
   }
 
   return asciiDomain;
+};
+
+export const normalizeReassignmentEmail = (email: string): string | null => {
+  const trimmed = email.trim();
+  const domain = extractEmailDomain(trimmed);
+
+  if (!domain) {
+    return null;
+  }
+
+  const localPart = trimmed.slice(0, trimmed.indexOf('@')).toLowerCase();
+
+  if (!localPart) {
+    return null;
+  }
+
+  return `${localPart}@${domain}`;
 };
 
 export const assertReassignmentAllowed = ({

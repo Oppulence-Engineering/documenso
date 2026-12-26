@@ -16332,9 +16332,7 @@ export type DocumensoApiPaths = {
       query: never;
       body: {
         webhookId: string;
-        envelopeId?: string;
         externalId?: string | null;
-        recipientId?: number;
         recipientEmail?: string;
         failMode?: 'FAIL_CLOSED' | 'FAIL_OPEN';
         fields: Array<{

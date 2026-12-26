@@ -19,6 +19,7 @@ import {
   isFieldUnsignedAndRequired,
 } from '@documenso/lib/utils/advanced-fields-helpers';
 import { getBrandingLogoDimensions } from '@documenso/lib/utils/branding-logo-size';
+import { buildSafeCompletionRedirectUrl } from '@documenso/lib/utils/completion-redirect-url';
 import { getDocumentDataUrlForPdfViewer } from '@documenso/lib/utils/envelope-download';
 import { validateFieldsInserted } from '@documenso/lib/utils/fields';
 import type { FieldWithSignatureAndFieldMeta } from '@documenso/prisma/types/field-with-signature-and-fieldmeta';
@@ -177,10 +178,12 @@ export const DocumentSigningPageViewV1 = ({
       ...(nextSigner?.email && nextSigner?.name ? { nextSigner } : {}),
     };
 
-    await completeDocumentWithToken(payload);
+    const result = await completeDocumentWithToken(payload);
+    const handoffToken = result && 'handoffToken' in result ? result.handoffToken : undefined;
+    const safeRedirectUrl = buildSafeCompletionRedirectUrl(documentMeta?.redirectUrl, handoffToken);
 
-    if (documentMeta?.redirectUrl) {
-      window.location.href = documentMeta.redirectUrl;
+    if (safeRedirectUrl) {
+      window.location.href = safeRedirectUrl;
     } else {
       window.location.href = `/sign/${recipient.token}/complete`;
     }

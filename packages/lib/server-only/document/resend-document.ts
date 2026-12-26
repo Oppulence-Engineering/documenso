@@ -1,7 +1,7 @@
 import { DocumentInviteEmailTemplate } from '@documenso/email/templates/document-invite';
 import { resolveExpiresAt } from '@documenso/lib/constants/envelope-expiration';
 import { RECIPIENT_ROLE_TO_EMAIL_TYPE, RECIPIENT_ROLES_DESCRIPTION } from '@documenso/lib/constants/recipient-roles';
-import { AppError } from '@documenso/lib/errors/app-error';
+import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { DOCUMENT_AUDIT_LOG_TYPE } from '@documenso/lib/types/document-audit-logs';
 import type { ApiRequestMetadata } from '@documenso/lib/universal/extract-request-metadata';
 import { createDocumentAuditLogData } from '@documenso/lib/utils/document-audit-logs';
@@ -31,6 +31,7 @@ import { shouldShowNewAccountWarning } from '../../utils/sender-trust';
 import { buildEnvelopeEmailHeaders } from '../email/build-envelope-email-headers';
 import { getEmailContext } from '../email/get-email-context';
 import { getEnvelopeWhereInput } from '../envelope/get-envelope-by-id';
+import { assertEnvelopeNotExpired } from '../envelope/scheduling-policy';
 import { assertOrganisationRatesAndLimits } from '../rate-limit/assert-organisation-rates-and-limits';
 import { updateRecipientNextReminder } from '../recipient/update-recipient-next-reminder';
 import { assertUserNotDisabled } from '../user/assert-user-not-disabled';
@@ -105,8 +106,11 @@ export const resendDocument = async ({
     },
   });
 
-  if (!envelope) {
-    throw new Error('Document not found');
+  if (!envelope || envelope.deletedAt !== null || envelope.shreddedAt !== null) {
+    throw new AppError(AppErrorCode.NOT_FOUND, {
+      message: 'Document not found',
+      statusCode: 404,
+    });
   }
 
   if (envelope.recipients.length === 0) {
@@ -120,6 +124,8 @@ export const resendDocument = async ({
   if (isDocumentCompleted(envelope.status)) {
     throw new Error('Can not send completed document');
   }
+
+  assertEnvelopeNotExpired(envelope);
 
   // A recipientCount of 0 means unlimited recipients are allowed. Block resending
   // when the document has more recipients than the organisation is allowed to send
@@ -157,24 +163,10 @@ export const resendDocument = async ({
     });
   }
 
-  // A manual resend restarts the reminder cycle from scratch, mirroring the
-  // initial send, so a recipient that hit the threshold can be reminded again.
   const resentAt = new Date();
-
-  await Promise.all(
-    recipientsToRemind.map((recipient) =>
-      updateRecipientNextReminder({
-        recipientId: recipient.id,
-        envelopeId: envelope.id,
-        sentAt: resentAt,
-        lastReminderSentAt: null,
-        resetReminderCount: true,
-      }),
-    ),
-  );
-
   const dispatchEmailChannel = shouldDispatchViaEmail(envelope.distributionChannels);
   const dispatchWebhookChannel = !skipWebhookDispatch && shouldDispatchViaWebhook(envelope.distributionChannels);
+  const webhookDeliveredRecipientIds = new Set<number>();
 
   if (dispatchWebhookChannel) {
     await Promise.allSettled(
@@ -191,34 +183,62 @@ export const resendDocument = async ({
             metadata: envelope.metadata,
           },
           teamId: envelope.teamId,
-          recipient,
+          recipient: {
+            ...recipient,
+            expiresAt: expiresAt ?? recipient.expiresAt,
+          },
           deliveryKind: 'REMINDER',
           locale: envelope.documentMeta?.language ?? 'en',
         });
 
-        if (!dispatchEmailChannel && delivery.delivered > 0) {
-          await prisma.recipient.updateMany({
-            where: {
-              id: recipient.id,
-              sendStatus: SendStatus.NOT_SENT,
-            },
-            data: {
-              sendStatus: SendStatus.SENT,
-              sentAt: resentAt,
-            },
-          });
+        if (delivery.delivered > 0) {
+          webhookDeliveredRecipientIds.add(recipient.id);
         }
       }),
     );
   }
 
-  if (!dispatchEmailChannel) {
+  const finalizeWebhookOnlyRecipients = async () => {
+    const deliveredRecipients = recipientsToRemind.filter((recipient) =>
+      webhookDeliveredRecipientIds.has(recipient.id),
+    );
+
+    if (deliveredRecipients.length === 0) {
+      return;
+    }
+
+    await prisma.recipient.updateMany({
+      where: {
+        id: {
+          in: deliveredRecipients.map((recipient) => recipient.id),
+        },
+        sendStatus: SendStatus.NOT_SENT,
+      },
+      data: {
+        sendStatus: SendStatus.SENT,
+        sentAt: resentAt,
+      },
+    });
+
+    for (const recipient of deliveredRecipients) {
+      await updateRecipientNextReminder({
+        recipientId: recipient.id,
+        envelopeId: envelope.id,
+        sentAt: resentAt,
+        lastReminderSentAt: null,
+        resetReminderCount: true,
+      });
+    }
+
     await triggerWebhook({
       event: WebhookTriggerEvents.DOCUMENT_REMINDER_SENT,
       data: ZWebhookDocumentSchema.parse(mapEnvelopeToWebhookDocumentPayload(envelope)),
       teamId: envelope.teamId,
     });
+  };
 
+  if (!dispatchEmailChannel) {
+    await finalizeWebhookOnlyRecipients();
     return envelope;
   }
 
@@ -227,6 +247,7 @@ export const resendDocument = async ({
   ).recipientSigningRequest;
 
   if (!isRecipientSigningRequestEmailEnabled) {
+    await finalizeWebhookOnlyRecipients();
     return envelope;
   }
 
@@ -252,7 +273,23 @@ export const resendDocument = async ({
 
   // Don't resend any emails if the organisation has email sending disabled.
   if (user.disabled || emailsDisabled) {
+    if (!user.disabled) {
+      await finalizeWebhookOnlyRecipients();
+    }
+
     return envelope;
+  }
+
+  // A manual resend restarts the reminder cycle from scratch, mirroring the
+  // initial send, so a recipient that hit the threshold can be reminded again.
+  for (const recipient of recipientsToRemind) {
+    await updateRecipientNextReminder({
+      recipientId: recipient.id,
+      envelopeId: envelope.id,
+      sentAt: resentAt,
+      lastReminderSentAt: null,
+      resetReminderCount: true,
+    });
   }
 
   // Assert that there is enough quota to send the emails.

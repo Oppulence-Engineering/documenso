@@ -81,6 +81,9 @@ export const run = async ({ payload, io }: { payload: TProcessSigningReminderJob
   const updatedCount = await prisma.recipient.updateMany({
     where: {
       id: recipientId,
+      nextReminderAt: {
+        lte: now,
+      },
       signingStatus: SigningStatus.NOT_SIGNED,
       sendStatus: SendStatus.SENT,
       role: {
@@ -156,25 +159,49 @@ export const run = async ({ payload, io }: { payload: TProcessSigningReminderJob
     return;
   }
 
-  const dispatchEmail = shouldDispatchViaEmail(envelope.distributionChannels);
-  const dispatchWebhook = shouldDispatchViaWebhook(envelope.distributionChannels);
-
-  if (dispatchWebhook) {
-    await dispatchMultiChannelDelivery({
-      envelope: {
-        id: envelope.id,
-        externalId: envelope.externalId,
-        title: envelope.title,
-        metadata: envelope.metadata,
-      },
-      teamId: envelope.teamId,
-      recipient,
-      deliveryKind: 'REMINDER',
-      locale: envelope.documentMeta.language ?? 'en',
-    }).catch(() => undefined);
+  // Never dispatch reminders (email or webhook) when the envelope owner is disabled.
+  if (envelope.user.disabled) {
+    io.logger.info(`Envelope ${envelope.id} skipping reminder: owner account disabled`);
+    return;
   }
 
-  if (!dispatchEmail) {
+  const dispatchEmail = shouldDispatchViaEmail(envelope.distributionChannels);
+  const dispatchWebhook = shouldDispatchViaWebhook(envelope.distributionChannels);
+  let webhookDelivered = false;
+
+  if (dispatchWebhook) {
+    try {
+      const delivery = await dispatchMultiChannelDelivery({
+        envelope: {
+          id: envelope.id,
+          externalId: envelope.externalId,
+          title: envelope.title,
+          metadata: envelope.metadata,
+        },
+        teamId: envelope.teamId,
+        recipient,
+        deliveryKind: 'REMINDER',
+        locale: envelope.documentMeta.language ?? 'en',
+      });
+      webhookDelivered = delivery.delivered > 0;
+    } catch (error) {
+      io.logger.warn(
+        `Envelope ${envelope.id} webhook reminder dispatch failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  const finishWithoutEmail = async () => {
+    if (!webhookDelivered) {
+      return;
+    }
+
+    await triggerWebhook({
+      event: WebhookTriggerEvents.DOCUMENT_REMINDER_SENT,
+      data: ZWebhookDocumentSchema.parse(mapEnvelopeToWebhookDocumentPayload(envelope)),
+      teamId: envelope.teamId,
+    });
+
     if (recipient.sentAt) {
       await updateRecipientNextReminder({
         recipientId: recipient.id,
@@ -184,18 +211,23 @@ export const run = async ({ payload, io }: { payload: TProcessSigningReminderJob
         reminderCount: recipient.reminderCount,
       });
     }
+  };
 
+  if (!dispatchEmail) {
+    await finishWithoutEmail();
     return;
   }
 
   // Skip if distribution method is NONE (manual link sharing, no emails).
   if (envelope.documentMeta.distributionMethod === DocumentDistributionMethod.NONE) {
     io.logger.info(`Envelope ${envelope.id} uses manual distribution, skipping email reminder`);
+    await finishWithoutEmail();
     return;
   }
 
   if (!extractDerivedDocumentEmailSettings(envelope.documentMeta).recipientSigningRequest) {
     io.logger.info(`Envelope ${envelope.id} has email signing requests disabled, skipping`);
+    await finishWithoutEmail();
     return;
   }
 
@@ -218,10 +250,9 @@ export const run = async ({ payload, io }: { payload: TProcessSigningReminderJob
     meta: envelope.documentMeta,
   });
 
-  // Don't send reminders if the owner is disabled (e.g. banned) or the organisation
-  // has email sending disabled.
-  if (envelope.user.disabled || emailsDisabled) {
-    io.logger.info(`Envelope ${envelope.id} skipping reminder: owner disabled or organisation emails disabled`);
+  if (emailsDisabled) {
+    io.logger.info(`Envelope ${envelope.id} skipping email reminder: organisation emails disabled`);
+    await finishWithoutEmail();
     return;
   }
 

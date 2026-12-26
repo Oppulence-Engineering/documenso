@@ -1,6 +1,7 @@
 import { prisma } from '@documenso/prisma';
 import { DocumentStatus, EnvelopeType, RecipientRole, SigningStatus, WebhookScope } from '@prisma/client';
 
+import { AppError } from '../../errors/app-error';
 import { type TWebhookV2EventData, WEBHOOK_V2_EVENT_TYPE, WEBHOOK_VERSION } from '../../types/webhook-v2';
 import { sendDocument } from '../document/send-document';
 import { Webhook } from '../webhooks/v2/webhook';
@@ -33,7 +34,25 @@ export const processScheduledAndExpiredEnvelopes = async ({
       scheduledSendAt: {
         lte: now,
       },
+      OR: [
+        {
+          expiresAt: null,
+        },
+        {
+          expiresAt: {
+            gt: now,
+          },
+        },
+      ],
     },
+    orderBy: [
+      {
+        scheduledSendAt: 'asc',
+      },
+      {
+        id: 'asc',
+      },
+    ],
     select: {
       id: true,
       userId: true,
@@ -84,20 +103,30 @@ export const processScheduledAndExpiredEnvelopes = async ({
       });
 
       scheduledDispatched += 1;
-    } catch {
-      // Restore scheduledSendAt if the envelope is still DRAFT so a subsequent sweep can retry.
-      await prisma.envelope
-        .updateMany({
-          where: {
-            id: envelope.id,
-            status: DocumentStatus.DRAFT,
-            scheduledSendAt: null,
-          },
-          data: {
-            scheduledSendAt: envelope.scheduledSendAt,
-          },
-        })
-        .catch(() => undefined);
+    } catch (error) {
+      const isPermanentClientError =
+        error instanceof AppError &&
+        typeof error.statusCode === 'number' &&
+        error.statusCode >= 400 &&
+        error.statusCode < 500 &&
+        error.statusCode !== 409 &&
+        error.statusCode !== 429;
+
+      // Only restore scheduledSendAt for transient errors so permanently invalid drafts cannot starve future sweeps.
+      if (!isPermanentClientError) {
+        await prisma.envelope
+          .updateMany({
+            where: {
+              id: envelope.id,
+              status: DocumentStatus.DRAFT,
+              scheduledSendAt: null,
+            },
+            data: {
+              scheduledSendAt: envelope.scheduledSendAt,
+            },
+          })
+          .catch(() => undefined);
+      }
     }
   }
 
@@ -140,43 +169,61 @@ export const processScheduledAndExpiredEnvelopes = async ({
       continue;
     }
 
-    const updatedCount = await prisma.$transaction(async (tx) => {
-      const locked = await lockEnvelope(tx, envelope.id);
+    let expiryResult: {
+      updatedCount: number;
+      effectiveExpiresAt: Date | null;
+    };
 
-      if (
-        locked.deletedAt !== null ||
-        locked.shreddedAt !== null ||
-        locked.status !== DocumentStatus.PENDING ||
-        !isEnvelopeExpired(locked, now)
-      ) {
-        return 0;
-      }
+    try {
+      expiryResult = await prisma.$transaction(async (tx) => {
+        const locked = await lockEnvelope(tx, envelope.id);
 
-      const effectiveExpiresAt = locked.expiresAt ?? envelope.expiresAt;
+        if (
+          locked.deletedAt !== null ||
+          locked.shreddedAt !== null ||
+          locked.status !== DocumentStatus.PENDING ||
+          !isEnvelopeExpired(locked, now)
+        ) {
+          return {
+            updatedCount: 0,
+            effectiveExpiresAt: null,
+          };
+        }
 
-      if (!effectiveExpiresAt) {
-        return 0;
-      }
+        const effectiveExpiresAt = locked.expiresAt ?? envelope.expiresAt;
 
-      const updated = await tx.recipient.updateMany({
-        where: {
-          envelopeId: envelope.id,
-          signingStatus: SigningStatus.NOT_SIGNED,
-          role: {
-            not: RecipientRole.CC,
+        if (!effectiveExpiresAt) {
+          return {
+            updatedCount: 0,
+            effectiveExpiresAt: null,
+          };
+        }
+
+        const updated = await tx.recipient.updateMany({
+          where: {
+            envelopeId: envelope.id,
+            signingStatus: SigningStatus.NOT_SIGNED,
+            role: {
+              not: RecipientRole.CC,
+            },
+            expirationNotifiedAt: null,
           },
-          expirationNotifiedAt: null,
-        },
-        data: {
-          expiresAt: effectiveExpiresAt,
-          expirationNotifiedAt: now,
-        },
+          data: {
+            expiresAt: effectiveExpiresAt,
+            expirationNotifiedAt: now,
+          },
+        });
+
+        return {
+          updatedCount: updated.count,
+          effectiveExpiresAt,
+        };
       });
+    } catch {
+      continue;
+    }
 
-      return updated.count;
-    });
-
-    if (updatedCount === 0) {
+    if (expiryResult.updatedCount === 0 || !expiryResult.effectiveExpiresAt) {
       continue;
     }
 
@@ -186,7 +233,7 @@ export const processScheduledAndExpiredEnvelopes = async ({
       envelopeId: envelope.id,
       externalId: envelope.externalId,
       title: envelope.title,
-      expiresAt: envelope.expiresAt.toISOString(),
+      expiresAt: expiryResult.effectiveExpiresAt.toISOString(),
       expiredAt: now.toISOString(),
     };
 

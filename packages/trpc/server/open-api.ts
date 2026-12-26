@@ -20,7 +20,7 @@ const generatedDocument = generateOpenApiDocument(appRouter, {
     '',
     '## Idempotency (`Idempotency-Key`)',
     '',
-    'Mutating endpoints (`POST /envelope/create`, `POST /envelope/use`, `POST /envelope/distribute`, and `POST /envelope/field/create-many`) honor the optional `Idempotency-Key` HTTP header for 24 hours. Retries with the same key and body replay the original response without duplicating resources; reusing a key with a different payload returns `409 Conflict`.',
+    'Mutating endpoints (`POST /envelope/create`, `POST /envelope/compile`, `POST /envelope/use`, `POST /envelope/batch-use`, `POST /envelope/distribute`, and `POST /envelope/field/create-many`) honor the optional `Idempotency-Key` HTTP header for 24 hours. Retries with the same key and body replay the original response without duplicating resources; reusing a key with a different payload returns `409 Conflict`.',
     '',
     '## Standard Webhooks V2 (`whsec_`)',
     '',

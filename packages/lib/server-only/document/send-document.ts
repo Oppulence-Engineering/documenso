@@ -6,6 +6,7 @@ import { prisma } from '@documenso/prisma';
 import { checkboxValidationSigns } from '@documenso/ui/primitives/document-flow/field-items-advanced-settings/constants';
 import type { DocumentData, DocumentMeta, Envelope, EnvelopeItem, Field, Recipient } from '@prisma/client';
 import {
+  DocumentDistributionMethod,
   DocumentSigningOrder,
   DocumentStatus,
   EnvelopeType,
@@ -569,7 +570,13 @@ export const sendDocument = async ({ id, userId, teamId, sendEmail, requestMetad
     sendEmail,
   });
 
-  if (shouldDispatchViaEmail(updatedEnvelope.distributionChannels)) {
+  const emailChannelEnabled = shouldDispatchViaEmail(updatedEnvelope.distributionChannels);
+  const emailSigningRequestsAllowed =
+    updatedEnvelope.documentMeta?.distributionMethod !== DocumentDistributionMethod.NONE &&
+    extractDerivedDocumentEmailSettings(updatedEnvelope.documentMeta).recipientSigningRequest;
+  const emailWillBeDispatched = emailChannelEnabled && emailSigningRequestsAllowed && recipientsToNotify.length > 0;
+
+  if (emailChannelEnabled) {
     await Promise.all(
       recipientsToNotify.map(async (recipient) => {
         await jobs.triggerJob({
@@ -585,8 +592,8 @@ export const sendDocument = async ({ id, userId, teamId, sendEmail, requestMetad
     );
   }
 
-  if (shouldDispatchViaWebhook(updatedEnvelope.distributionChannels)) {
-    const emailSuppressed = !shouldDispatchViaEmail(updatedEnvelope.distributionChannels);
+  if (sendEmail && shouldDispatchViaWebhook(updatedEnvelope.distributionChannels)) {
+    const emailSuppressed = !emailWillBeDispatched;
     const webhookRecipients = getSigningRequestRecipients({
       envelope: {
         ...envelope,
@@ -613,7 +620,7 @@ export const sendDocument = async ({ id, userId, teamId, sendEmail, requestMetad
 
         if (emailSuppressed && delivery.delivered > 0) {
           const sentAt = new Date();
-          await prisma.recipient.updateMany({
+          const updated = await prisma.recipient.updateMany({
             where: {
               id: recipient.id,
               sendStatus: SendStatus.NOT_SENT,
@@ -623,12 +630,15 @@ export const sendDocument = async ({ id, userId, teamId, sendEmail, requestMetad
               sentAt,
             },
           });
-          await updateRecipientNextReminder({
-            recipientId: recipient.id,
-            envelopeId: updatedEnvelope.id,
-            sentAt,
-            lastReminderSentAt: null,
-          });
+
+          if (updated.count === 1) {
+            await updateRecipientNextReminder({
+              recipientId: recipient.id,
+              envelopeId: updatedEnvelope.id,
+              sentAt,
+              lastReminderSentAt: null,
+            });
+          }
         }
       }),
     );

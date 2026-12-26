@@ -1,8 +1,10 @@
+import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { DOCUMENT_AUDIT_LOG_TYPE } from '@documenso/lib/types/document-audit-logs';
 import type { ApiRequestMetadata } from '@documenso/lib/universal/extract-request-metadata';
+import { getStorageProvider } from '@documenso/lib/universal/upload/providers';
 import { createDocumentAuditLogData } from '@documenso/lib/utils/document-audit-logs';
 import { prisma } from '@documenso/prisma';
-
+import { DocumentDataType } from '@prisma/client';
 import { assertEnvelopeNotUnderLegalHold } from '../envelope/legal-hold';
 import { lockEnvelope } from '../envelope/lock-envelope';
 import { reconcileEnvelopeFieldGroups } from '../field/reconcile-envelope-field-groups';
@@ -32,6 +34,13 @@ export const UNSAFE_deleteEnvelopeItem = async ({
         legalHoldBlocked: true as const,
         legalHoldReason: lockedEnvelope.legalHoldReason,
       };
+    }
+
+    if (lockedEnvelope.shreddedAt !== null) {
+      throw new AppError(AppErrorCode.FORBIDDEN, {
+        message: 'Envelope has been shredded and cannot be modified',
+        statusCode: 403,
+      });
     }
 
     const itemVersions = await tx.envelopeItemVersion.findMany({
@@ -112,7 +121,7 @@ export const UNSAFE_deleteEnvelopeItem = async ({
     new Set([result.deletedEnvelopeItem.documentData.id, ...result.versionDocumentDataIds]),
   );
 
-  await prisma.documentData.deleteMany({
+  const orphanDocDataRows = await prisma.documentData.findMany({
     where: {
       id: {
         in: candidateDocDataIds,
@@ -121,5 +130,63 @@ export const UNSAFE_deleteEnvelopeItem = async ({
         is: null,
       },
     },
+    select: {
+      id: true,
+      type: true,
+      data: true,
+      initialData: true,
+    },
   });
+
+  if (orphanDocDataRows.length > 0) {
+    const referencedByOtherVersions = new Set(
+      (
+        await prisma.envelopeItemVersion.findMany({
+          where: {
+            documentDataId: {
+              in: orphanDocDataRows.map((row) => row.id),
+            },
+          },
+          select: {
+            documentDataId: true,
+          },
+        })
+      ).map((row) => row.documentDataId),
+    );
+
+    const deletableRows = orphanDocDataRows.filter((row) => !referencedByOtherVersions.has(row.id));
+
+    if (deletableRows.length > 0) {
+      await prisma.documentData.deleteMany({
+        where: {
+          id: {
+            in: deletableRows.map((row) => row.id),
+          },
+          envelopeItem: {
+            is: null,
+          },
+        },
+      });
+
+      const s3Keys = new Set<string>();
+
+      for (const row of deletableRows) {
+        if (row.type === DocumentDataType.S3_PATH) {
+          if (row.data) {
+            s3Keys.add(row.data);
+          }
+
+          if (row.initialData) {
+            s3Keys.add(row.initialData);
+          }
+        }
+      }
+
+      if (s3Keys.size > 0) {
+        const storage = getStorageProvider();
+
+        await Promise.allSettled(Array.from(s3Keys).map((key) => storage.deleteFile(key).catch(() => undefined)));
+      }
+    }
+  }
 };
