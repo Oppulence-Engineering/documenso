@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Generates strongly typed OpenAPI 3.0.3 path definitions and runtime manifest
- * for `@documenso/sdk` directly from `packages/trpc/server/open-api.ts`.
+ * for `@solomonai/documenso-sdk` directly from `packages/trpc/server/open-api.ts`.
  *
  * Usage:
  *   npx tsx scripts/generate-sdk-openapi.mjs
