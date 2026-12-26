@@ -19,7 +19,17 @@ import { authenticatedProcedure } from '../trpc';
 import { ZIssueStepUpReceiptRequestSchema, ZIssueStepUpReceiptResponseSchema } from './issue-step-up-receipt.types';
 
 export const issueStepUpReceiptRoute = authenticatedProcedure
-  .meta({ allowEmbedSession: true })
+  .meta({
+    allowEmbedSession: true,
+    openapi: {
+      method: 'POST',
+      path: '/envelope/recipient/step-up',
+      summary: 'Issue a fresh <=5m OIDC/MFA/Passkey step-up assertion receipt',
+      description:
+        'Validates TOTP or WebAuthn Passkey proof and returns a short-lived signed step-up assertion receipt.',
+      tags: ['Envelope'],
+    },
+  })
   .input(ZIssueStepUpReceiptRequestSchema)
   .output(ZIssueStepUpReceiptResponseSchema)
   .mutation(async ({ input, ctx }) => {
@@ -76,6 +86,13 @@ export const issueStepUpReceiptRoute = authenticatedProcedure
     }
 
     if (input.method === 'MFA_TOTP') {
+      if (!input.totpCode) {
+        throw new AppError(AppErrorCode.INVALID_BODY, {
+          message: 'totpCode is required for MFA_TOTP step-up verification',
+          statusCode: 400,
+        });
+      }
+
       const userRecord = await prisma.user.findUnique({
         where: {
           id: ctx.user.id,
@@ -125,6 +142,13 @@ export const issueStepUpReceiptRoute = authenticatedProcedure
         throw error;
       }
     } else {
+      if (!input.tokenReference || !input.authenticationResponse) {
+        throw new AppError(AppErrorCode.INVALID_BODY, {
+          message: 'tokenReference and authenticationResponse are required for WEBAUTHN_PASSKEY step-up verification',
+          statusCode: 400,
+        });
+      }
+
       const isPasskeyValid = await isRecipientAuthorized({
         type: 'ACTION',
         documentAuthOptions: createDocumentAuthOptions({

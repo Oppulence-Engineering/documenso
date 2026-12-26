@@ -8,6 +8,7 @@ import { bulkCancelEnvelopesRoute } from './bulk-cancel-envelopes';
 import { bulkDeleteEnvelopesRoute } from './bulk-delete-envelopes';
 import { bulkMoveEnvelopesRoute } from './bulk-move-envelopes';
 import { cancelEnvelopeRoute } from './cancel-envelope';
+import { compileEnvelopeRoute, compileReplaceEnvelopeItemRoute } from './compile-envelope';
 import { createEnvelopeRoute } from './create-envelope';
 import { createEnvelopeItemsRoute } from './create-envelope-items';
 import { createEnvelopeRelationRoute } from './create-envelope-relation';
@@ -84,6 +85,7 @@ export const envelopeRouter = router({
     delete: deleteEnvelopeItemRoute,
     download: downloadEnvelopeItemRoute,
     replacePdf: replaceEnvelopeItemPdfRoute,
+    compileReplace: compileReplaceEnvelopeItemRoute,
   },
   recipient: {
     get: getEnvelopeRecipientRoute,
@@ -158,6 +160,7 @@ export const envelopeRouter = router({
   get: getEnvelopeRoute,
   getMany: getEnvelopesByIdsRoute,
   create: createEnvelopeRoute,
+  compile: compileEnvelopeRoute,
   use: useEnvelopeRoute,
   update: updateEnvelopeRoute,
   delete: deleteEnvelopeRoute,
