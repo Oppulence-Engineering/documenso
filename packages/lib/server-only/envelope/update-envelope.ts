@@ -24,6 +24,7 @@ import type { EnvelopeIdOptions } from '../../utils/envelope';
 import { buildTeamWhereQuery, canAccessTeamDocument } from '../../utils/teams';
 import { hashAccessPin } from '../auth/access-pin';
 import { assertStepUpAuthCounselCleared } from '../auth/step-up-assertion';
+import { type WatermarkConfig, ZWatermarkConfigSchema } from '../pdf/apply-presign-watermark';
 import { recomputeNextReminderForEnvelope } from '../recipient/update-recipient-next-reminder';
 import { assertCompatibleDictateNextSigner } from '../signature-level/assert-compatible-dictate-next-signer';
 import { assertCompatibleSigningOrder } from '../signature-level/assert-compatible-signing-order';
@@ -63,6 +64,7 @@ export type UpdateEnvelopeOptions = {
     scheduledSendAt?: string | Date | null;
     expiresAt?: string | Date | null;
     reminderScheduleJson?: ReminderSchedule | null;
+    watermarkConfigJson?: WatermarkConfig | null;
   };
   meta?: Partial<Omit<DocumentMeta, 'id'>>;
   requestMetadata: ApiRequestMetadata;
@@ -203,6 +205,13 @@ export const updateEnvelope = async ({
       : data.reminderScheduleJson === null
         ? Prisma.DbNull
         : ZReminderScheduleSchema.parse(data.reminderScheduleJson);
+
+  const nextWatermarkConfigJson =
+    data.watermarkConfigJson === undefined
+      ? undefined
+      : data.watermarkConfigJson === null
+        ? Prisma.DbNull
+        : ZWatermarkConfigSchema.parse(data.watermarkConfigJson);
 
   if (data.validationWebhookId) {
     await assertValidationWebhookAccessible({
@@ -461,6 +470,7 @@ export const updateEnvelope = async ({
         scheduledSendAt: nextScheduledSendAt,
         expiresAt: nextExpiresAt,
         reminderScheduleJson: nextReminderScheduleJson,
+        watermarkConfigJson: nextWatermarkConfigJson,
         authOptions,
         folder: folderUpdateQuery,
         documentMeta: {

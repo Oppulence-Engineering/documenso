@@ -123,6 +123,8 @@ type HandleEnvelopeItemPdfRequestOptions = {
    * For access via session, we must use a private cache.
    */
   cacheStrategy: 'private' | 'public';
+  noStoreCache?: boolean;
+  transformPdf?: (pdfBytes: Uint8Array) => Promise<Uint8Array>;
 };
 
 export const handleEnvelopeItemPdfRequest = async ({
@@ -131,6 +133,8 @@ export const handleEnvelopeItemPdfRequest = async ({
   version,
   cacheStrategy,
   cmekContext,
+  noStoreCache = false,
+  transformPdf,
 }: HandleEnvelopeItemPdfRequestOptions) => {
   // Determine which PDF data to use based on version requested.
   const documentDataToUse =
@@ -149,9 +153,10 @@ export const handleEnvelopeItemPdfRequest = async ({
       )
     : false;
 
+  const disableCaching = isCmekProtected || noStoreCache || Boolean(transformPdf);
   const etag = Buffer.from(sha256(documentDataToUse)).toString('hex');
 
-  if (!isCmekProtected && c.req.header('If-None-Match') === etag) {
+  if (!disableCaching && c.req.header('If-None-Match') === etag) {
     return c.status(304);
   }
 
@@ -174,10 +179,14 @@ export const handleEnvelopeItemPdfRequest = async ({
     return c.json({ error: 'Not found' }, 404);
   }
 
+  if (transformPdf) {
+    file = await transformPdf(file);
+  }
+
   // Note: Only set these headers on success.
   c.header('Content-Type', 'application/pdf');
 
-  if (isCmekProtected) {
+  if (disableCaching) {
     c.header('Cache-Control', 'private, no-store');
   } else {
     c.header('ETag', etag);

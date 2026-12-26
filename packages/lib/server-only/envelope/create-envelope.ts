@@ -58,6 +58,7 @@ import { assertOrgEncryptionKeyNotRevoked } from '../crypto/cmek-envelope';
 import { encryptExistingEnvelopeDocumentDataIfCmekEnabled } from '../crypto/encrypt-existing-envelope-data';
 import { incrementDocumentId, incrementTemplateId } from '../envelope/increment-id';
 import { assertFieldMetaValid } from '../field/validate-field-meta';
+import { type WatermarkConfig, ZWatermarkConfigSchema } from '../pdf/apply-presign-watermark';
 import { assertOrganisationRatesAndLimits } from '../rate-limit/assert-organisation-rates-and-limits';
 import { assignOmittedRecipientSigningOrders } from '../recipient/assign-omitted-recipient-signing-orders';
 import { assertCompatibleRecipientGrouping } from '../signature-level/assert-compatible-recipient-grouping';
@@ -151,6 +152,7 @@ export type CreateEnvelopeOptions = {
     scheduledSendAt?: Date | null;
     expiresAt?: Date | null;
     reminderScheduleJson?: ReminderSchedule | null;
+    watermarkConfigJson?: WatermarkConfig | null;
   };
   attachments?: Array<{
     label: string;
@@ -215,6 +217,7 @@ export const createEnvelope = async ({
     scheduledSendAt,
     expiresAt,
     reminderScheduleJson,
+    watermarkConfigJson,
   } = data;
 
   if (requireFreshStepUp) {
@@ -234,6 +237,11 @@ export const createEnvelope = async ({
   const validatedReminderSchedule =
     reminderScheduleJson !== undefined && reminderScheduleJson !== null
       ? ZReminderScheduleSchema.parse(reminderScheduleJson)
+      : undefined;
+
+  const validatedWatermarkConfig =
+    watermarkConfigJson !== undefined && watermarkConfigJson !== null
+      ? ZWatermarkConfigSchema.parse(watermarkConfigJson)
       : undefined;
   const envelopeAccessPinHash = accessPin ? hashAccessPin(accessPin) : undefined;
 
@@ -593,6 +601,7 @@ export const createEnvelope = async ({
         scheduledSendAt: scheduledSendAt ?? undefined,
         expiresAt: expiresAt ?? undefined,
         reminderScheduleJson: validatedReminderSchedule,
+        watermarkConfigJson: validatedWatermarkConfig,
         source: type === EnvelopeType.DOCUMENT ? DocumentSource.DOCUMENT : DocumentSource.TEMPLATE,
         documentMetaId: documentMeta.id,
 

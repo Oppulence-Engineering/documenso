@@ -1,4 +1,5 @@
 import { ZReminderScheduleSchema } from '@documenso/lib/server-only/envelope/scheduling-policy';
+import { ZWatermarkConfigSchema } from '@documenso/lib/server-only/pdf/apply-presign-watermark';
 import { ZDocumentAccessAuthTypesSchema, ZDocumentActionAuthTypesSchema } from '@documenso/lib/types/document-auth';
 import { ZDocumentMetaUpdateSchema } from '@documenso/lib/types/document-meta';
 import { ZEnvelopeLiteSchema } from '@documenso/lib/types/envelope';
@@ -52,6 +53,7 @@ export const ZUpdateEnvelopeRequestSchema = z.object({
       scheduledSendAt: z.string().datetime().nullish(),
       expiresAt: z.string().datetime().nullish(),
       reminderScheduleJson: ZReminderScheduleSchema.nullish(),
+      watermarkConfigJson: ZWatermarkConfigSchema.nullish(),
     })
     .describe('The envelope properties to update.')
     .optional(),

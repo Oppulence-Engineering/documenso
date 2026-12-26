@@ -1,4 +1,5 @@
 import { ZReminderScheduleSchema } from '@documenso/lib/server-only/envelope/scheduling-policy';
+import { ZWatermarkConfigSchema } from '@documenso/lib/server-only/pdf/apply-presign-watermark';
 import { ZDocumentAccessAuthTypesSchema, ZDocumentActionAuthTypesSchema } from '@documenso/lib/types/document-auth';
 import { ZDocumentFormValuesSchema } from '@documenso/lib/types/document-form-values';
 import { ZDocumentMetaCreateSchema } from '@documenso/lib/types/document-meta';
@@ -64,6 +65,7 @@ export const ZCreateEnvelopePayloadSchema = z.object({
   scheduledSendAt: z.string().datetime().nullish(),
   expiresAt: z.string().datetime().nullish(),
   reminderScheduleJson: ZReminderScheduleSchema.nullish(),
+  watermarkConfigJson: ZWatermarkConfigSchema.nullish(),
   folderId: z
     .string()
     .describe(

@@ -1,6 +1,10 @@
+import {
+  applyPresignWatermarkToPdf,
+  parseWatermarkConfig,
+} from '@documenso/lib/server-only/pdf/apply-presign-watermark';
 import { prisma } from '@documenso/prisma';
 import { sValidator } from '@hono/standard-validator';
-import type { Prisma } from '@prisma/client';
+import { DocumentStatus, type Prisma } from '@prisma/client';
 import { Hono } from 'hono';
 import { z } from 'zod';
 
@@ -72,6 +76,17 @@ route.get(
           select: {
             id: true,
             teamId: true,
+            status: true,
+            watermarkConfigJson: true,
+            recipients: {
+              where: {
+                token,
+              },
+              select: {
+                email: true,
+              },
+              take: 1,
+            },
           },
         },
       },
@@ -81,11 +96,31 @@ route.get(
       return c.json({ error: 'Not found' }, 404);
     }
 
+    const watermarkConfig = parseWatermarkConfig(envelopeItem.envelope.watermarkConfigJson);
+    const shouldWatermark =
+      !token.startsWith('qr_') &&
+      envelopeItem.envelope.status !== DocumentStatus.COMPLETED &&
+      Boolean(watermarkConfig?.enabled);
+
+    const recipientEmail = envelopeItem.envelope.recipients[0]?.email ?? null;
+    const viewerIp = c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ?? c.req.header('x-real-ip') ?? null;
+
     const response = await handleEnvelopeItemPdfRequest({
       c,
       envelopeItem,
       version,
       cacheStrategy: 'private',
+      noStoreCache: shouldWatermark,
+      transformPdf: shouldWatermark
+        ? async (pdfBytes) =>
+            await applyPresignWatermarkToPdf({
+              pdfBytes,
+              config: watermarkConfig,
+              envelopeStatus: envelopeItem.envelope.status,
+              recipientEmail,
+              viewerIp,
+            })
+        : undefined,
       cmekContext: {
         teamId: envelopeItem.envelope.teamId,
         envelopeId: envelopeItem.envelope.id,
