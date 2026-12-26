@@ -105,25 +105,40 @@ export type DocumensoRequestOptions<P extends DocumensoApiPath, M extends Docume
 };
 
 const normalizeApiBaseUrl = (baseUrl: string): string => {
-  const trimmed = baseUrl.trim().replace(/\/+$/, '');
+  const trimmed = baseUrl.trim();
+  let end = trimmed.length;
 
-  if (trimmed.endsWith('/api/v2')) {
-    return trimmed;
+  while (end > 0 && trimmed.charCodeAt(end - 1) === 47) {
+    end -= 1;
   }
 
-  return `${trimmed}/api/v2`;
+  const withoutTrailingSlashes = trimmed.slice(0, end);
+
+  if (withoutTrailingSlashes.endsWith('/api/v2')) {
+    return withoutTrailingSlashes;
+  }
+
+  return `${withoutTrailingSlashes}/api/v2`;
 };
 
 const interpolatePath = (template: string, params?: Record<string, unknown>): string => {
-  return template.replace(/\{([^}]+)\}/g, (_match, rawKey: string) => {
-    const value = params?.[rawKey];
+  return template
+    .split('/')
+    .map((segment) => {
+      if (segment.length >= 3 && segment.startsWith('{') && segment.endsWith('}')) {
+        const rawKey = segment.slice(1, -1);
+        const value = params?.[rawKey];
 
-    if (value === undefined || value === null || value === '') {
-      throw new Error(`Missing required path parameter "${rawKey}" for ${template}`);
-    }
+        if (value === undefined || value === null || value === '') {
+          throw new Error(`Missing required path parameter "${rawKey}" for ${template}`);
+        }
 
-    return encodeURIComponent(String(value));
-  });
+        return encodeURIComponent(String(value));
+      }
+
+      return segment;
+    })
+    .join('/');
 };
 
 const appendQueryParams = (url: URL, query?: Record<string, unknown>): void => {
