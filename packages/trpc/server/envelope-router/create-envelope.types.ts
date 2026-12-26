@@ -49,6 +49,8 @@ export const ZCreateEnvelopePayloadSchema = z.object({
   formValues: ZDocumentFormValuesSchema.optional(),
   metadata: ZEnvelopeMetadataSchema.optional(),
   manifestSha256: ZEnvelopeManifestSha256Schema.nullish(),
+  allowNegotiation: z.boolean().optional(),
+  supersededByEnvelopeId: z.string().min(1).nullish(),
   folderId: z
     .string()
     .describe(

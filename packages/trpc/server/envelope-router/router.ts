@@ -36,6 +36,7 @@ import { getEnvelopeChangesRoute } from './get-envelope-changes';
 import { getEnvelopeItemsRoute } from './get-envelope-items';
 import { getEnvelopeItemsByTokenRoute } from './get-envelope-items-by-token';
 import { getEnvelopeRelationsRoute } from './get-envelope-relations';
+import { getEnvelopeRevisionCommentsRoute } from './get-envelope-revision-comments';
 import { getEnvelopeSealProofRoute } from './get-envelope-seal-proof';
 import { getEnvelopeSignerAttachmentsRoute } from './get-envelope-signer-attachments';
 import { getEnvelopeStructuredValuesRoute } from './get-envelope-structured-values';
@@ -48,6 +49,7 @@ import { setEnvelopeFieldsRoute } from './set-envelope-fields';
 import { setEnvelopeRecipientsRoute } from './set-envelope-recipients';
 import { signEnvelopeFieldRoute } from './sign-envelope-field';
 import { signingStatusEnvelopeRoute } from './signing-status-envelope';
+import { submitEnvelopeRevisionCommentsRoute } from './submit-envelope-revision-comments';
 import { updateEnvelopeRoute } from './update-envelope';
 import { updateEnvelopeItemsRoute } from './update-envelope-items';
 import { uploadEnvelopeContentImageRoute } from './upload-envelope-content-image';
@@ -121,6 +123,10 @@ export const envelopeRouter = router({
   relation: {
     create: createEnvelopeRelationRoute,
     find: getEnvelopeRelationsRoute,
+  },
+  revisionComment: {
+    submit: submitEnvelopeRevisionCommentsRoute,
+    find: getEnvelopeRevisionCommentsRoute,
   },
   bulk: {
     move: bulkMoveEnvelopesRoute,

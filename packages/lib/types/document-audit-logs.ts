@@ -46,6 +46,7 @@ export const ZDocumentAuditLogTypeSchema = z.enum([
   'DOCUMENT_OPENED', // When the document is opened by a recipient.
   'DOCUMENT_VIEWED', // When the document is viewed by a recipient.
   'DOCUMENT_RECIPIENT_REJECTED', // When a recipient rejects the document.
+  'DOCUMENT_REVISION_REQUESTED', // When a recipient submits inline revision comments on a negotiable envelope.
   'DOCUMENT_RECIPIENT_COMPLETED', // When a recipient completes all their required tasks for the document.
   'DOCUMENT_RECIPIENT_EXPIRED', // When a recipient's signing window expires.
   'DOCUMENT_SENT', // When the document transitions from DRAFT to PENDING.
@@ -892,6 +893,28 @@ export const ZDocumentAuditLogEventSmsOtpVerifiedSchema = z.object({
   }),
 });
 
+export const ZDocumentAuditLogEventDocumentRevisionRequestedSchema = z.object({
+  type: z.literal(DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_REVISION_REQUESTED),
+  data: z.object({
+    recipientId: z.number(),
+    recipientEmail: z.string(),
+    recipientName: z.string(),
+    commentCount: z.number().int().positive(),
+    comments: z.array(
+      z.object({
+        id: z.string(),
+        page: z.number().int().positive(),
+        bbox: z.object({
+          x: z.number(),
+          y: z.number(),
+          w: z.number(),
+          h: z.number(),
+        }),
+      }),
+    ),
+  }),
+});
+
 export const ZDocumentAuditLogBaseSchema = z.object({
   id: z.string(),
   createdAt: z.date(),
@@ -928,6 +951,7 @@ export const ZDocumentAuditLogSchema = ZDocumentAuditLogBaseSchema.and(
     ZDocumentAuditLogEventDocumentViewedSchema,
     ZDocumentAuditLogEventDocumentRecipientCompleteSchema,
     ZDocumentAuditLogEventDocumentRecipientRejectedSchema,
+    ZDocumentAuditLogEventDocumentRevisionRequestedSchema,
     ZDocumentAuditLogEventDocumentRecipientRequested2FAEmailSchema,
     ZDocumentAuditLogEventDocumentRecipientValidated2FAEmailSchema,
     ZDocumentAuditLogEventDocumentRecipientFailed2FAEmailSchema,

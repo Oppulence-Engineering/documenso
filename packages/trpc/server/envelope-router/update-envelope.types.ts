@@ -37,6 +37,8 @@ export const ZUpdateEnvelopeRequestSchema = z.object({
       templateType: z.nativeEnum(TemplateType).describe('The template type.').optional(),
       metadata: ZEnvelopeMetadataSchema.nullish(),
       manifestSha256: ZEnvelopeManifestSha256Schema.nullish(),
+      allowNegotiation: z.boolean().optional(),
+      supersededByEnvelopeId: z.string().min(1).nullish(),
     })
     .describe('The envelope properties to update.')
     .optional(),

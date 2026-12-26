@@ -808,6 +808,11 @@ export const formatDocumentAuditLogAction = (i18n: I18n, auditLog: TDocumentAudi
       you: msg`Your remote signature was applied`,
       user: msg`${user}'s remote signature was applied`,
     }))
+    .with({ type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_REVISION_REQUESTED }, ({ data }) => ({
+      anonymous: msg`Recipient requested revisions (${data.commentCount} comment(s))`,
+      you: msg`You requested revisions (${data.commentCount} comment(s))`,
+      user: msg`${user} requested revisions (${data.commentCount} comment(s))`,
+    }))
     .exhaustive();
 
   let selectedDescription = description.anonymous;

@@ -98,6 +98,8 @@ export const createEnvelopeRouteCaller = async ({
     delegatedDocumentOwner,
     metadata,
     manifestSha256,
+    allowNegotiation,
+    supersededByEnvelopeId,
   } = payload;
 
   const { remaining, maximumEnvelopeItemCount, maximumEnvelopeContentCount, maximumEnvelopeContentImageCount } =
@@ -252,6 +254,8 @@ export const createEnvelopeRouteCaller = async ({
       delegatedDocumentOwner,
       metadata,
       manifestSha256,
+      allowNegotiation,
+      supersededByEnvelopeId,
     },
     attachments,
     meta,

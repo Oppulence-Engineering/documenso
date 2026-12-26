@@ -24,6 +24,7 @@ import { BrandingLogoIcon } from '../branding-logo-icon';
 import { useRequiredEnvelopeSigningContext } from '../document-signing/envelope-signing-provider';
 import { EnvelopeSignerCompleteDialog } from './envelope-signing-complete-dialog';
 import { EnvelopeSignerRejectDialog } from './envelope-signing-reject-dialog';
+import { EnvelopeSignerRevisionCommentDialog } from './envelope-signing-revision-comment-dialog';
 
 export const EnvelopeSignerHeader = () => {
   const { envelopeData, envelope, recipientFieldsRemaining, recipient } = useRequiredEnvelopeSigningContext();
@@ -75,6 +76,8 @@ export const EnvelopeSignerHeader = () => {
         <p className="mr-2 flex-shrink-0 text-muted-foreground text-sm">
           <Plural one="1 Field Remaining" other="# Fields Remaining" value={recipientFieldsRemaining.length} />
         </p>
+
+        <EnvelopeSignerRevisionCommentDialog />
 
         <EnvelopeSignerCompleteDialog />
       </div>

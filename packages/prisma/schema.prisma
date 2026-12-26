@@ -522,9 +522,11 @@ model Envelope {
   // Envelope settings
   authOptions    Json? /// [DocumentAuthOptions] @zod.custom.use(ZDocumentAuthOptionsSchema)
   formValues     Json? /// [DocumentFormValues] @zod.custom.use(ZDocumentFormValuesSchema)
-  metadata       Json? /// [EnvelopeMetadata]
-  manifestSha256 String?
-  visibility     DocumentVisibility @default(EVERYONE)
+  metadata               Json? /// [EnvelopeMetadata]
+  manifestSha256         String?
+  allowNegotiation       Boolean            @default(false)
+  supersededByEnvelopeId String?
+  visibility             DocumentVisibility @default(EVERYONE)
 
   // Template specific fields.
   templateType      TemplateType        @default(PRIVATE)
@@ -548,6 +550,7 @@ model Envelope {
 
   envelopeAttachments EnvelopeAttachment[]
   signerAttachments   EnvelopeSignerAttachment[]
+  revisionComments    EnvelopeRevisionComment[]
   outgoingRelations   EnvelopeRelation[]   @relation("EnvelopeRelationSource")
   incomingRelations   EnvelopeRelation[]   @relation("EnvelopeRelationTarget")
 
@@ -725,6 +728,26 @@ model EnvelopeSignerAttachment {
   @@index([envelopeId, createdAt])
 }
 
+model EnvelopeRevisionComment {
+  id             String   @id @default(cuid())
+  envelopeId     String
+  recipientId    Int
+  envelopeItemId String?
+  page           Int
+  x              Float
+  y              Float
+  w              Float
+  h              Float
+  text           String
+  createdAt      DateTime @default(now())
+
+  envelope  Envelope  @relation(fields: [envelopeId], references: [id], onDelete: Cascade)
+  recipient Recipient @relation(fields: [recipientId], references: [id], onDelete: Cascade)
+
+  @@index([envelopeId, createdAt])
+  @@index([envelopeId, recipientId])
+}
+
 enum ReadStatus {
   NOT_OPENED
   OPENED
@@ -776,6 +799,7 @@ model Recipient {
   fields               Field[]
   signatures           Signature[]
   signerAttachments    EnvelopeSignerAttachment[]
+  revisionComments     EnvelopeRevisionComment[]
 
   cscCredential CscCredential?
   cscSession    CscSession?

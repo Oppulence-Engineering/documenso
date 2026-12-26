@@ -39,6 +39,8 @@ export type UpdateEnvelopeOptions = {
     useLegacyFieldInsertion?: boolean;
     metadata?: EnvelopeMetadata | null;
     manifestSha256?: string | null;
+    allowNegotiation?: boolean;
+    supersededByEnvelopeId?: string | null;
   };
   meta?: Partial<Omit<DocumentMeta, 'id'>>;
   requestMetadata: ApiRequestMetadata;
@@ -106,6 +108,25 @@ export const updateEnvelope = async ({
 
   if (data.metadata !== undefined && data.metadata !== null) {
     assertValidEnvelopeMetadata(data.metadata);
+  }
+
+  if (data.supersededByEnvelopeId) {
+    const supersedingEnvelope = await prisma.envelope.findFirst({
+      where: {
+        id: data.supersededByEnvelopeId,
+        teamId: envelope.teamId,
+      },
+      select: {
+        id: true,
+      },
+    });
+
+    if (!supersedingEnvelope) {
+      throw new AppError(AppErrorCode.NOT_FOUND, {
+        message: 'Superseding envelope not found',
+        statusCode: 404,
+      });
+    }
   }
 
   // If no data just return the document since this function is normally chained after a meta update.
@@ -344,6 +365,8 @@ export const updateEnvelope = async ({
               ? Prisma.DbNull
               : assertValidEnvelopeMetadata(data.metadata),
         manifestSha256: data.manifestSha256,
+        allowNegotiation: data.allowNegotiation,
+        supersededByEnvelopeId: data.supersededByEnvelopeId,
         authOptions,
         folder: folderUpdateQuery,
         documentMeta: {

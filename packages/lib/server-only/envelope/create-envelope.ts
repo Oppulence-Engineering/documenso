@@ -118,6 +118,8 @@ export type CreateEnvelopeOptions = {
     signatureLevel?: TSignatureLevel;
     metadata?: EnvelopeMetadata;
     manifestSha256?: string | null;
+    allowNegotiation?: boolean;
+    supersededByEnvelopeId?: string | null;
   };
   attachments?: Array<{
     label: string;
@@ -169,6 +171,8 @@ export const createEnvelope = async ({
     signatureLevel: requestedSignatureLevel,
     metadata: rawMetadata,
     manifestSha256,
+    allowNegotiation,
+    supersededByEnvelopeId,
   } = data;
 
   const validatedMetadata = assertValidEnvelopeMetadata(rawMetadata);
@@ -476,6 +480,8 @@ export const createEnvelope = async ({
         formValues,
         metadata: validatedMetadata,
         manifestSha256: manifestSha256 ?? undefined,
+        allowNegotiation: allowNegotiation ?? false,
+        supersededByEnvelopeId: supersededByEnvelopeId ?? undefined,
         source: type === EnvelopeType.DOCUMENT ? DocumentSource.DOCUMENT : DocumentSource.TEMPLATE,
         documentMetaId: documentMeta.id,
 
