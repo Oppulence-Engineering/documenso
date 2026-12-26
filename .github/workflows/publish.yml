@@ -16,9 +16,8 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: 'Git ref to build (tag, branch or SHA)'
+        description: 'Git ref to build (tag, branch or SHA; defaults to the workflow ref)'
         required: false
-        default: main
         type: string
 
 permissions:
@@ -47,7 +46,7 @@ jobs:
         id: meta
         run: |
           echo "commit_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+          if [[ "${{ github.ref_type }}" == "tag" && -z "${{ inputs.ref }}" ]]; then
             version="${{ github.ref_name }}"
           else
             version="$(git describe --tags --always 2>/dev/null || git rev-parse --short HEAD)"

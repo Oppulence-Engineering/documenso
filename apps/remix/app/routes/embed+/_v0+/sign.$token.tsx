@@ -22,7 +22,7 @@ import { isDocumentCompleted } from '@documenso/lib/utils/document';
 import { extractDocumentAuthMethods } from '@documenso/lib/utils/document-auth';
 import { isRecipientExpired } from '@documenso/lib/utils/recipients';
 import { prisma } from '@documenso/prisma';
-import { RecipientRole, SigningStatus } from '@prisma/client';
+import { DocumentStatus, RecipientRole, SigningStatus } from '@prisma/client';
 import { data } from 'react-router';
 import { match } from 'ts-pattern';
 
@@ -105,10 +105,33 @@ async function handleV1Loader({ params, request }: Route.LoaderArgs) {
     );
   }
 
+  const isRecipientsTurnToSign = hasRecipientActioned || (await getIsRecipientsTurnToSign({ token }));
+
+  if (!isRecipientsTurnToSign) {
+    throw data(
+      {
+        type: 'embed-waiting-for-turn',
+        embedAllowedOrigins,
+      },
+      {
+        status: 403,
+      },
+    );
+  }
+
   const { derivedRecipientAccessAuth } = extractDocumentAuthMethods({
     documentAuth: document.authOptions,
     recipientAuth: recipient.authOptions,
   });
+
+  const isTerminalRecipient =
+    document.status !== DocumentStatus.PENDING || hasRecipientActioned || isRecipientExpired(recipient);
+
+  const effectiveAccessAuth = isTerminalRecipient
+    ? derivedRecipientAccessAuth.map((method) =>
+        method === DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH ? DocumentAccessAuth.TWO_FACTOR_AUTH : method,
+      )
+    : derivedRecipientAccessAuth;
 
   const hasVerifiedOtpSession = verifyRecipientOtpSessionCookie({
     cookieHeader: request.headers.get('cookie'),
@@ -130,7 +153,7 @@ async function handleV1Loader({ params, request }: Route.LoaderArgs) {
   if (!isAccessAuthValid) {
     const requiresAccess2FA =
       !hasVerifiedOtpSession &&
-      derivedRecipientAccessAuth.some(
+      effectiveAccessAuth.some(
         (method) =>
           method === DocumentAccessAuth.TWO_FACTOR_AUTH || method === DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH,
       );
@@ -141,7 +164,7 @@ async function handleV1Loader({ params, request }: Route.LoaderArgs) {
           type: 'embed-otp-required',
           token,
           email: recipient.email,
-          requiredAccessAuth: derivedRecipientAccessAuth,
+          requiredAccessAuth: effectiveAccessAuth,
         },
         {
           status: 403,
@@ -156,20 +179,6 @@ async function handleV1Loader({ params, request }: Route.LoaderArgs) {
       },
       {
         status: 401,
-      },
-    );
-  }
-
-  const isRecipientsTurnToSign = hasRecipientActioned || (await getIsRecipientsTurnToSign({ token }));
-
-  if (!isRecipientsTurnToSign) {
-    throw data(
-      {
-        type: 'embed-waiting-for-turn',
-        embedAllowedOrigins,
-      },
-      {
-        status: 403,
       },
     );
   }
@@ -266,6 +275,33 @@ async function handleV2Loader({ params, request }: Route.LoaderArgs) {
       envelopeId: true,
     },
   });
+
+  const isRecipientsTurnBeforeAuth = await getIsRecipientsTurnToSign({ token });
+
+  if (!isRecipientsTurnBeforeAuth) {
+    const waitingTeam = recipientLookup
+      ? await prisma.envelope.findUnique({
+          where: {
+            id: recipientLookup.envelopeId,
+          },
+          select: {
+            teamId: true,
+          },
+        })
+      : null;
+
+    const waitingAllowedOrigins = waitingTeam ? await getEmbedAllowedOriginsForTeamId(waitingTeam.teamId) : [];
+
+    throw data(
+      {
+        type: 'embed-waiting-for-turn',
+        embedAllowedOrigins: waitingAllowedOrigins,
+      },
+      {
+        status: 403,
+      },
+    );
+  }
 
   const hasVerifiedAccess2FASession = recipientLookup
     ? verifyRecipientOtpSessionCookie({

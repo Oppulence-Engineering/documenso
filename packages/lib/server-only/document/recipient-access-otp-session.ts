@@ -1,5 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 
+import { shouldUseSecureCookies } from '../../constants/auth';
 import { env } from '../../utils/env';
 
 export const RECIPIENT_OTP_SESSION_COOKIE_NAME = 'documenso_recipient_otp_access';
@@ -185,7 +186,7 @@ export const buildRecipientOtpSetCookieHeader = (
   options: { isSecure?: boolean; ttlSeconds?: number } = {},
 ): string => {
   const ttlSeconds = options.ttlSeconds ?? Math.floor(DEFAULT_RECIPIENT_OTP_SESSION_TTL_MS / 1000);
-  const isSecure = options.isSecure ?? process.env.NODE_ENV === 'production';
+  const isSecure = options.isSecure ?? shouldUseSecureCookies();
 
   const parts = [
     `${RECIPIENT_OTP_SESSION_COOKIE_NAME}=${encodeURIComponent(cookieValue)}`,

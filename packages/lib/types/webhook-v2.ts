@@ -6,6 +6,35 @@ export const WEBHOOK_VERSION = {
   V2: 2,
 } as const;
 
+export const WEBHOOK_V2_SECRET_PREFIX = 'whsec_';
+export const MIN_WEBHOOK_V2_KEY_BYTES = 16;
+
+/**
+ * Browser- and Node-safe strict RFC 4648 validation for Standard Webhooks (`whsec_`) secrets.
+ * Rejects non-canonical lengths (`length % 4 !== 0`), invalid padding, non-base64 characters,
+ * and decoded keys shorter than 16 bytes (128 bits).
+ */
+export const isValidWebhookV2Secret = (secret: string): boolean => {
+  if (!secret.startsWith(WEBHOOK_V2_SECRET_PREFIX)) {
+    return false;
+  }
+
+  const rawKey = secret.slice(WEBHOOK_V2_SECRET_PREFIX.length);
+
+  if (rawKey.length === 0 || rawKey.length % 4 !== 0) {
+    return false;
+  }
+
+  if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(rawKey)) {
+    return false;
+  }
+
+  const padding = rawKey.endsWith('==') ? 2 : rawKey.endsWith('=') ? 1 : 0;
+  const decodedBytes = (rawKey.length / 4) * 3 - padding;
+
+  return decodedBytes >= MIN_WEBHOOK_V2_KEY_BYTES;
+};
+
 /**
  * Version 2 event types are stored as strings so a new event needs no database migration.
  *

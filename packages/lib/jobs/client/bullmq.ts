@@ -153,6 +153,10 @@ export class BullMQJobProvider extends BaseJobProvider {
       return;
     }
 
+    if (this._producerConnection.status === 'end' || this._producerConnection.status === 'close') {
+      throw new Error('[JOBS]: Redis producer connection is closed');
+    }
+
     await new Promise<void>((resolve, reject) => {
       let settled = false;
 
@@ -206,7 +210,12 @@ export class BullMQJobProvider extends BaseJobProvider {
   }
 
   public override async close(): Promise<void> {
-    await Promise.allSettled([this._worker.close(), this._queue.close(), this._dlqQueue.close()]);
+    // Drain active worker jobs first so in-flight handlers can still enqueue child jobs
+    // or write final-attempt DLQ records before queue handles and Redis connections close.
+    await this._worker.close().catch((error) => {
+      console.error('[JOBS]: Error closing BullMQ worker', error);
+    });
+    await Promise.allSettled([this._queue.close(), this._dlqQueue.close()]);
     this._connection.disconnect();
     this._producerConnection.disconnect();
   }

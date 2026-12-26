@@ -11,8 +11,8 @@ export type TemplateBrandingLogoProps = {
   className?: string;
 };
 
-/** `static/logo.png` is the default brand wordmark, rendered at 354×120. */
-const DEFAULT_LOGO_BOX = getBrandingLogoBox('email', { width: 354, height: 120 });
+/** `static/logo.png` is the default Oppulence Sign wordmark, rendered at 520×80. */
+const DEFAULT_LOGO_BOX = getBrandingLogoBox('email', { width: 520, height: 80 });
 
 /**
  * Renders the email logo.

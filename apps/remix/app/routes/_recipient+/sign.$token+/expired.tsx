@@ -93,7 +93,9 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   return {
     isDocumentAccessValid: false,
     requiresAccess2FA,
-    requiredAccessAuth: derivedRecipientAccessAuth,
+    requiredAccessAuth: derivedRecipientAccessAuth.map((method) =>
+      method === DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH ? DocumentAccessAuth.TWO_FACTOR_AUTH : method,
+    ),
     token,
     recipientEmail,
     branding,

@@ -134,9 +134,20 @@ const handleV1Loader = async ({ params, request }: Route.LoaderArgs) => {
       .then((user) => !!user)
       .catch(() => false);
 
+    const isTerminalRecipient =
+      document.status !== DocumentStatus.PENDING ||
+      recipient.signingStatus !== SigningStatus.NOT_SIGNED ||
+      isRecipientExpired(recipient);
+
+    const effectiveAccessAuth = isTerminalRecipient
+      ? derivedRecipientAccessAuth.map((method) =>
+          method === DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH ? DocumentAccessAuth.TWO_FACTOR_AUTH : method,
+        )
+      : derivedRecipientAccessAuth;
+
     const requiresAccess2FA =
       !hasVerifiedOtpSession &&
-      derivedRecipientAccessAuth.some(
+      effectiveAccessAuth.some(
         (method) =>
           method === DocumentAccessAuth.TWO_FACTOR_AUTH || method === DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH,
       );
@@ -146,7 +157,7 @@ const handleV1Loader = async ({ params, request }: Route.LoaderArgs) => {
       recipientEmail: recipient.email,
       recipientHasAccount,
       requiresAccess2FA,
-      derivedRecipientAccessAuth,
+      derivedRecipientAccessAuth: effectiveAccessAuth,
       token,
     } as const;
   }
@@ -213,6 +224,15 @@ const handleV2Loader = async ({ params, request }: Route.LoaderArgs) => {
       envelopeId: true,
     },
   });
+
+  // Check sequential signing turn BEFORE enforcing pre-view OTP so out-of-turn
+  // signers go straight to the waiting screen (zero document contents exposed,
+  // and avoids trapping EXTERNAL_TWO_FACTOR_AUTH recipients on RECIPIENT_OUT_OF_TURN).
+  const isRecipientsTurnBeforeAuth = await getIsRecipientsTurnToSign({ token });
+
+  if (!isRecipientsTurnBeforeAuth) {
+    throw redirect(`/sign/${token}/waiting`);
+  }
 
   const hasVerifiedAccess2FASession = recipientLookup
     ? verifyRecipientOtpSessionCookie({

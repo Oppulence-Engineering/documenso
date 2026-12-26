@@ -1,6 +1,8 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
-export const WEBHOOK_V2_SECRET_PREFIX = 'whsec_';
+import { isValidWebhookV2Secret, MIN_WEBHOOK_V2_KEY_BYTES, WEBHOOK_V2_SECRET_PREFIX } from '../../../types/webhook-v2';
+
+export { isValidWebhookV2Secret, WEBHOOK_V2_SECRET_PREFIX };
 export const DEFAULT_WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS = 300;
 
 export type SignWebhookRequestOptions = {
@@ -16,28 +18,19 @@ export type SignWebhookRequestOptions = {
   body: string;
 };
 
-const MIN_WEBHOOK_V2_KEY_BYTES = 16;
-
 const decodeWebhookV2Key = (secret: string): Buffer | null => {
-  if (!secret.startsWith(WEBHOOK_V2_SECRET_PREFIX)) {
+  if (!isValidWebhookV2Secret(secret)) {
     return null;
   }
 
   const rawKey = secret.slice(WEBHOOK_V2_SECRET_PREFIX.length);
-  if (!rawKey || !/^[A-Za-z0-9+/]+={0,2}$/.test(rawKey)) {
-    return null;
-  }
-
   const key = Buffer.from(rawKey, 'base64');
+
   if (key.length < MIN_WEBHOOK_V2_KEY_BYTES) {
     return null;
   }
 
   return key;
-};
-
-export const isValidWebhookV2Secret = (secret: string): boolean => {
-  return decodeWebhookV2Key(secret) !== null;
 };
 
 /**

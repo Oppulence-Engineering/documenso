@@ -27,6 +27,7 @@ import { updateEnvelopeRecipients } from '@documenso/lib/server-only/recipient/u
 import { createDocumentFromTemplate } from '@documenso/lib/server-only/template/create-document-from-template';
 import { deleteTemplate } from '@documenso/lib/server-only/template/delete-template';
 import { findTemplates } from '@documenso/lib/server-only/template/find-templates';
+import { getOrganisationTemplateById } from '@documenso/lib/server-only/template/get-organisation-template-by-id';
 import { getTemplateById } from '@documenso/lib/server-only/template/get-template-by-id';
 import { extractDerivedDocumentEmailSettings } from '@documenso/lib/types/document-email';
 import {
@@ -760,6 +761,19 @@ export const ApiContractV1Implementation = tsr.router(ApiContractV1, {
       type: EnvelopeType.TEMPLATE,
       userId: user.id,
       teamId: team.id,
+    }).catch(async (error) => {
+      if (AppError.parseError(error).code === AppErrorCode.NOT_FOUND) {
+        return await getOrganisationTemplateById({
+          id: {
+            type: 'templateId',
+            id: templateId,
+          },
+          userId: user.id,
+          teamId: team.id,
+        });
+      }
+
+      throw error;
     });
 
     if (template.envelopeItems.length !== 1) {

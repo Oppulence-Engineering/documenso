@@ -2,7 +2,7 @@ import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import {
   checkInputAgainstScope,
   extractSecondaryReferences,
-  readTeamReferences,
+  readTypedTeamReferences,
 } from '@documenso/lib/server-only/public-api/check-input-against-scope';
 import type { ApiScope } from '@documenso/lib/server-only/public-api/resolve-api-token-scope';
 import type { ApiRequestMetadata } from '@documenso/lib/universal/extract-request-metadata';
@@ -75,26 +75,38 @@ export const enforceApiTokenScope = experimental_standaloneMiddleware<{
   const scopedTeamId = ctx.scope.kind === 'team' ? ctx.scope.teamId : null;
 
   // ORGANISATION tokens: every team named in the input must belong to the organisation.
+  // Numeric ID keys (`teamId`, `transferTeamId`, `excludeTeamId`) match ONLY `team.id` (never `team.url`),
+  // while `teamReference` may match either `team.id` or `team.url`.
   if (ctx.scope.kind === 'organisation') {
-    const references = readTeamReferences(rawInput);
+    const { teamIds, teamReferences } = readTypedTeamReferences(rawInput);
 
-    if (references.length > 0) {
-      const numericIds = references.map(Number).filter((value) => Number.isInteger(value) && value > 0);
+    if (teamIds.length > 0 || teamReferences.length > 0) {
+      const numericTeamIds = [...teamIds, ...teamReferences]
+        .map(Number)
+        .filter((value) => Number.isInteger(value) && value > 0);
 
       const teams = await prisma.team.findMany({
         where: {
           organisationId: scopedOrganisationId,
           OR: [
-            {
-              id: {
-                in: numericIds,
-              },
-            },
-            {
-              url: {
-                in: references,
-              },
-            },
+            ...(numericTeamIds.length > 0
+              ? [
+                  {
+                    id: {
+                      in: numericTeamIds,
+                    },
+                  },
+                ]
+              : []),
+            ...(teamReferences.length > 0
+              ? [
+                  {
+                    url: {
+                      in: teamReferences,
+                    },
+                  },
+                ]
+              : []),
           ],
         },
         select: {
@@ -103,9 +115,13 @@ export const enforceApiTokenScope = experimental_standaloneMiddleware<{
         },
       });
 
-      const known = new Set(teams.flatMap((team) => [String(team.id), team.url]));
+      const knownIds = new Set(teams.map((team) => String(team.id)));
+      const knownIdsOrUrls = new Set(teams.flatMap((team) => [String(team.id), team.url]));
 
-      if (!references.every((reference) => known.has(reference))) {
+      const allIdsValid = teamIds.every((id) => knownIds.has(id));
+      const allRefsValid = teamReferences.every((reference) => knownIdsOrUrls.has(reference));
+
+      if (!allIdsValid || !allRefsValid) {
         throw new AppError(AppErrorCode.FORBIDDEN, {
           message: 'Token is scoped to a different organisation',
           statusCode: 403,

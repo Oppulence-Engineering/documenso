@@ -4,8 +4,9 @@ import { assertRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limi
 import { request2FAEmailRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limits';
 import { DocumentAuth } from '@documenso/lib/types/document-auth';
 import { extractDocumentAuthMethods } from '@documenso/lib/utils/document-auth';
+import { isRecipientExpired } from '@documenso/lib/utils/recipients';
 import { prisma } from '@documenso/prisma';
-import { EnvelopeType } from '@prisma/client';
+import { DocumentStatus, EnvelopeType, SigningStatus } from '@prisma/client';
 import { TRPCError } from '@trpc/server';
 import { DateTime } from 'luxon';
 
@@ -64,7 +65,13 @@ export const accessAuthRequest2FAEmailRoute = procedure
         recipientAuth: recipient.authOptions,
       });
 
-      if (!derivedRecipientAccessAuth.includes(DocumentAuth.TWO_FACTOR_AUTH)) {
+      const isTerminalExternal2FA =
+        derivedRecipientAccessAuth.includes(DocumentAuth.EXTERNAL_TWO_FACTOR_AUTH) &&
+        (envelope.status !== DocumentStatus.PENDING ||
+          recipient.signingStatus !== SigningStatus.NOT_SIGNED ||
+          isRecipientExpired(recipient));
+
+      if (!derivedRecipientAccessAuth.includes(DocumentAuth.TWO_FACTOR_AUTH) && !isTerminalExternal2FA) {
         throw new TRPCError({
           code: 'BAD_REQUEST',
           message: '2FA is not required for this document',

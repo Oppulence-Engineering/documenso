@@ -239,7 +239,10 @@ export default function MultisignPage() {
   const [embedFullName, setEmbedFullName] = useState('');
 
   // Check if all documents are completed
-  const isCompleted = envelopes.every((envelope) => envelope.recipient.signingStatus === SigningStatus.SIGNED);
+  const isCompleted =
+    !pendingOtpGate &&
+    envelopes.length > 0 &&
+    envelopes.every((envelope) => envelope.recipient.signingStatus === SigningStatus.SIGNED);
 
   const selectedRecipient = selectedDocument
     ? envelopes.find((e) => e.document.id === selectedDocument.id)?.recipient
@@ -337,6 +340,10 @@ export default function MultisignPage() {
   }, [envelopes, pendingOtpGate]);
 
   useLayoutEffect(() => {
+    if (pendingOtpGate) {
+      return;
+    }
+
     const hash = window.location.hash.slice(1);
 
     try {
@@ -367,16 +374,13 @@ export default function MultisignPage() {
     }
 
     setHasFinishedInit(true);
-
-    // !: While the two setters are stable we still want to ensure we're avoiding
-    // !: re-renders.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [pendingOtpGate, allowWhitelabelling, isCompleted]);
 
   if (pendingOtpGate) {
     return (
       <div className="p-4">
         <DocumentSigningOtpGate
+          key={pendingOtpGate.token}
           token={pendingOtpGate.token}
           email={pendingOtpGate.email}
           requiredAccessAuth={pendingOtpGate.requiredAccessAuth}

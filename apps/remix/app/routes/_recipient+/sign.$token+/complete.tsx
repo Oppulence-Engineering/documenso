@@ -98,7 +98,11 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     return {
       isDocumentAccessValid: false,
       requiresAccess2FA,
-      requiredAccessAuth: derivedRecipientAccessAuth,
+      // Terminal pages fall back to email OTP for EXTERNAL_TWO_FACTOR_AUTH since
+      // external 2FA webhooks only issue codes for active pending recipients.
+      requiredAccessAuth: derivedRecipientAccessAuth.map((method) =>
+        method === DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH ? DocumentAccessAuth.TWO_FACTOR_AUTH : method,
+      ),
       token,
       recipientEmail: recipient.email,
       branding,

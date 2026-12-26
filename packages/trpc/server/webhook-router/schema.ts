@@ -1,9 +1,6 @@
 import { isPrivateUrl } from '@documenso/lib/server-only/webhooks/is-private-url';
-import {
-  isValidWebhookV2Secret,
-  WEBHOOK_V2_SECRET_PREFIX,
-} from '@documenso/lib/server-only/webhooks/v2/sign-webhook-request';
 import { URL_PATTERN } from '@documenso/lib/types/name';
+import { isValidWebhookV2Secret, WEBHOOK_V2_SECRET_PREFIX } from '@documenso/lib/types/webhook-v2';
 import { WebhookTriggerEvents } from '@prisma/client';
 import { z } from 'zod';
 

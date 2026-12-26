@@ -69,16 +69,20 @@ const gracefulShutdown = (signal) => {
     httpServer.close(() => resolve());
   });
 
-  Promise.allSettled([closeHttp, closeBackgroundJobs()])
-    .then(() => {
+  // Drain HTTP requests completely before closing background job producers/workers so
+  // in-flight HTTP mutations can still enqueue jobs cleanly during rolling deploys.
+  (async () => {
+    try {
+      await closeHttp;
+      await closeBackgroundJobs();
       clearTimeout(forceTimer);
       process.exit(0);
-    })
-    .catch((error) => {
+    } catch (error) {
       console.error('[SERVER]: Error during graceful shutdown', error);
       clearTimeout(forceTimer);
       process.exit(1);
-    });
+    }
+  })();
 };
 
 process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));

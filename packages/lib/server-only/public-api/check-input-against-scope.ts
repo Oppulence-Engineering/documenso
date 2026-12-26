@@ -2,13 +2,26 @@ import type { ApiScope } from './resolve-api-token-scope';
 
 export type ScopeViolation = { status: 403; message: string };
 
-const ORGANISATION_KEYS = ['organisationId', 'organisationReference'] as const;
+const ORGANISATION_ID_KEY = 'organisationId';
+const ORGANISATION_REFERENCE_KEY = 'organisationReference';
+
+/**
+ * Input keys that strictly name a numeric team ID.
+ */
+export const TEAM_ID_KEYS = ['teamId', 'transferTeamId', 'excludeTeamId'] as const;
+
+/**
+ * Input key that accepts either a numeric team ID or a team URL slug.
+ */
+export const TEAM_REFERENCE_KEY = 'teamReference';
 
 /**
  * Input keys that name a team. Exported so the tRPC guard can validate them
  * against the organisation for ORGANISATION tokens.
  */
 export const TEAM_REFERENCE_KEYS = ['teamId', 'teamReference', 'transferTeamId', 'excludeTeamId'] as const;
+
+const BATCH_GET_MANY_PATHS = new Set(['/document/get-many', '/template/get-many', '/envelope/get-many']);
 
 /**
  * TEAM tokens are for document work inside one team. Tenant management lives on
@@ -133,12 +146,20 @@ export const checkInputAgainstScope = (
 
   const input = normalizedInput as Record<string, unknown>;
 
-  for (const key of ORGANISATION_KEYS) {
-    const value = readString(input, key);
+  // `organisationId` is strictly a primary key and must NEVER match `organisationUrl`
+  // (otherwise an org could rename its URL to another org's ID and bypass scope-guard).
+  const organisationIdValue = readString(input, ORGANISATION_ID_KEY);
+  if (organisationIdValue !== null && organisationIdValue !== scope.organisationId) {
+    return { status: 403, message: 'Token is scoped to a different organisation' };
+  }
 
-    if (value !== null && value !== scope.organisationId && value !== organisationUrl) {
-      return { status: 403, message: 'Token is scoped to a different organisation' };
-    }
+  const organisationReferenceValue = readString(input, ORGANISATION_REFERENCE_KEY);
+  if (
+    organisationReferenceValue !== null &&
+    organisationReferenceValue !== scope.organisationId &&
+    organisationReferenceValue !== organisationUrl
+  ) {
+    return { status: 403, message: 'Token is scoped to a different organisation' };
   }
 
   if (scope.kind === 'team') {
@@ -152,6 +173,29 @@ export const checkInputAgainstScope = (
   }
 
   return null;
+};
+
+/**
+ * Separates strict numeric team ID keys (`teamId`, `transferTeamId`, `excludeTeamId`)
+ * from `teamReference` (which accepts ID or URL) so a decoy team whose URL equals another
+ * org's numeric team ID can never satisfy a numeric `teamId` check.
+ */
+export const readTypedTeamReferences = (rawInput: unknown): { teamIds: string[]; teamReferences: string[] } => {
+  const normalizedInput = normalizeFormDataInput(rawInput);
+
+  if (typeof normalizedInput !== 'object' || normalizedInput === null || Array.isArray(normalizedInput)) {
+    return { teamIds: [], teamReferences: [] };
+  }
+
+  const input = normalizedInput as Record<string, unknown>;
+
+  const teamIds = TEAM_ID_KEYS.map((key) => readString(input, key)).filter((value): value is string => value !== null);
+  const reference = readString(input, TEAM_REFERENCE_KEY);
+
+  return {
+    teamIds,
+    teamReferences: reference !== null ? [reference] : [],
+  };
 };
 
 /**
@@ -237,6 +281,7 @@ export const extractSecondaryReferences = (rawInput: unknown, openapiPath = ''):
   const isWebhookRoute = openapiPath.includes('/webhook');
   const isAttachmentRoute = openapiPath.includes('/attachment');
   const isTemplateFilterListRoute = TEMPLATE_FILTER_LIST_PATHS.has(openapiPath);
+  const isBatchGetManyRoute = BATCH_GET_MANY_PATHS.has(openapiPath);
 
   const visit = (node: unknown, depth: number) => {
     if (depth > 6 || node === null || node === undefined) {
@@ -292,9 +337,12 @@ export const extractSecondaryReferences = (rawInput: unknown, openapiPath = ''):
         addStringOrArray(invitationIds, value);
       } else if (key === 'envelopeId' || key === 'envelopeIds') {
         addStringOrArray(envelopeIds, value);
-      } else if (key === 'documentId' || key === 'documentIds') {
+      } else if (key === 'documentId' || (key === 'documentIds' && !isBatchGetManyRoute)) {
         addTypedEnvelopeIdOrArray(envelopeIds, numericDocumentIds, value);
-      } else if ((key === 'templateId' || key === 'templateIds') && !isTemplateFilterListRoute) {
+      } else if (
+        (key === 'templateId' || (key === 'templateIds' && !isBatchGetManyRoute)) &&
+        !isTemplateFilterListRoute
+      ) {
         addTypedEnvelopeIdOrArray(envelopeIds, numericTemplateIds, value);
       } else if (key === 'fieldId' || key === 'fieldIds') {
         addPositiveIntOrArray(fieldIds, value);

@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { checkInputAgainstScope, extractSecondaryReferences, readTeamReferences } from './check-input-against-scope';
+import {
+  checkInputAgainstScope,
+  extractSecondaryReferences,
+  readTeamReferences,
+  readTypedTeamReferences,
+} from './check-input-against-scope';
 
 const team = { kind: 'team' as const, apiTokenId: 1, teamId: 7, organisationId: 'org_a' };
 const org = { kind: 'organisation' as const, apiTokenId: 1, teamId: null, organisationId: 'org_a' };
@@ -39,8 +44,21 @@ describe('checkInputAgainstScope', () => {
     expect(readTeamReferences(undefined)).toEqual([]);
   });
 
-  it('ORG token may only reference its own organisation, by id or url', () => {
-    expect(checkInputAgainstScope(org, { organisationId: 'org_a' }, '/organisation/org_a')).toBeNull();
+  it('readTypedTeamReferences separates numeric team ID keys from teamReference', () => {
+    expect(
+      readTypedTeamReferences({ teamId: 1, transferTeamId: 2, teamReference: 'acme', excludeTeamId: 3, other: 'x' }),
+    ).toEqual({
+      teamIds: ['1', '2', '3'],
+      teamReferences: ['acme'],
+    });
+    expect(readTypedTeamReferences(undefined)).toEqual({ teamIds: [], teamReferences: [] });
+  });
+
+  it('ORG token rejects organisationId matching only organisationUrl (prevents URL-spoofed cross-org takeover)', () => {
+    expect(checkInputAgainstScope(org, { organisationId: 'org_a' }, '/organisation/org_a', 'org_b')).toBeNull();
+    expect(
+      checkInputAgainstScope(org, { organisationId: 'org_b' }, '/organisation/org_b/api-token/create', 'org_b'),
+    ).toMatchObject({ status: 403 });
     expect(checkInputAgainstScope(org, { organisationReference: 'acme' }, '/organisation/acme', 'acme')).toBeNull();
     expect(checkInputAgainstScope(org, { organisationId: 'org_b' }, '/organisation/org_b')).toMatchObject({
       status: 403,
@@ -122,6 +140,14 @@ describe('extractSecondaryReferences', () => {
       extractSecondaryReferences({ ids: { type: 'envelopeId', ids: ['envelope_b'] } }, '/envelope/get-many'),
     ).toMatchObject({
       envelopeIds: [],
+    });
+
+    expect(extractSecondaryReferences({ documentIds: [1, 2] }, '/document/get-many')).toMatchObject({
+      numericDocumentIds: [],
+    });
+
+    expect(extractSecondaryReferences({ templateIds: [3, 4] }, '/template/get-many')).toMatchObject({
+      numericTemplateIds: [],
     });
 
     expect(

@@ -35,6 +35,7 @@ route.get(
     const session = await getOptionalNonEmbedSession(c);
 
     let userId = session.user?.id;
+    let scopedTeamId: number | undefined;
 
     if (presignToken) {
       const verifiedToken = await verifyEmbeddingPresignToken({
@@ -42,6 +43,7 @@ route.get(
       }).catch(() => undefined);
 
       userId = verifiedToken?.userId;
+      scopedTeamId = verifiedToken?.teamId;
     }
 
     if (!userId) {
@@ -76,6 +78,7 @@ route.get(
       teamId: envelope.teamId,
       envelopeType: envelope.type,
       templateType: envelope.templateType,
+      scopedTeamId,
     });
 
     if (!hasAccess) {

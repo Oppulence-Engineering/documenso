@@ -1,3 +1,4 @@
+import { shouldUseSecureCookies } from '@documenso/lib/constants/auth';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { assertRecipientTokenAccess } from '@documenso/lib/server-only/document/assert-recipient-token-access';
 import { completeDocumentWithToken } from '@documenso/lib/server-only/document/complete-document-with-token';
@@ -670,7 +671,7 @@ export const recipientRouter = router({
             recipientId: matchingRecipient.id,
             existingCookieHeader: ctx.req.headers.get('cookie'),
           });
-          const isSecure = ctx.req.url.startsWith('https://') || ctx.req.headers.get('x-forwarded-proto') === 'https';
+          const isSecure = shouldUseSecureCookies();
 
           ctx.resHeaders.append('Set-Cookie', buildRecipientOtpSetCookieHeader(refreshedCookie, { isSecure }));
         }

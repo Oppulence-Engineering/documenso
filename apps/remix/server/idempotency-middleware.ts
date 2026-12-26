@@ -1,6 +1,6 @@
+import { getOptionalNonEmbedSession } from '@documenso/auth/server/lib/session/embed-session-restrictions';
 import { getBasePath } from '@documenso/lib/constants/app';
-import { formatHostCookieName, formatSecureCookieName } from '@documenso/lib/constants/auth';
-import { extractCookieValue } from '@documenso/lib/server-only/document/recipient-access-otp-session';
+import { getApiTokenByToken } from '@documenso/lib/server-only/public-api/get-api-token-by-token';
 import {
   computeIdempotencyScopeKey,
   computeMultipartFormDataHash,
@@ -29,18 +29,36 @@ const stripBasePath = (rawPath: string): string => {
   return rawPath;
 };
 
-const extractSessionAuthTokenFromCookie = (cookieHeader: string | undefined): string | null => {
-  if (!cookieHeader) {
+const resolveVerifiedAuthCredential = async (
+  c: Parameters<Parameters<typeof createMiddleware<HonoEnv>>[0]>[0],
+): Promise<string | null> => {
+  const authorizationHeader = c.req.header('authorization')?.trim();
+
+  if (authorizationHeader) {
+    const [token] = authorizationHeader.split('Bearer ').filter((part) => part.length > 0);
+    if (!token) {
+      return null;
+    }
+
+    const verifiedToken = await getApiTokenByToken({
+      token,
+      bypassRateLimit: true,
+    }).catch(() => null);
+
+    if (!verifiedToken || verifiedToken.user.disabled) {
+      return null;
+    }
+
+    return `api:${verifiedToken.id}`;
+  }
+
+  const session = await getOptionalNonEmbedSession(c).catch(() => null);
+
+  if (!session?.isAuthenticated || session.user.disabled) {
     return null;
   }
 
-  const sessionToken =
-    extractCookieValue(cookieHeader, formatSecureCookieName('sessionId')) ??
-    extractCookieValue(cookieHeader, formatHostCookieName('embedSessionId')) ??
-    extractCookieValue(cookieHeader, 'sessionId') ??
-    extractCookieValue(cookieHeader, 'embedSessionId');
-
-  return sessionToken ? `session:${sessionToken}` : null;
+  return `session:${session.session.id}`;
 };
 
 const createPrismaIdempotencyStore = (): IdempotencyStore => ({
@@ -223,11 +241,11 @@ export const idempotencyMiddleware = createMiddleware<HonoEnv>(async (c, next) =
     return await next();
   }
 
-  // Bind idempotency keys strictly to caller credentials (Authorization or session cookie only);
-  // skip unauthenticated requests so they cannot poison or replay cached responses across tenants.
-  const authorizationHeader = c.req.header('authorization')?.trim();
-  const sessionAuth = !authorizationHeader ? extractSessionAuthTokenFromCookie(c.req.header('cookie')) : null;
-  const authCredential = authorizationHeader || sessionAuth;
+  // Verify caller credentials are active (not revoked, expired, disabled, or embed-only)
+  // BEFORE touching ApiIdempotencyKey so revoked credentials can never replay cached responses
+  // or trigger 409 existence oracles. Unauthenticated/invalid requests fall through to next()
+  // so downstream auth middleware emits the standard 401/403 response.
+  const authCredential = await resolveVerifiedAuthCredential(c);
 
   if (!authCredential) {
     return await next();

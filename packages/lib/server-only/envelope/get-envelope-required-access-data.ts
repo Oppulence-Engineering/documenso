@@ -1,9 +1,10 @@
 import { prisma } from '@documenso/prisma';
-import { DocumentStatus, EnvelopeType } from '@prisma/client';
+import { DocumentStatus, EnvelopeType, SigningStatus } from '@prisma/client';
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
 import { DocumentAccessAuth } from '../../types/document-auth';
 import { extractDocumentAuthMethods } from '../../utils/document-auth';
+import { isRecipientExpired } from '../../utils/recipients';
 
 export const getEnvelopeRequiredAccessData = async ({
   token,
@@ -61,9 +62,23 @@ export const getEnvelopeRequiredAccessData = async ({
     recipientAuth: recipient.authOptions,
   });
 
+  // External 2FA webhooks only issue codes for active pending recipients.
+  // For terminal recipients (signed/rejected/expired/completed), fall back to email OTP
+  // so recipients are not permanently locked out after their 30m OTP cookie expires.
+  const isTerminalRecipient =
+    envelope.status !== DocumentStatus.PENDING ||
+    recipient.signingStatus !== SigningStatus.NOT_SIGNED ||
+    isRecipientExpired(recipient);
+
+  const effectiveAccessAuth = isTerminalRecipient
+    ? derivedRecipientAccessAuth.map((method) =>
+        method === DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH ? DocumentAccessAuth.TWO_FACTOR_AUTH : method,
+      )
+    : derivedRecipientAccessAuth;
+
   const requiresAccess2FA =
     !hasVerifiedAccess2FASession &&
-    derivedRecipientAccessAuth.some(
+    effectiveAccessAuth.some(
       (method) =>
         method === DocumentAccessAuth.TWO_FACTOR_AUTH || method === DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH,
     );
@@ -72,6 +87,6 @@ export const getEnvelopeRequiredAccessData = async ({
     recipientEmail: recipient.email,
     recipientHasAccount: Boolean(recipientUserAccount),
     requiresAccess2FA,
-    derivedRecipientAccessAuth,
+    derivedRecipientAccessAuth: effectiveAccessAuth,
   } as const;
 };

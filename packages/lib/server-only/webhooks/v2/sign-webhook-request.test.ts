@@ -1,6 +1,24 @@
 import { describe, expect, it } from 'vitest';
 
-import { generateWebhookSecret, signWebhookRequest, verifyWebhookRequest } from './sign-webhook-request';
+import {
+  generateWebhookSecret,
+  isValidWebhookV2Secret,
+  signWebhookRequest,
+  verifyWebhookRequest,
+} from './sign-webhook-request';
+
+describe('isValidWebhookV2Secret', () => {
+  it('accepts canonical base64 secrets >= 16 bytes and rejects malformed or short secrets', () => {
+    expect(isValidWebhookV2Secret('whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw')).toBe(true);
+    expect(isValidWebhookV2Secret(generateWebhookSecret())).toBe(true);
+    // 25 chars (length % 4 === 1) is invalid RFC 4648 base64
+    expect(isValidWebhookV2Secret('whsec_AAAAAAAAAAAAAAAAAAAAAAAA=')).toBe(false);
+    // Too short (< 16 decoded bytes)
+    expect(isValidWebhookV2Secret('whsec_c2hvcnQ=')).toBe(false);
+    expect(isValidWebhookV2Secret('whsec_not!valid!base64')).toBe(false);
+    expect(isValidWebhookV2Secret('plain-v1-secret')).toBe(false);
+  });
+});
 
 describe('signWebhookRequest', () => {
   // The reference vector from the Standard Webhooks libraries.
