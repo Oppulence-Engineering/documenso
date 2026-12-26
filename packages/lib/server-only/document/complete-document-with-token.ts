@@ -24,6 +24,7 @@ import { DocumentAccessAuth, type TRecipientAccessAuth } from '../../types/docum
 import { ZFieldMetaSchema } from '../../types/field-meta';
 import { isTspEnvelope } from '../../types/signature-level';
 import { mapEnvelopeToWebhookDocumentPayload, ZWebhookDocumentSchema } from '../../types/webhook-payload';
+import { recomputeEnvelopeFormulaFields } from '../../universal/formula-ast';
 import { validateTypedFieldValue } from '../../universal/typed-fields';
 import { extractDocumentAuthMethods } from '../../utils/document-auth';
 import type { EnvelopeIdOptions } from '../../utils/envelope';
@@ -573,6 +574,47 @@ export const completeDocumentWithToken = async ({
             return {
               ...field,
               ...newDateFieldValues,
+            };
+          }
+
+          return field;
+        });
+      }
+
+      // Server-authoritative recomputation of all AST formula fields in the envelope
+      // before completion/sealing, overwriting any client-tampered values.
+      const allEnvelopeFieldsForFormula = await tx.field.findMany({
+        where: {
+          envelopeId: envelope.id,
+        },
+        orderBy: {
+          id: 'asc',
+        },
+      });
+
+      const recomputedFormulaValues = recomputeEnvelopeFormulaFields(allEnvelopeFieldsForFormula);
+
+      if (recomputedFormulaValues.size > 0) {
+        for (const [formulaFieldId, computedValue] of recomputedFormulaValues.entries()) {
+          await tx.field.update({
+            where: {
+              id: formulaFieldId,
+            },
+            data: {
+              customText: computedValue,
+              inserted: true,
+            },
+          });
+        }
+
+        fields = fields.map((field) => {
+          const computedValue = recomputedFormulaValues.get(field.id);
+
+          if (computedValue !== undefined) {
+            return {
+              ...field,
+              customText: computedValue,
+              inserted: true,
             };
           }
 

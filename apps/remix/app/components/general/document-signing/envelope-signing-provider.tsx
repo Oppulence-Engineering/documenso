@@ -6,6 +6,7 @@ import { DEFAULT_DOCUMENT_TIME_ZONE } from '@documenso/lib/constants/time-zones'
 import { DO_NOT_INVALIDATE_QUERY_ON_MUTATION } from '@documenso/lib/constants/trpc';
 import type { EnvelopeForSigningResponse } from '@documenso/lib/server-only/envelope/get-envelope-for-recipient-signing';
 import type { TRecipientActionAuth } from '@documenso/lib/types/document-auth';
+import { recomputeEnvelopeFormulaFields } from '@documenso/lib/universal/formula-ast';
 import {
   extractFieldInsertionValues,
   extractGroupedCheckboxInsertionValues,
@@ -250,12 +251,45 @@ export const EnvelopeSigningProvider = ({
     })(),
   );
 
+  const liveFormulaValues = useMemo(() => {
+    const allFields = envelope.recipients.flatMap((r) => r.fields);
+
+    try {
+      return recomputeEnvelopeFormulaFields(allFields);
+    } catch {
+      return new Map<number, string>();
+    }
+  }, [envelope.recipients]);
+
+  /**
+   * All the fields for the actual recipient, with live computed preview values applied to formula fields.
+   */
+  const recipientFields = useMemo(() => {
+    if (liveFormulaValues.size === 0) {
+      return envelopeData.recipient.fields;
+    }
+
+    return envelopeData.recipient.fields.map((field) => {
+      const computed = liveFormulaValues.get(field.id);
+
+      if (computed !== undefined) {
+        return {
+          ...field,
+          customText: computed,
+          inserted: true,
+        };
+      }
+
+      return field;
+    });
+  }, [envelopeData.recipient.fields, liveFormulaValues]);
+
   /**
    * Every signing item for the actual recipient, sorted by document order.
    */
   const recipientSigningItems = useMemo(
-    () => getSigningItems(envelopeData.recipient.fields, envelope.envelopeItems),
-    [envelopeData.recipient.fields, envelope.envelopeItems],
+    () => getSigningItems(recipientFields, envelope.envelopeItems),
+    [recipientFields, envelope.envelopeItems],
   );
 
   const pendingRecipientSigningItems = useMemo(
@@ -276,13 +310,6 @@ export const EnvelopeSigningProvider = ({
         .flatMap((item) => item.fields),
     [recipientSigningItems],
   );
-
-  /**
-   * All the fields for the actual recipient.
-   */
-  const recipientFields = useMemo(() => {
-    return envelopeData.recipient.fields;
-  }, [envelopeData.recipient.fields]);
 
   /**
    * Assistant recipients are those positioned strictly after the assistant —

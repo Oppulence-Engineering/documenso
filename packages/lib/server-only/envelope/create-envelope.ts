@@ -35,6 +35,7 @@ import { assertValidEnvelopeMetadata, type EnvelopeMetadata } from '../../types/
 import type { TFieldAndMeta } from '../../types/field-meta';
 import type { TSignatureLevel } from '../../types/signature-level';
 import { mapEnvelopeToWebhookDocumentPayload, ZWebhookDocumentSchema } from '../../types/webhook-payload';
+import { validateFormulaFieldGraph } from '../../universal/formula-ast';
 import { getFileServerSide } from '../../universal/upload/get-file.server';
 import { putPdfFileServerSide } from '../../universal/upload/put-file.server';
 import { type EnvelopeAccessPolicy, ZEnvelopeAccessPolicySchema } from '../../utils/access-policy';
@@ -790,6 +791,8 @@ export const createEnvelope = async ({
         message: 'Envelope not found',
       });
     }
+
+    validateFormulaFieldGraph(createdEnvelope.fields);
 
     // Only create audit logs for documents.
     if (type === EnvelopeType.DOCUMENT) {

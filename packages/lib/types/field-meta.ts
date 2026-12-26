@@ -2,6 +2,7 @@ import { FieldType } from '@prisma/client';
 import { z } from 'zod';
 
 import { DEFAULT_SIGNATURE_TEXT_FONT_SIZE } from '../constants/pdf';
+import { ZFormulaFieldConfigSchema } from '../universal/formula-ast';
 import { ZTypedFieldFormatSchema } from '../universal/typed-fields';
 
 export const FIELD_DEFAULT_GENERIC_VERTICAL_ALIGN = 'middle';
@@ -140,6 +141,7 @@ export const ZTextFieldMeta = ZBaseFieldMeta.extend({
   text: z.string().optional(),
   characterLimit: z.coerce.number({ invalid_type_error: 'Value must be a number' }).min(0).optional(),
   typedFormat: ZTypedFieldFormatSchema.optional(),
+  formula: ZFormulaFieldConfigSchema.optional(),
   textAlign: ZFieldTextAlignSchema.optional(),
   lineHeight: ZFieldMetaLineHeight.nullish(),
   letterSpacing: ZFieldMetaLetterSpacing.nullish(),
@@ -155,6 +157,7 @@ export const ZNumberFieldMeta = ZBaseFieldMeta.extend({
   minValue: z.coerce.number().nullish(),
   maxValue: z.coerce.number().nullish(),
   typedFormat: ZTypedFieldFormatSchema.optional(),
+  formula: ZFormulaFieldConfigSchema.optional(),
   textAlign: ZFieldTextAlignSchema.optional(),
   lineHeight: ZFieldMetaLineHeight.nullish(),
   letterSpacing: ZFieldMetaLetterSpacing.nullish(),

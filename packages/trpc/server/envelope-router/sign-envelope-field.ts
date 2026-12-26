@@ -6,6 +6,7 @@ import { validateFieldAuth } from '@documenso/lib/server-only/document/validate-
 import { lockFieldForSigning } from '@documenso/lib/server-only/field/lock-field-for-signing';
 import { assertSenderNotDisabled } from '@documenso/lib/server-only/user/assert-user-not-disabled';
 import { DOCUMENT_AUDIT_LOG_TYPE } from '@documenso/lib/types/document-audit-logs';
+import { extractFormulaConfigFromMeta } from '@documenso/lib/universal/formula-ast';
 import { createDocumentAuditLogData } from '@documenso/lib/utils/document-audit-logs';
 import {
   type ExtractFieldInsertionValuesOptions,
@@ -417,6 +418,13 @@ const assertFieldAcceptsValue = ({ recipient, field, fieldValue }: AssertFieldAc
   if (fieldValue.type !== field.type) {
     throw new AppError(AppErrorCode.NOT_FOUND, {
       message: 'Selected values do not match the field values',
+    });
+  }
+
+  if (extractFormulaConfigFromMeta(field.fieldMeta)) {
+    throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+      message: `Field ${field.id} is a calculated formula field and cannot be manually edited`,
+      statusCode: 422,
     });
   }
 

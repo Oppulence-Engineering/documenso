@@ -8,6 +8,7 @@ import { FieldType } from '@prisma/client';
 import { match } from 'ts-pattern';
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
+import { parseFormulaAst } from '../../universal/formula-ast';
 
 const FIELD_META_REQUIRED_LABELS: Partial<Record<FieldType, string>> = {
   [FieldType.CHECKBOX]: 'Checkbox',
@@ -73,6 +74,10 @@ export const assertFieldMetaValid = ({
     throw new AppError(AppErrorCode.INVALID_REQUEST, {
       message: 'Field meta type does not match the field type',
     });
+  }
+
+  if ((fieldMeta.type === 'text' || fieldMeta.type === 'number') && fieldMeta.formula) {
+    parseFormulaAst(fieldMeta.formula.expression);
   }
 
   const isGrouped = Boolean(groupId);

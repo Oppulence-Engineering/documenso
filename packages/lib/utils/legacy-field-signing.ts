@@ -19,6 +19,7 @@ import {
   ZTextFieldMeta,
 } from '../types/field-meta';
 import { fromCheckboxValue, toCheckboxValue } from '../universal/field-checkbox';
+import { extractFormulaConfigFromMeta } from '../universal/formula-ast';
 
 type LegacyOption = {
   id: number;
@@ -40,6 +41,13 @@ export const assertLegacyFieldValueAllowed = ({
   typedSignatureEnabled,
 }: AssertLegacyFieldValueAllowedOptions) => {
   const { type, fieldMeta } = field;
+
+  if (extractFormulaConfigFromMeta(fieldMeta)) {
+    throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+      message: 'Formula fields are computed server-side and cannot be manually edited',
+      statusCode: 422,
+    });
+  }
 
   // A read only value must equal the sender's value (checked below), which is signed as stored
   // even if it no longer passes the number rules.
@@ -141,6 +149,10 @@ export const assertLegacyFieldValueAllowed = ({
  */
 export const getLegacyReadOnlyFieldValue = (field: Pick<Field, 'type' | 'fieldMeta'>): string | null => {
   const { type, fieldMeta } = field;
+
+  if (extractFormulaConfigFromMeta(fieldMeta)) {
+    return null;
+  }
 
   if (!fieldMeta?.readOnly || AUTO_SIGNABLE_FIELD_TYPES.includes(type)) {
     return null;
