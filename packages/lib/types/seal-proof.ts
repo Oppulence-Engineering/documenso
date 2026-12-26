@@ -65,7 +65,7 @@ export const buildDetachedSealProof = ({
   const aggregatePostSeal =
     items.length === 1 ? items[0].postSealSha256 : sha256Hex(items.map((item) => item.postSealSha256).join(':'));
 
-  const tsaSerial = tsaUrl ? `rfc3161:${sha256Hex(`${tsaUrl}:${sealedAt}:${aggregatePostSeal}`).slice(0, 24)}` : null;
+  const tsaSerial = null;
 
   return {
     schemaVersion: '1.0',

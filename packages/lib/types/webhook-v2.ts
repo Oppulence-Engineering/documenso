@@ -110,8 +110,13 @@ export const isWebhookV2ReplayableEventType = (eventType: string | null | undefi
     return true;
   }
 
+  if (!(eventType in WEBHOOK_V2_REDACTED_FIELDS)) {
+    // Fail closed for unmapped event types so future credential-bearing events are never replayed accidentally.
+    return false;
+  }
+
   const redactedFields = WEBHOOK_V2_REDACTED_FIELDS[eventType as TWebhookV2EventType];
-  return !redactedFields || redactedFields.length === 0;
+  return redactedFields.length === 0;
 };
 
 export type TWebhookV2Event<T extends TWebhookV2EventType = TWebhookV2EventType> = {

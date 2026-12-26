@@ -32,4 +32,29 @@ export const run = async ({ io }: { payload: TCleanupRateLimitsJobDefinition; io
   } else {
     io.logger.info('No expired rate limit entries to clean up');
   }
+
+  const now = new Date();
+  const [deletedIdempotencyKeys, deletedConsumedOtps] = await Promise.all([
+    prisma.apiIdempotencyKey.deleteMany({
+      where: {
+        expiresAt: {
+          lt: now,
+        },
+      },
+    }),
+    prisma.consumedRecipientOtp.deleteMany({
+      where: {
+        expiresAt: {
+          lt: now,
+        },
+      },
+    }),
+  ]);
+
+  if (deletedIdempotencyKeys.count > 0 || deletedConsumedOtps.count > 0) {
+    io.logger.info('Cleaned up expired Wave 0 security state rows', {
+      deletedIdempotencyKeys: deletedIdempotencyKeys.count,
+      deletedConsumedOtps: deletedConsumedOtps.count,
+    });
+  }
 };

@@ -23,7 +23,7 @@ spec:
       annotations:
         prometheus.io/scrape: 'true'
         prometheus.io/port: '3000'
-        prometheus.io/path: '/api/health/signing-cert?format=prometheus'
+        prometheus.io/path: '/api/health/signing-cert'
     spec:
       serviceAccountName: documenso
       terminationGracePeriodSeconds: 60
@@ -53,8 +53,14 @@ spec:
               value: production
             - name: PORT
               value: '3000'
+            - name: HOME
+              value: /tmp
+            - name: NPM_CONFIG_CACHE
+              value: /tmp/.npm
             - name: TMPDIR
               value: /tmp
+            - name: SKIP_MIGRATIONS
+              value: 'true'
             - name: NEXT_PUBLIC_WEBAPP_URL
               value: https://sign.example.com
             - name: NEXT_PRIVATE_INTERNAL_WEBAPP_URL

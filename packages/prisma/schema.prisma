@@ -240,6 +240,9 @@ model WebhookCall {
   createdAt       DateTime              @default(now())
   webhookId       String
   webhook         Webhook               @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+  @@index([webhookId, status, createdAt])
 }
 
 enum ApiTokenAlgorithm {

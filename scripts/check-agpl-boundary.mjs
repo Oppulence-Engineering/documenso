@@ -13,11 +13,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const SELF_ALLOWLIST = new Set([
-  'scripts/check-agpl-boundary.mjs',
-  'scripts/__tests__/check-agpl-boundary.test.mjs',
-  'packages/app-tests/e2e/security-drills/agpl-boundary.spec.ts',
-]);
+const SELF_ALLOWLIST = new Set(['scripts/check-agpl-boundary.mjs', 'scripts/__tests__/check-agpl-boundary.test.mjs']);
 
 const DOC_ONLY_PREFIXES = ['docs/', 'README.md'];
 
@@ -78,15 +74,7 @@ const listWorkspaceFiles = (rootDir) => {
 
 const isDocOnlyPath = (relPath) => DOC_ONLY_PREFIXES.some((prefix) => relPath === prefix || relPath.startsWith(prefix));
 
-const isBinaryFile = (buffer) => {
-  const sampleLength = Math.min(buffer.length, 4096);
-  for (let i = 0; i < sampleLength; i += 1) {
-    if (buffer[i] === 0) {
-      return true;
-    }
-  }
-  return false;
-};
+const isBinaryFile = (buffer) => buffer.subarray(0, 4096).includes(0);
 
 export const checkAgplBoundary = (rootDir) => {
   const files = listWorkspaceFiles(rootDir);

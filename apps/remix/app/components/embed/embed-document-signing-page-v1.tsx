@@ -64,6 +64,8 @@ export type EmbedSignDocumentV1ClientPageProps = {
   embedAllowedOrigins?: string[];
 };
 
+const EMPTY_ALLOWED_ORIGINS: string[] = [];
+
 export const EmbedSignDocumentV1ClientPage = ({
   token,
   documentId,
@@ -79,7 +81,7 @@ export const EmbedSignDocumentV1ClientPage = ({
   allowWhitelabelling = false,
   allRecipients = [],
   clientUserId = null,
-  embedAllowedOrigins = [],
+  embedAllowedOrigins = EMPTY_ALLOWED_ORIGINS,
 }: EmbedSignDocumentV1ClientPageProps) => {
   const { _ } = useLingui();
   const { toast } = useToast();

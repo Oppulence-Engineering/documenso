@@ -95,8 +95,8 @@ export const executeWithIdempotency = async ({
   idempotencyKey,
   requestHash,
   nowMs = Date.now(),
-  waitPollMs = 50,
-  maxWaitPolls = 40,
+  waitPollMs = 100,
+  maxWaitPolls = 8,
   execute,
 }: {
   store: IdempotencyStore;
@@ -131,7 +131,8 @@ export const executeWithIdempotency = async ({
 
     if (existing.status === 'IN_PROGRESS') {
       for (let poll = 0; poll < maxWaitPolls; poll += 1) {
-        await new Promise((resolve) => setTimeout(resolve, waitPollMs));
+        const delayMs = Math.min(waitPollMs * 2 ** poll, 1000);
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
         const latest = await store.get(key);
 
         if (!latest) {
@@ -164,7 +165,8 @@ export const executeWithIdempotency = async ({
   try {
     const result = await execute();
 
-    if (result.status >= 500) {
+    // Never cache auth failures (401/403) or transient server errors (5xx).
+    if (result.status >= 500 || result.status === 401 || result.status === 403) {
       await store.release(key);
     } else {
       await store.complete(key, result);

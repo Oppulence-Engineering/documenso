@@ -26,6 +26,7 @@ const INLINE_SECRET_PATTERNS = [
   /Bearer\s+[A-Za-z0-9._~+/=-]{8,}/gi,
   /\bwhsec_[A-Za-z0-9+/=]{8,}\b/g,
   /\bapi_[A-Za-z0-9_-]{12,}\b/g,
+  /\b(?:token|secret|password|apikey|api_key)=[^\s;&]+/gi,
 ];
 
 const MAX_USER_AGENT_LENGTH = 512;
@@ -61,7 +62,7 @@ const sanitizeValue = (value: unknown, depth: number): unknown => {
     return value.map((item) => sanitizeValue(item, depth + 1));
   }
 
-  if (typeof value !== 'object') {
+  if (typeof value !== 'object' || value instanceof Date) {
     return value;
   }
 

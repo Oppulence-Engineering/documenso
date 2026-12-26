@@ -97,6 +97,7 @@ async function handleV1Loader({ params, request }: Route.LoaderArgs) {
     throw data(
       {
         type: 'embed-recipient-expired',
+        embedAllowedOrigins,
       },
       {
         status: 403,
@@ -106,6 +107,7 @@ async function handleV1Loader({ params, request }: Route.LoaderArgs) {
 
   const { derivedRecipientAccessAuth } = extractDocumentAuthMethods({
     documentAuth: document.authOptions,
+    recipientAuth: recipient.authOptions,
   });
 
   const hasVerifiedOtpSession = verifyRecipientOtpSessionCookie({
@@ -126,6 +128,27 @@ async function handleV1Loader({ params, request }: Route.LoaderArgs) {
   );
 
   if (!isAccessAuthValid) {
+    const requiresAccess2FA =
+      !hasVerifiedOtpSession &&
+      derivedRecipientAccessAuth.some(
+        (method) =>
+          method === DocumentAccessAuth.TWO_FACTOR_AUTH || method === DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH,
+      );
+
+    if (requiresAccess2FA) {
+      throw data(
+        {
+          type: 'embed-otp-required',
+          token,
+          email: recipient.email,
+          requiredAccessAuth: derivedRecipientAccessAuth,
+        },
+        {
+          status: 403,
+        },
+      );
+    }
+
     throw data(
       {
         type: 'embed-authentication-required',
@@ -143,6 +166,7 @@ async function handleV1Loader({ params, request }: Route.LoaderArgs) {
     throw data(
       {
         type: 'embed-waiting-for-turn',
+        embedAllowedOrigins,
       },
       {
         status: 403,
@@ -266,7 +290,10 @@ async function handleV2Loader({ params, request }: Route.LoaderArgs) {
       const error = AppError.parseError(e);
 
       if (error.code === AppErrorCode.UNAUTHORIZED) {
-        const requiredAccessData = await getEnvelopeRequiredAccessData({ token });
+        const requiredAccessData = await getEnvelopeRequiredAccessData({
+          token,
+          hasVerifiedAccess2FASession,
+        });
 
         return {
           isDocumentAccessValid: false,
@@ -278,6 +305,20 @@ async function handleV2Loader({ params, request }: Route.LoaderArgs) {
     });
 
   if (!envelopeForSigning.isDocumentAccessValid) {
+    if (envelopeForSigning.requiresAccess2FA) {
+      throw data(
+        {
+          type: 'embed-otp-required',
+          token,
+          email: envelopeForSigning.recipientEmail,
+          requiredAccessAuth: envelopeForSigning.derivedRecipientAccessAuth,
+        },
+        {
+          status: 403,
+        },
+      );
+    }
+
     throw data(
       {
         type: 'embed-authentication-required',
@@ -291,7 +332,10 @@ async function handleV2Loader({ params, request }: Route.LoaderArgs) {
 
   const { envelope, recipient, isRecipientsTurn, isExpired, isCompleted, isRejected } = envelopeForSigning;
 
-  const organisationClaim = await getOrganisationClaimByTeamId({ teamId: envelope.teamId });
+  const [organisationClaim, embedAllowedOrigins] = await Promise.all([
+    getOrganisationClaimByTeamId({ teamId: envelope.teamId }),
+    getEmbedAllowedOriginsForTeamId(envelope.teamId),
+  ]);
 
   const allowEmbedSigningWhitelabel = organisationClaim.flags.embedSigningWhiteLabel;
   const hidePoweredBy = organisationClaim.flags.hidePoweredBy;
@@ -311,6 +355,7 @@ async function handleV2Loader({ params, request }: Route.LoaderArgs) {
     throw data(
       {
         type: 'embed-recipient-expired',
+        embedAllowedOrigins,
       },
       {
         status: 403,
@@ -322,6 +367,7 @@ async function handleV2Loader({ params, request }: Route.LoaderArgs) {
     throw data(
       {
         type: 'embed-waiting-for-turn',
+        embedAllowedOrigins,
       },
       {
         status: 403,
@@ -397,8 +443,6 @@ async function handleV2Loader({ params, request }: Route.LoaderArgs) {
       },
     });
   });
-
-  const embedAllowedOrigins = await getEmbedAllowedOriginsForTeamId(envelope.teamId);
 
   return {
     token,

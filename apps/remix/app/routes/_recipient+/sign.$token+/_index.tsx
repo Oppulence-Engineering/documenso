@@ -134,10 +134,12 @@ const handleV1Loader = async ({ params, request }: Route.LoaderArgs) => {
       .then((user) => !!user)
       .catch(() => false);
 
-    const requiresAccess2FA = derivedRecipientAccessAuth.some(
-      (method) =>
-        method === DocumentAccessAuth.TWO_FACTOR_AUTH || method === DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH,
-    );
+    const requiresAccess2FA =
+      !hasVerifiedOtpSession &&
+      derivedRecipientAccessAuth.some(
+        (method) =>
+          method === DocumentAccessAuth.TWO_FACTOR_AUTH || method === DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH,
+      );
 
     return {
       isDocumentAccessValid: false,
@@ -235,7 +237,10 @@ const handleV2Loader = async ({ params, request }: Route.LoaderArgs) => {
       const error = AppError.parseError(e);
 
       if (error.code === AppErrorCode.UNAUTHORIZED) {
-        const requiredAccessData = await getEnvelopeRequiredAccessData({ token });
+        const requiredAccessData = await getEnvelopeRequiredAccessData({
+          token,
+          hasVerifiedAccess2FASession,
+        });
 
         return {
           isDocumentAccessValid: false,
@@ -280,10 +285,12 @@ const handleV2Loader = async ({ params, request }: Route.LoaderArgs) => {
       .then((user) => !!user)
       .catch(() => false);
 
-    const requiresAccess2FA = derivedRecipientAccessAuth.some(
-      (method) =>
-        method === DocumentAccessAuth.TWO_FACTOR_AUTH || method === DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH,
-    );
+    const requiresAccess2FA =
+      !hasVerifiedAccess2FASession &&
+      derivedRecipientAccessAuth.some(
+        (method) =>
+          method === DocumentAccessAuth.TWO_FACTOR_AUTH || method === DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH,
+      );
 
     return {
       isDocumentAccessValid: false,

@@ -1,10 +1,17 @@
-import { execFileSync } from 'node:child_process';
-import fs from 'node:fs';
+import { execFile } from 'node:child_process';
+import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { signPdfWithMetadata } from '@documenso/signing';
 import type { SigningKeySlot } from '@documenso/signing/transports/google-cloud';
 import { PDF } from '@libpdf/core';
+
+import { NEXT_PRIVATE_SIGNING_TRANSPORT } from '../../constants/app';
+import { AppError, AppErrorCode } from '../../errors/app-error';
+
+const execFileAsync = promisify(execFile);
+const PDFSIG_TIMEOUT_MS = 15_000;
 
 export type DryRunSigningCertResult = {
   verified: boolean;
@@ -20,13 +27,20 @@ export type DryRunSigningCertResult = {
 /**
  * Signs a synthetic 1-page PDF using the requested key slot (`staged` by default)
  * without touching or disrupting the live `active` signer cache, then verifies
- * the resulting signature with `pdfsig` when installed.
+ * the resulting signature with `pdfsig` asynchronously when installed.
  */
 export const dryRunSigningCertificate = async ({
   slot = 'staged',
 }: {
   slot?: SigningKeySlot;
 } = {}): Promise<DryRunSigningCertResult> => {
+  if (slot === 'staged' && NEXT_PRIVATE_SIGNING_TRANSPORT() !== 'gcloud-hsm') {
+    throw new AppError(AppErrorCode.INVALID_REQUEST, {
+      message: 'Staged signing dry-run requires NEXT_PRIVATE_SIGNING_TRANSPORT=gcloud-hsm',
+      statusCode: 400,
+    });
+  }
+
   const pdf = PDF.create();
   pdf.addPage({ size: 'a4' });
 
@@ -40,16 +54,16 @@ export const dryRunSigningCertificate = async ({
   let pdfsigOutput: string | null = null;
   let verified = signed.bytes.byteLength > 0;
 
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'signing-cert-dry-run-'));
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'signing-cert-dry-run-'));
   const pdfPath = path.join(tmpDir, 'synthetic-signed.pdf');
 
   try {
-    fs.writeFileSync(pdfPath, signed.bytes);
+    await fs.writeFile(pdfPath, signed.bytes);
 
     try {
-      const stdout = execFileSync('pdfsig', ['-nocert', pdfPath], {
+      const { stdout } = await execFileAsync('pdfsig', ['-nocert', pdfPath], {
         encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: PDFSIG_TIMEOUT_MS,
       });
       pdfsigChecked = true;
       pdfsigOutput = stdout.trim();
@@ -63,7 +77,7 @@ export const dryRunSigningCertificate = async ({
       }
     }
   } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    await fs.rm(tmpDir, { recursive: true, force: true });
   }
 
   return {

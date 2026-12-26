@@ -66,6 +66,8 @@ export type EmbedDirectTemplateClientPageProps = {
   embedAllowedOrigins?: string[];
 };
 
+const EMPTY_ALLOWED_ORIGINS: string[] = [];
+
 export const EmbedDirectTemplateClientPage = ({
   token,
   envelopeId,
@@ -75,7 +77,7 @@ export const EmbedDirectTemplateClientPage = ({
   fields,
   metadata,
   allowWhiteLabelling = false,
-  embedAllowedOrigins = [],
+  embedAllowedOrigins = EMPTY_ALLOWED_ORIGINS,
 }: EmbedDirectTemplateClientPageProps) => {
   const { _ } = useLingui();
   const { toast } = useToast();

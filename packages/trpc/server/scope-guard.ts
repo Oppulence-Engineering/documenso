@@ -163,21 +163,6 @@ export const enforceApiTokenScope = experimental_standaloneMiddleware<{
     }
   }
 
-  if (secondaryRefs.teamMemberIds.length > 0) {
-    const ownedCount = await prisma.organisationMember.count({
-      where: {
-        id: {
-          in: secondaryRefs.teamMemberIds,
-        },
-        organisationId: scopedOrganisationId,
-      },
-    });
-
-    if (ownedCount !== secondaryRefs.teamMemberIds.length) {
-      throwCrossTenantNotFound();
-    }
-  }
-
   if (secondaryRefs.invitationIds.length > 0) {
     const ownedCount = await prisma.organisationMemberInvite.count({
       where: {

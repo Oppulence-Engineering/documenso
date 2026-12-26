@@ -62,7 +62,11 @@ export const extractCookieValue = (cookieHeader: string | null | undefined, cook
   for (const part of cookieHeader.split(';')) {
     const [rawName, ...rest] = part.trim().split('=');
     if (rawName === cookieName) {
-      return decodeURIComponent(rest.join('='));
+      try {
+        return decodeURIComponent(rest.join('='));
+      } catch {
+        return null;
+      }
     }
   }
 

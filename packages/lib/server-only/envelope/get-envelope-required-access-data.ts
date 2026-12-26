@@ -5,7 +5,13 @@ import { AppError, AppErrorCode } from '../../errors/app-error';
 import { DocumentAccessAuth } from '../../types/document-auth';
 import { extractDocumentAuthMethods } from '../../utils/document-auth';
 
-export const getEnvelopeRequiredAccessData = async ({ token }: { token: string }) => {
+export const getEnvelopeRequiredAccessData = async ({
+  token,
+  hasVerifiedAccess2FASession = false,
+}: {
+  token: string;
+  hasVerifiedAccess2FASession?: boolean;
+}) => {
   const envelope = await prisma.envelope.findFirst({
     where: {
       type: EnvelopeType.DOCUMENT,
@@ -55,9 +61,12 @@ export const getEnvelopeRequiredAccessData = async ({ token }: { token: string }
     recipientAuth: recipient.authOptions,
   });
 
-  const requiresAccess2FA = derivedRecipientAccessAuth.some(
-    (method) => method === DocumentAccessAuth.TWO_FACTOR_AUTH || method === DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH,
-  );
+  const requiresAccess2FA =
+    !hasVerifiedAccess2FASession &&
+    derivedRecipientAccessAuth.some(
+      (method) =>
+        method === DocumentAccessAuth.TWO_FACTOR_AUTH || method === DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH,
+    );
 
   return {
     recipientEmail: recipient.email,

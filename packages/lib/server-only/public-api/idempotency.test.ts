@@ -168,6 +168,6 @@ describe('buildDetachedSealProof', () => {
 
     expect(proof.preSealSha256).toBe(sha256Hex(preBytes));
     expect(proof.postSealSha256).toBe(sha256Hex(postBytes));
-    expect(proof.tsaSerial).toMatch(/^rfc3161:/);
+    expect(proof.tsaSerial).toBeNull();
   });
 });

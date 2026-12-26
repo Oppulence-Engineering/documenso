@@ -81,6 +81,7 @@ test.describe('Drill 5 — Audit Log PII Zero-Leak (F030)', () => {
     }
 
     expect(serializedDocLogs).toContain('"valueSha256"');
-    expect(serializedDocLogs).toContain('"valueLength"');
+    expect(serializedDocLogs).toContain('"byteLength"');
+    expect(serializedDocLogs).toContain('"redacted":true');
   });
 });

@@ -86,11 +86,22 @@ test.describe('V2 envelope text field signing', () => {
       orderBy: { createdAt: 'asc' },
     });
 
-    // Saving "Second value" unchanged must not have written a second entry for it.
+    // Saving "Second value" unchanged must not have written a second entry for it,
+    // and all raw text PII values must be redacted from DocumentAuditLog.
+    expect(insertedAuditLogs).toHaveLength(3);
+    expect(JSON.stringify(insertedAuditLogs)).not.toContain('First value');
+    expect(JSON.stringify(insertedAuditLogs)).not.toContain('Second value');
+    expect(JSON.stringify(insertedAuditLogs)).not.toContain('Third value');
     expect(insertedAuditLogs.map((auditLog) => auditLog.data)).toEqual([
-      expect.objectContaining({ field: { type: FieldType.TEXT, data: 'First value' } }),
-      expect.objectContaining({ field: { type: FieldType.TEXT, data: 'Second value' } }),
-      expect.objectContaining({ field: { type: FieldType.TEXT, data: 'Third value' } }),
+      expect.objectContaining({
+        field: expect.objectContaining({ type: FieldType.TEXT, data: '[redacted]', redacted: true }),
+      }),
+      expect.objectContaining({
+        field: expect.objectContaining({ type: FieldType.TEXT, data: '[redacted]', redacted: true }),
+      }),
+      expect.objectContaining({
+        field: expect.objectContaining({ type: FieldType.TEXT, data: '[redacted]', redacted: true }),
+      }),
     ]);
   });
 

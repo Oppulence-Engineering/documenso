@@ -93,7 +93,13 @@ test.describe('Drill 6 — PAdES-B-LTA Cryptographic Tamper Detection (F002/F003
       expect(tamperedCheck.output).not.toMatch(/Signature is Valid\./i);
       expect(tamperedCheck.output).toMatch(/Digest Mismatch|Signature is Invalid|Invalid/i);
     } finally {
-      Object.assign(process.env, prevEnv);
+      for (const [key, value] of Object.entries(prevEnv)) {
+        if (value === undefined) {
+          delete process.env[key];
+        } else {
+          process.env[key] = value;
+        }
+      }
       reloadSigner();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

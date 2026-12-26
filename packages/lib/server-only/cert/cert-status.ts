@@ -1,8 +1,13 @@
 import { createHash, X509Certificate } from 'node:crypto';
-import { loadGoogleCloudCertificates, type SigningKeySlot } from '@documenso/signing/transports/google-cloud';
+import {
+  getGoogleCloudConfigFingerprint,
+  loadGoogleCloudCertificates,
+  type SigningKeySlot,
+} from '@documenso/signing/transports/google-cloud';
 import { createLocalSigner } from '@documenso/signing/transports/local';
 
 import { NEXT_PRIVATE_SIGNING_TRANSPORT } from '../../constants/app';
+import { env } from '../../utils/env';
 
 export type CertificateHealthLevel = 'ok' | 'warning' | 'critical' | 'unavailable';
 
@@ -21,6 +26,13 @@ export type SigningCertificateStatus = {
 };
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const CERT_STATUS_CACHE_TTL_MS = 60_000;
+
+const certStatusCache = new Map<string, { status: SigningCertificateStatus; cachedAtMs: number }>();
+
+export const clearCertificateStatusCache = (): void => {
+  certStatusCache.clear();
+};
 
 export const evaluateX509CertificateStatus = ({
   certificateDer,
@@ -39,8 +51,8 @@ export const evaluateX509CertificateStatus = ({
   const notBeforeDate = new Date(certificate.validFrom);
   const notAfterDate = new Date(certificate.validTo);
   const daysToExpiry = Math.floor((notAfterDate.getTime() - now.getTime()) / MS_PER_DAY);
-  const isNotYetValid = now < notBeforeDate;
-  const isExpired = now >= notAfterDate || daysToExpiry <= 0;
+  const isNotYetValid = now.getTime() < notBeforeDate.getTime();
+  const isExpired = now.getTime() >= notAfterDate.getTime();
   const isAvailable = !isNotYetValid && !isExpired;
 
   let status: CertificateHealthLevel = 'ok';
@@ -84,49 +96,87 @@ const unavailableStatus = (provider: string, slot: SigningKeySlot, error?: strin
 /**
  * Inspects the configured signing certificate for both `local` and `gcloud-hsm`
  * transports and reports validity, subject, SHA-256 thumbprint, and remaining
- * days to expiry (degraded <60d, critical <14d, unavailable <=0d).
+ * days to expiry (degraded <60d, critical <14d, unavailable when expired).
+ * Cached for 60s so Prometheus scrapes do not hammer Secret Manager or P12 decryption.
  */
 export const getCertificateStatus = async (options?: {
   slot?: SigningKeySlot;
   now?: Date;
+  bypassCache?: boolean;
 }): Promise<SigningCertificateStatus> => {
   const slot = options?.slot ?? 'active';
   const now = options?.now ?? new Date();
   const transport = NEXT_PRIVATE_SIGNING_TRANSPORT();
+  const configFingerprint =
+    transport === 'gcloud-hsm'
+      ? getGoogleCloudConfigFingerprint(slot)
+      : `${env('NEXT_PRIVATE_SIGNING_LOCAL_FILE_PATH') ?? ''}:${createHash('sha256')
+          .update(env('NEXT_PRIVATE_SIGNING_LOCAL_FILE_CONTENTS') ?? '', 'utf8')
+          .digest('hex')}`;
+  const cacheKey = `${transport}:${slot}:${configFingerprint}`;
+  const useCache = !options?.bypassCache && !options?.now;
+
+  if (useCache) {
+    const cached = certStatusCache.get(cacheKey);
+    if (cached && now.getTime() - cached.cachedAtMs < CERT_STATUS_CACHE_TTL_MS) {
+      return cached.status;
+    }
+  }
+
+  let status: SigningCertificateStatus;
 
   if (transport === 'gcloud-hsm') {
     try {
       const certs = await loadGoogleCloudCertificates(slot);
 
       if (certs.length === 0) {
-        return unavailableStatus(transport, slot, 'No certificate found for gcloud-hsm');
+        status = unavailableStatus(transport, slot, 'No certificate found for gcloud-hsm');
+      } else {
+        status = evaluateX509CertificateStatus({
+          certificateDer: certs[0],
+          provider: transport,
+          slot,
+          now,
+        });
       }
-
-      return evaluateX509CertificateStatus({
-        certificateDer: certs[0],
-        provider: transport,
-        slot,
-        now,
-      });
     } catch (error) {
-      return unavailableStatus(transport, slot, error instanceof Error ? error.message : 'Unable to load certificate');
+      status = unavailableStatus(
+        transport,
+        slot,
+        error instanceof Error ? error.message : 'Unable to load certificate',
+      );
     }
+  } else if (transport === 'local') {
+    if (slot === 'staged') {
+      status = unavailableStatus(transport, slot, 'Staged slot is only supported for gcloud-hsm transport');
+    } else {
+      try {
+        const signer = await createLocalSigner({ buildChain: false });
+
+        status = evaluateX509CertificateStatus({
+          certificateDer: signer.certificate,
+          provider: transport,
+          slot,
+          now,
+        });
+      } catch (error) {
+        status = unavailableStatus(
+          transport,
+          slot,
+          error instanceof Error ? error.message : 'Unable to load certificate',
+        );
+      }
+    }
+  } else {
+    status = unavailableStatus(transport, slot, `Unsupported signing transport: ${transport}`);
   }
 
-  if (transport === 'local') {
-    try {
-      const signer = await createLocalSigner({ buildChain: false });
-
-      return evaluateX509CertificateStatus({
-        certificateDer: signer.certificate,
-        provider: transport,
-        slot,
-        now,
-      });
-    } catch (error) {
-      return unavailableStatus(transport, slot, error instanceof Error ? error.message : 'Unable to load certificate');
-    }
+  if (useCache) {
+    certStatusCache.set(cacheKey, {
+      status,
+      cachedAtMs: now.getTime(),
+    });
   }
 
-  return unavailableStatus(transport, slot, `Unsupported signing transport: ${transport}`);
+  return status;
 };

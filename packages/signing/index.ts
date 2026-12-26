@@ -42,6 +42,14 @@ type CachedSignerEntry = {
 
 const signerCache = new Map<SigningKeySlot, CachedSignerEntry>();
 
+const hashEnv = (value?: string): string => {
+  if (!value) {
+    return '';
+  }
+
+  return createHash('sha256').update(value, 'utf8').digest('hex');
+};
+
 const getTransportFingerprint = (transport: string, slot: SigningKeySlot): string => {
   if (transport === 'gcloud-hsm') {
     return `gcloud-hsm:${getGoogleCloudConfigFingerprint(slot)}`;
@@ -51,8 +59,8 @@ const getTransportFingerprint = (transport: string, slot: SigningKeySlot): strin
     transport,
     slot,
     env('NEXT_PRIVATE_SIGNING_LOCAL_FILE_PATH') ?? '',
-    env('NEXT_PRIVATE_SIGNING_LOCAL_FILE_CONTENTS')?.slice(0, 64) ?? '',
-    env('NEXT_PRIVATE_SIGNING_PASSPHRASE')?.length ?? 0,
+    hashEnv(env('NEXT_PRIVATE_SIGNING_LOCAL_FILE_CONTENTS')),
+    hashEnv(env('NEXT_PRIVATE_SIGNING_PASSPHRASE')),
   ].join('|');
 };
 
@@ -78,7 +86,9 @@ export const getSigner = async ({
 } = {}): Promise<Signer> => {
   const transport = NEXT_PRIVATE_SIGNING_TRANSPORT();
   const fingerprint = getTransportFingerprint(transport, slot);
-  const ttlMs = Number(env('NEXT_PRIVATE_SIGNING_KEY_CACHE_TTL_MS')) || DEFAULT_SIGNER_CACHE_TTL_MS;
+  const rawTtl = env('NEXT_PRIVATE_SIGNING_KEY_CACHE_TTL_MS');
+  const parsedTtl = rawTtl !== undefined && rawTtl !== '' ? Number(rawTtl) : Number.NaN;
+  const ttlMs = Number.isFinite(parsedTtl) && parsedTtl >= 0 ? parsedTtl : DEFAULT_SIGNER_CACHE_TTL_MS;
   const cached = signerCache.get(slot);
 
   if (!forceReload && cached && cached.fingerprint === fingerprint && Date.now() - cached.loadedAt < ttlMs) {

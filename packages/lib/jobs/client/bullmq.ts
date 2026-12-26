@@ -24,6 +24,7 @@ const DLQ_QUEUE_NAME = 'documenso-jobs-dlq';
 const DEFAULT_CONCURRENCY = 10;
 const DEFAULT_MAX_RETRIES = 3;
 const DEFAULT_BACKOFF_DELAY = 1000;
+const MAX_DLQ_WAITING_JOBS = 10_000;
 
 declare global {
   // eslint-disable-next-line no-var
@@ -35,6 +36,7 @@ export class BullMQJobProvider extends BaseJobProvider {
   private _dlqQueue: Queue;
   private _worker: Worker;
   private _connection: IORedis;
+  private _producerConnection: IORedis;
   private _jobDefinitions: Record<string, JobDefinition> = {};
 
   private constructor() {
@@ -48,17 +50,24 @@ export class BullMQJobProvider extends BaseJobProvider {
 
     const prefix = env('NEXT_PRIVATE_REDIS_PREFIX') || 'documenso';
 
+    // BullMQ requires `maxRetriesPerRequest: null` for blocking Worker commands only.
+    // Producers use bounded retries and no offline queue so HTTP paths fail fast on Redis outages.
     this._connection = new IORedis(redisUrl, {
       maxRetriesPerRequest: null,
     });
 
+    this._producerConnection = new IORedis(redisUrl, {
+      maxRetriesPerRequest: 3,
+      enableOfflineQueue: false,
+    });
+
     this._queue = new Queue(QUEUE_NAME, {
-      connection: this._connection,
+      connection: this._producerConnection,
       prefix,
     });
 
     this._dlqQueue = new Queue(DLQ_QUEUE_NAME, {
-      connection: this._connection,
+      connection: this._producerConnection,
       prefix,
     });
 
@@ -325,6 +334,12 @@ export class BullMQJobProvider extends BaseJobProvider {
             attemptsMade: currentAttempt,
             failedAt: new Date().toISOString(),
             error: error instanceof Error ? error.message : String(error),
+          })
+          .then(async () => {
+            const waitingCount = await this._dlqQueue.getWaitingCount();
+            if (waitingCount > MAX_DLQ_WAITING_JOBS) {
+              await this._dlqQueue.clean(7 * 24 * 60 * 60 * 1000, waitingCount - MAX_DLQ_WAITING_JOBS, 'wait');
+            }
           })
           .catch(() => null);
       }

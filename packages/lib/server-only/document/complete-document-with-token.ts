@@ -38,6 +38,7 @@ export type CompleteDocumentWithTokenOptions = {
   id: EnvelopeIdOptions;
   userId?: number;
   accessAuthOptions?: TRecipientAccessAuth;
+  hasVerifiedAccess2FASession?: boolean;
   requestMetadata?: RequestMetadata;
   nextSigner?: {
     email: string;
@@ -58,6 +59,7 @@ export const completeDocumentWithToken = async ({
   id,
   userId,
   accessAuthOptions,
+  hasVerifiedAccess2FASession,
   requestMetadata,
   nextSigner: dictatedNextSigner,
   recipientOverride,
@@ -119,7 +121,14 @@ export const completeDocumentWithToken = async ({
     }
   }
 
-  await assertRecipientAccess2FA({ envelope, recipient, accessAuthOptions, userId, requestMetadata });
+  await assertRecipientAccess2FA({
+    envelope,
+    recipient,
+    accessAuthOptions,
+    hasVerifiedAccess2FASession,
+    userId,
+    requestMetadata,
+  });
 
   // Signing a field takes the same lock, so no field can change between the checks below and
   // the recipient being marked as signed.

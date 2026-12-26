@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { env } from '@documenso/lib/utils/env';
 import { GoogleKmsSigner, parsePem } from '@libpdf/core';
@@ -31,15 +32,23 @@ const getSlotEnvKeys = (slot: SigningKeySlot) => {
   } as const;
 };
 
+const hashValue = (value?: string): string => {
+  if (!value) {
+    return '';
+  }
+
+  return createHash('sha256').update(value, 'utf8').digest('hex');
+};
+
 export const getGoogleCloudConfigFingerprint = (slot: SigningKeySlot = 'active'): string => {
   const keys = getSlotEnvKeys(slot);
 
   return [
     slot,
     env(keys.keyPath) ?? '',
-    env(keys.chainContents)?.slice(0, 64) ?? '',
+    hashValue(env(keys.chainContents)),
     env(keys.chainFilePath) ?? '',
-    env(keys.certContents)?.slice(0, 64) ?? '',
+    hashValue(env(keys.certContents)),
     env(keys.certFilePath) ?? '',
     env(keys.secretManagerPath) ?? '',
   ].join('|');

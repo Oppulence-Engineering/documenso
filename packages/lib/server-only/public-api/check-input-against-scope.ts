@@ -22,7 +22,6 @@ export type SecondaryReferences = {
   organisationGroupIds: string[];
   teamGroupIds: string[];
   organisationMemberIds: string[];
-  teamMemberIds: string[];
   invitationIds: string[];
   envelopeIds: string[];
   numericEnvelopeIds: number[];
@@ -156,13 +155,13 @@ export const extractSecondaryReferences = (rawInput: unknown, openapiPath = ''):
   const organisationGroupIds = new Set<string>();
   const teamGroupIds = new Set<string>();
   const organisationMemberIds = new Set<string>();
-  const teamMemberIds = new Set<string>();
   const invitationIds = new Set<string>();
   const envelopeIds = new Set<string>();
   const numericEnvelopeIds = new Set<number>();
   const webhookIds = new Set<string>();
 
-  const isTeamMemberRoute = openapiPath.startsWith('/team/') && openapiPath.includes('/member');
+  const isOrganisationRoute = openapiPath.startsWith('/organisation');
+  const isTeamGroupRoute = openapiPath.startsWith('/team') && openapiPath.includes('/group');
   const isWebhookRoute = openapiPath.includes('/webhook');
 
   const visit = (node: unknown, depth: number) => {
@@ -184,18 +183,17 @@ export const extractSecondaryReferences = (rawInput: unknown, openapiPath = ''):
     const record = node as Record<string, unknown>;
 
     for (const [key, value] of Object.entries(record)) {
-      if (key === 'organisationGroupId' || key === 'groupId') {
+      if (key === 'organisationGroupId' || (key === 'groupId' && isOrganisationRoute)) {
         addStringOrArray(organisationGroupIds, value);
-      } else if (key === 'teamGroupId') {
+      } else if (key === 'teamGroupId' || (key === 'groupId' && isTeamGroupRoute)) {
         addStringOrArray(teamGroupIds, value);
-      } else if (key === 'organisationMemberId' || key === 'organisationMemberIds' || key === 'memberIds') {
+      } else if (
+        key === 'organisationMemberId' ||
+        key === 'organisationMemberIds' ||
+        key === 'memberIds' ||
+        key === 'memberId'
+      ) {
         addStringOrArray(organisationMemberIds, value);
-      } else if (key === 'memberId') {
-        if (isTeamMemberRoute) {
-          addStringOrArray(teamMemberIds, value);
-        } else {
-          addStringOrArray(organisationMemberIds, value);
-        }
       } else if (key === 'invitationId' || key === 'invitationIds') {
         addStringOrArray(invitationIds, value);
       } else if (
@@ -222,7 +220,6 @@ export const extractSecondaryReferences = (rawInput: unknown, openapiPath = ''):
     organisationGroupIds: Array.from(organisationGroupIds),
     teamGroupIds: Array.from(teamGroupIds),
     organisationMemberIds: Array.from(organisationMemberIds),
-    teamMemberIds: Array.from(teamMemberIds),
     invitationIds: Array.from(invitationIds),
     envelopeIds: Array.from(envelopeIds),
     numericEnvelopeIds: Array.from(numericEnvelopeIds),

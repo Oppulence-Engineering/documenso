@@ -12,11 +12,18 @@ import type { TExecuteWebhookJobDefinition } from './execute-webhook';
 export const run = async ({ payload, io }: { payload: TExecuteWebhookJobDefinition; io: JobRunIO }) => {
   const { event, webhookId, data, teamId } = payload;
 
-  const webhook = await prisma.webhook.findUniqueOrThrow({
+  const webhook = await prisma.webhook.findUnique({
     where: {
       id: webhookId,
     },
   });
+
+  if (!webhook || !webhook.enabled) {
+    return {
+      success: true,
+      skipped: true,
+    };
+  }
 
   const { webhookUrl: url, secret } = webhook;
   const isV2 = webhook.version === WEBHOOK_VERSION.V2 || Boolean(secret?.startsWith(WEBHOOK_V2_SECRET_PREFIX));

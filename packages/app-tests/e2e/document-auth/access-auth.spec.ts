@@ -3,7 +3,7 @@ import { createDocumentAuthOptions } from '@documenso/lib/utils/document-auth';
 import { prisma } from '@documenso/prisma';
 import { seedPendingDocument, seedPendingDocumentWithFullFields } from '@documenso/prisma/seed/documents';
 import { seedTestEmail, seedUser } from '@documenso/prisma/seed/users';
-import { expect, type Page, test } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { FieldType, type User } from '@prisma/client';
 
 import { apiSignin } from '../fixtures/authentication';
@@ -91,31 +91,41 @@ test('[DOCUMENT_AUTH]: should allow or deny access when required', async ({ page
   }
 });
 
-test('[DOCUMENT_AUTH]: should open the email code step when 2FA access auth has no authenticator', async ({ page }) => {
+test('[DOCUMENT_AUTH]: should gate viewing behind pre-view email OTP and allow completion without replay', async ({
+  page,
+}) => {
   const recipient = await seedTwoFactorAccessDocument(seedTestEmail());
 
   await page.goto(`/sign/${recipient.token}`);
-  await openTwoFactorStep(page, recipient.fields[0].id);
 
-  const dialog = page.getByRole('dialog');
-
-  await expect(dialog.getByRole('heading', { name: 'Enter verification code' })).toBeVisible();
-
-  // The timer only shows after the email request succeeds.
-  await expect(dialog.getByText(/Expires in/)).toBeVisible();
+  // Pre-view OTP gate must appear before the document is shown.
+  await expect(page.getByRole('heading', { name: 'Verification required' })).toBeVisible();
+  await page.getByRole('button', { name: 'Send verification code' }).click();
+  await expect(page.getByRole('button', { name: 'Resend verification code' })).toBeVisible();
 
   const code = await generateTwoFactorTokenFromEmail({
     envelopeId: recipient.envelopeId,
     email: recipient.email,
   });
 
-  await dialog.getByLabel('2FA code').fill(code);
-  await dialog.getByRole('button', { name: 'Verify & Complete' }).click();
+  await page.getByLabel('Verification code').fill(code);
+  await page.getByRole('button', { name: 'Verify and view document' }).click();
+
+  await expect(page.getByRole('heading', { name: 'Sign Document' })).toBeVisible();
+  await signSignaturePad(page);
+
+  await page.locator(`#field-${recipient.fields[0].id}`).getByRole('button').click();
+  await expect(page.locator(`#field-${recipient.fields[0].id}`)).toHaveAttribute('data-inserted', 'true');
+
+  await page.getByRole('button', { name: 'Complete' }).click();
+  await page.getByRole('button', { name: 'Sign' }).click();
 
   await page.waitForURL(`/sign/${recipient.token}/complete`);
 });
 
-test('[DOCUMENT_AUTH]: should let a recipient with an authenticator choose the 2FA method', async ({ page }) => {
+test('[DOCUMENT_AUTH]: should gate viewing behind pre-view OTP for a recipient with an authenticator', async ({
+  page,
+}) => {
   const { user: recipientUser } = await seedUser();
 
   const recipient = await seedTwoFactorAccessDocument(recipientUser);
@@ -128,12 +138,9 @@ test('[DOCUMENT_AUTH]: should let a recipient with an authenticator choose the 2
   });
 
   await page.goto(`/sign/${recipient.token}`);
-  await openTwoFactorStep(page, recipient.fields[0].id);
 
-  const dialog = page.getByRole('dialog');
-
-  await expect(dialog.getByRole('heading', { name: 'Choose verification method' })).toBeVisible();
-  await expect(dialog.getByRole('button', { name: /Authenticator app/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Verification required' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Send verification code' })).toBeVisible();
 });
 
 const seedTwoFactorAccessDocument = async (recipient: User | string) => {
@@ -153,16 +160,4 @@ const seedTwoFactorAccessDocument = async (recipient: User | string) => {
   });
 
   return recipients[0];
-};
-
-const openTwoFactorStep = async (page: Page, signatureFieldId: number) => {
-  await expect(page.getByRole('heading', { name: 'Sign Document' })).toBeVisible();
-
-  await signSignaturePad(page);
-
-  await page.locator(`#field-${signatureFieldId}`).getByRole('button').click();
-  await expect(page.locator(`#field-${signatureFieldId}`)).toHaveAttribute('data-inserted', 'true');
-
-  await page.getByRole('button', { name: 'Complete' }).click();
-  await page.getByRole('button', { name: 'Sign' }).click();
 };

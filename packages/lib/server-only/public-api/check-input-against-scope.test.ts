@@ -80,7 +80,6 @@ describe('extractSecondaryReferences', () => {
       organisationGroupIds: ['grp_1', 'grp_2'],
       teamGroupIds: [],
       organisationMemberIds: ['mem_1', 'mem_2'],
-      teamMemberIds: [],
       invitationIds: ['inv_1'],
       envelopeIds: ['envelope_abc'],
       numericEnvelopeIds: [42],
@@ -88,12 +87,28 @@ describe('extractSecondaryReferences', () => {
     });
   });
 
-  it('routes memberId to teamMemberIds on team member endpoints and captures webhook id', () => {
+  it('scopes groupId to organisation/team group routes and ignores client field groupId on envelope routes', () => {
     expect(
       extractSecondaryReferences({ teamId: 5, memberId: 'tmem_1' }, '/team/{teamId}/member/{memberId}/delete'),
     ).toMatchObject({
-      teamMemberIds: ['tmem_1'],
-      organisationMemberIds: [],
+      organisationMemberIds: ['tmem_1'],
+    });
+
+    expect(
+      extractSecondaryReferences(
+        { envelopeId: 'envelope_1', fields: [{ groupId: 'client-radio-group-1' }] },
+        '/envelope/field/create-many',
+      ),
+    ).toMatchObject({
+      organisationGroupIds: [],
+      teamGroupIds: [],
+      envelopeIds: ['envelope_1'],
+    });
+
+    expect(
+      extractSecondaryReferences({ groupId: 'org_grp_1' }, '/organisation/{organisationId}/groups/{groupId}/delete'),
+    ).toMatchObject({
+      organisationGroupIds: ['org_grp_1'],
     });
 
     expect(extractSecondaryReferences({ id: 'wh_99' }, '/organisation/{organisationId}/webhook/{id}')).toMatchObject({

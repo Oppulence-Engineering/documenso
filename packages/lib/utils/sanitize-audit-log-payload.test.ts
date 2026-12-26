@@ -125,6 +125,8 @@ describe('sanitizeAuditLogPayload & centralized audit log writers', () => {
       path.join(REPO_ROOT, 'packages/trpc'),
       path.join(REPO_ROOT, 'packages/auth'),
       path.join(REPO_ROOT, 'packages/api'),
+      path.join(REPO_ROOT, 'apps/remix/server'),
+      path.join(REPO_ROOT, 'apps/remix/app'),
     ];
 
     const files = scanDirs.flatMap((dir) => walkTsFiles(dir));

@@ -1,5 +1,6 @@
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { completeDocumentWithToken } from '@documenso/lib/server-only/document/complete-document-with-token';
+import { verifyRecipientOtpSessionCookie } from '@documenso/lib/server-only/document/recipient-access-otp-session';
 import { rejectDocumentWithToken } from '@documenso/lib/server-only/document/reject-document-with-token';
 import { createEnvelopeRecipients } from '@documenso/lib/server-only/recipient/create-envelope-recipients';
 import { deleteEnvelopeRecipient } from '@documenso/lib/server-only/recipient/delete-envelope-recipient';
@@ -635,6 +636,15 @@ export const recipientRouter = router({
           });
         }
 
+        const matchingRecipient = envelope.recipients[0];
+        const hasVerifiedAccess2FASession = matchingRecipient
+          ? verifyRecipientOtpSessionCookie({
+              cookieHeader: ctx.req.headers.get('cookie'),
+              envelopeId: envelope.id,
+              recipientId: matchingRecipient.id,
+            })
+          : false;
+
         await completeDocumentWithToken({
           token,
           id: {
@@ -642,6 +652,7 @@ export const recipientRouter = router({
             id: documentId,
           },
           accessAuthOptions,
+          hasVerifiedAccess2FASession,
           nextSigner,
           recipientOverride,
           userId: ctx.user?.id,

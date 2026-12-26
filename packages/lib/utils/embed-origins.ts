@@ -154,12 +154,17 @@ export const resolvePostMessageTargetOrigin = ({
   ancestorOrigins,
   allowLocalhost,
 }: ResolvePostMessageTargetOriginOptions): string | null => {
-  const validAllowlist =
-    allowedOrigins && allowedOrigins.length > 0 ? normalizeEmbedOrigins(allowedOrigins, { allowLocalhost }) : [];
+  const hasConfiguredAllowlist = Boolean(allowedOrigins && allowedOrigins.length > 0);
+  const validAllowlist = hasConfiguredAllowlist ? normalizeEmbedOrigins(allowedOrigins ?? [], { allowLocalhost }) : [];
 
   const candidateParentOrigin = extractOrigin(ancestorOrigins?.[0]) ?? extractOrigin(referrer);
 
-  if (validAllowlist.length > 0) {
+  if (hasConfiguredAllowlist) {
+    if (validAllowlist.length === 0) {
+      // Organisation configured an allowlist, but no entry is valid in this environment: fail closed.
+      return null;
+    }
+
     if (candidateParentOrigin) {
       if (candidateParentOrigin === currentOrigin || validAllowlist.includes(candidateParentOrigin)) {
         return candidateParentOrigin;

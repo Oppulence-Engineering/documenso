@@ -11,6 +11,7 @@ import { EmbedPaywall } from '~/components/embed/embed-paywall';
 import { EmbedRecipientExpired } from '~/components/embed/embed-recipient-expired';
 import { EmbedSenderDisabled } from '~/components/embed/embed-sender-disabled';
 import { AppFooter } from '~/components/general/app-footer';
+import { DocumentSigningOtpGate } from '~/components/general/document-signing/document-signing-otp-gate';
 
 // Note: CSP (`frame-ancestors *`), `Referrer-Policy`, and
 // `X-Content-Type-Options` are now emitted globally by
@@ -41,6 +42,7 @@ export function ErrorBoundary() {
       isRouteErrorResponse(error) &&
       [
         'embed-authentication-required',
+        'embed-otp-required',
         'embed-paywall',
         'embed-waiting-for-turn',
         'embed-recipient-expired',
@@ -61,20 +63,30 @@ export function ErrorBoundary() {
       return <EmbedAuthenticationRequired email={error.data.email} />;
     }
 
+    if (error.status === 403 && error.data.type === 'embed-otp-required') {
+      return (
+        <DocumentSigningOtpGate
+          token={error.data.token}
+          email={error.data.email}
+          requiredAccessAuth={error.data.requiredAccessAuth}
+        />
+      );
+    }
+
     if (error.status === 403 && error.data.type === 'embed-paywall') {
       return <EmbedPaywall />;
     }
 
     if (error.status === 403 && error.data.type === 'embed-waiting-for-turn') {
-      return <EmbedDocumentWaitingForTurn />;
+      return <EmbedDocumentWaitingForTurn embedAllowedOrigins={error.data.embedAllowedOrigins} />;
     }
 
     if (error.status === 403 && error.data.type === 'embed-recipient-expired') {
-      return <EmbedRecipientExpired />;
+      return <EmbedRecipientExpired embedAllowedOrigins={error.data.embedAllowedOrigins} />;
     }
 
     if (error.status === 403 && error.data.type === 'embed-sender-disabled') {
-      return <EmbedSenderDisabled />;
+      return <EmbedSenderDisabled embedAllowedOrigins={error.data.embedAllowedOrigins} />;
     }
 
     // !: Not used at the moment, may be removed in the future.

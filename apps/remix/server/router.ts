@@ -78,13 +78,20 @@ app.use(appContext);
  * carries the header.
  */
 app.use(securityHeadersMiddleware);
-app.use('/embed/*', async (c, next) => {
-  const frameAncestors = await resolveEmbedSigningFrameAncestors(c.req.path, c.req.raw).catch(() => null);
-  if (frameAncestors) {
-    c.set(FRAME_ANCESTORS_OVERRIDE_KEY, frameAncestors);
-  }
-  await next();
-});
+for (const signingPattern of ['/embed/*', '/sign/*', '/d/*']) {
+  app.use(signingPattern, async (c, next) => {
+    try {
+      const frameAncestors = await resolveEmbedSigningFrameAncestors(c.req.path, c.req.raw);
+      if (frameAncestors) {
+        c.set(FRAME_ANCESTORS_OVERRIDE_KEY, frameAncestors);
+      }
+    } catch {
+      // Fail closed on lookup error so an org allowlist cannot be bypassed during DB blips.
+      c.set(FRAME_ANCESTORS_OVERRIDE_KEY, "'none'");
+    }
+    await next();
+  });
+}
 
 /**
  * RR7 app middleware.

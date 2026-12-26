@@ -66,8 +66,12 @@ printf "  Source repository:    https://github.com/Oppulence-Engineering/documen
 # The Prisma schema requires a direct URL. Without a connection pooler, it is the same as the database URL.
 export NEXT_PRIVATE_DIRECT_DATABASE_URL="${NEXT_PRIVATE_DIRECT_DATABASE_URL:-${NEXT_PRIVATE_DATABASE_URL:-}}"
 
-printf "Running database migrations...\n"
-npx prisma migrate deploy --schema ../../packages/prisma/schema.prisma
+if [ "${SKIP_MIGRATIONS:-false}" = "true" ]; then
+  printf "Skipping database migrations (SKIP_MIGRATIONS=true).\n"
+else
+  printf "Running database migrations...\n"
+  npx prisma migrate deploy --schema ../../packages/prisma/schema.prisma
+fi
 
 printf "Starting server on 0.0.0.0:%s...\n" "$PORT_VALUE"
 exec env HOSTNAME=0.0.0.0 node build/server/main.js

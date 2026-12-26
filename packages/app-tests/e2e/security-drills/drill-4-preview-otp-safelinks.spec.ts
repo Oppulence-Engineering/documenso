@@ -59,8 +59,9 @@ test.describe('Drill 4 — Pre-View OTP Confidentiality & SafeLinks Probe (F023)
 
     // Direct token PDF download endpoints must fail closed with 403, no-store, and zero PDF bytes.
     for (const fileUrl of [
-      `${WEBAPP_BASE_URL}/api/files/token/${recipient.token}`,
-      `${WEBAPP_BASE_URL}/api/files/token/${recipient.token}/item/${envelopeItem.id}`,
+      `${WEBAPP_BASE_URL}/api/files/token/${recipient.token}/envelopeItem/${envelopeItem.id}`,
+      `${WEBAPP_BASE_URL}/api/files/token/${recipient.token}/envelopeItem/${envelopeItem.id}/download/original`,
+      `${WEBAPP_BASE_URL}/api/files/token/${recipient.token}/envelope/${envelope.id}/envelopeItem/${envelopeItem.id}/dataId/${envelopeItem.documentDataId}/original/item.pdf`,
     ]) {
       const fileResponse = await request.get(fileUrl);
       expect(fileResponse.status()).toBe(403);

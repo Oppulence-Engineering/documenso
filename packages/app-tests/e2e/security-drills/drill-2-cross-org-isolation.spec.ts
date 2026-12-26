@@ -27,6 +27,7 @@ test.describe('Drill 2 — Cross-Org Tenant Isolation Storm (F005)', () => {
       expiresIn: null,
     });
 
+    const ownEnvelope = await seedBlankDocument(ownerA, teamA.id, { key: 'own-envelope' });
     const foreignEnvelope = await seedBlankDocument(ownerB, teamB.id, { key: 'foreign-envelope' });
     const foreignTemplate = await seedBlankTemplate(ownerB, teamB.id, { key: 'foreign-template' });
 
@@ -63,46 +64,31 @@ test.describe('Drill 2 — Cross-Org Tenant Isolation Storm (F005)', () => {
       'x-organisation-id': orgA.id,
     };
 
+    // Positive control: own-organisation envelope succeeds with 200.
+    const ownEnvelopeResponse = await request.get(`${API_V2}/envelope/${ownEnvelope.id}`, { headers });
+    expect(ownEnvelopeResponse.status()).toBe(200);
+
+    // Real registered OpenAPI v2 routes probing foreign secondary IDs across organisations.
     const probes = await Promise.all([
       request.get(`${API_V2}/envelope/${foreignEnvelope.id}`, { headers }),
       request.get(`${API_V2}/template/${foreignTemplate.secondaryId.replace('template_', '')}`, { headers }),
-      request.post(`${API_V2}/organisation/${orgA.id}/group/update`, {
+      request.post(`${API_V2}/organisation/${orgA.id}/groups/${foreignOrgGroup.id}/delete`, {
         headers,
-        data: {
-          id: foreignOrgGroup.id,
-          data: {
-            organisationRole: OrganisationMemberRole.MEMBER,
-          },
-        },
       }),
-      request.post(`${API_V2}/organisation/${orgA.id}/member/delete`, {
+      request.post(`${API_V2}/organisation/${orgA.id}/member/${foreignMember.id}/delete`, {
         headers,
-        data: {
-          organisationId: orgA.id,
-          memberId: foreignMember.id,
-        },
       }),
-      request.post(`${API_V2}/organisation/${orgA.id}/member/invite/delete`, {
+      request.post(`${API_V2}/organisation/${orgA.id}/member/invite/${foreignInvitation.id}/resend`, {
         headers,
-        data: {
-          invitationId: foreignInvitation.id,
-        },
       }),
-      request.post(`${API_V2}/organisation/${orgA.id}/webhook/delete`, {
+      request.post(`${API_V2}/organisation/${orgA.id}/webhook/${foreignWebhook.id}/delete`, {
         headers,
-        data: {
-          id: foreignWebhook.id,
-        },
       }),
     ]);
 
     for (const response of probes) {
-      expect([403, 404]).toContain(response.status());
-      expect(response.status()).not.toBe(200);
+      expect(response.status()).toBe(404);
     }
-
-    // Envelope secondary-ID cross-org probe specifically asserts uniform 404.
-    expect(probes[0].status()).toBe(404);
 
     // Verify S3/R2 tenant prefix isolation cannot be traversed across organisations.
     const keyA = buildObjectStorageKey({

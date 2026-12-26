@@ -178,7 +178,7 @@ jobs:
 
           echo "Verifying /api/health/signing-cert..."
           CERT_BODY="$(curl -sS http://127.0.0.1:3000/api/health/signing-cert)"
-          printf '%s\n' "$CERT_BODY" | grep -q '"transport"'
+          printf '%s\n' "$CERT_BODY" | grep -q '"provider"'
 
           echo "Verifying AGPL Section 13 Link header on /api/v2/openapi.json..."
           HEADERS="$(curl -sSI http://127.0.0.1:3000/api/v2/openapi.json)"

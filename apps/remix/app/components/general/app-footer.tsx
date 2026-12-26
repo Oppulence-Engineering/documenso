@@ -1,8 +1,6 @@
-import { AGPL_SOURCE_REPO_URL, getAgplSourceUrl, getAppCommitSha } from '@documenso/lib/constants/app';
+import { getAgplSourceUrl, getAppCommitSha } from '@documenso/lib/constants/app';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-
-export const SOURCE_CODE_URL = AGPL_SOURCE_REPO_URL;
 
 /**
  * AGPL-3.0 Section 13 source disclosure rendered inside an isolated Shadow DOM host.
@@ -80,7 +78,7 @@ export const AppFooter = () => {
             <a
               href={sourceUrl}
               target="_blank"
-              rel="noopener noreferrer"
+              rel="noopener noreferrer source"
               data-testid="agpl-source-link"
               style={{
                 color: 'inherit',
@@ -96,5 +94,3 @@ export const AppFooter = () => {
     </div>
   );
 };
-
-export const AgplSourceFooter = AppFooter;

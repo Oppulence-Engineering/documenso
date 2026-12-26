@@ -142,13 +142,17 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
       }));
     }
 
-    if (!envelope.qrToken) {
+    let qrToken = envelope.qrToken;
+
+    if (!qrToken) {
+      qrToken = prefixedId('qr');
+
       await prisma.envelope.update({
         where: {
           id: envelope.id,
         },
         data: {
-          qrToken: prefixedId('qr'),
+          qrToken,
         },
       });
     }
@@ -239,6 +243,7 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
         const certificatePayload = {
           envelope: {
             ...envelope,
+            qrToken,
             status: finalEnvelopeStatus,
           },
           recipients: envelope.recipients,
@@ -286,6 +291,7 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
         isRejected,
         rejectionReason,
         pdfData,
+        preSealDocumentSha256,
         certificateDoc,
         auditLogDoc,
       });
@@ -405,6 +411,7 @@ type DecorateAndSignPdfOptions = {
   isRejected: boolean;
   rejectionReason: string;
   pdfData: Uint8Array;
+  preSealDocumentSha256: string;
   certificateDoc: PDF | null;
   auditLogDoc: PDF | null;
 };
@@ -420,6 +427,7 @@ const decorateAndSignPdf = async ({
   isRejected,
   rejectionReason,
   pdfData,
+  preSealDocumentSha256,
   certificateDoc,
   auditLogDoc,
 }: DecorateAndSignPdfOptions) => {
@@ -491,7 +499,7 @@ const decorateAndSignPdf = async ({
 
   pdfDoc = await PDF.load(await pdfDoc.save({ useXRefStream: true }));
 
-  const preSealSha256 = sha256Hex(pdfData);
+  const preSealSha256 = preSealDocumentSha256;
 
   const signed = await signPdfWithMetadata({ pdf: pdfDoc });
   const pdfBytes = signed.bytes;

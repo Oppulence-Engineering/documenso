@@ -14,6 +14,7 @@ import { SigningStatus } from '@prisma/client';
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { useRevalidator } from 'react-router';
 
+import { getEmbedAllowedOriginsForTeamId } from '~/../server/embed-csp';
 import { DocumentSigningAuthProvider } from '~/components/general/document-signing/document-signing-auth-provider';
 import { DocumentSigningProvider } from '~/components/general/document-signing/document-signing-provider';
 import { DocumentSigningRecipientProvider } from '~/components/general/document-signing/document-signing-recipient-provider';
@@ -71,10 +72,14 @@ export async function loader({ request }: Route.LoaderArgs) {
       allowWhitelabelling: false,
       hasUnsupportedTspEnvelope,
       hasUnsupportedEnvelopeVersion,
+      embedAllowedOrigins: [] as string[],
     });
   }
 
-  const organisationClaim = await getOrganisationClaimByTeamId({ teamId: firstDocument.teamId });
+  const [organisationClaim, embedAllowedOrigins] = await Promise.all([
+    getOrganisationClaimByTeamId({ teamId: firstDocument.teamId }),
+    getEmbedAllowedOriginsForTeamId(firstDocument.teamId),
+  ]);
 
   const allowWhitelabelling = organisationClaim.flags.embedSigningWhiteLabel;
   const hidePoweredBy = organisationClaim.flags.hidePoweredBy;
@@ -109,6 +114,7 @@ export async function loader({ request }: Route.LoaderArgs) {
     allowWhitelabelling,
     hasUnsupportedTspEnvelope,
     hasUnsupportedEnvelopeVersion,
+    embedAllowedOrigins,
   });
 }
 
@@ -120,6 +126,7 @@ export default function MultisignPage() {
     allowWhitelabelling,
     hasUnsupportedTspEnvelope,
     hasUnsupportedEnvelopeVersion,
+    embedAllowedOrigins,
   } = useSuperLoaderData<typeof loader>();
 
   const revalidator = useRevalidator();
@@ -151,59 +158,74 @@ export default function MultisignPage() {
   };
 
   const onDocumentCompleted = (data: { token: string; documentId: number; recipientId: number }) => {
-    postEmbedParentMessage({
-      action: 'document-completed',
-      data: {
-        token: data.token,
-        documentId: data.documentId,
-        recipientId: data.recipientId,
+    postEmbedParentMessage(
+      {
+        action: 'document-completed',
+        data: {
+          token: data.token,
+          documentId: data.documentId,
+          recipientId: data.recipientId,
+        },
       },
-    });
+      embedAllowedOrigins,
+    );
   };
 
   const onDocumentRejected = (data: { token: string; documentId: number; recipientId: number; reason: string }) => {
-    postEmbedParentMessage({
-      action: 'document-rejected',
-      data: {
-        token: data.token,
-        documentId: data.documentId,
-        recipientId: data.recipientId,
-        reason: data.reason,
+    postEmbedParentMessage(
+      {
+        action: 'document-rejected',
+        data: {
+          token: data.token,
+          documentId: data.documentId,
+          recipientId: data.recipientId,
+          reason: data.reason,
+        },
       },
-    });
+      embedAllowedOrigins,
+    );
   };
 
   const onDocumentError = () => {
-    postEmbedParentMessage({
-      action: 'document-error',
-      data: null,
-    });
+    postEmbedParentMessage(
+      {
+        action: 'document-error',
+        data: null,
+      },
+      embedAllowedOrigins,
+    );
   };
 
   const onDocumentReady = () => {
-    postEmbedParentMessage({
-      action: 'document-ready',
-      data: null,
-    });
+    postEmbedParentMessage(
+      {
+        action: 'document-ready',
+        data: null,
+      },
+      embedAllowedOrigins,
+    );
   };
 
   const onAllDocumentsCompleted = () => {
-    postEmbedParentMessage({
-      action: 'all-documents-completed',
-      data: {
-        documents: envelopes.map((envelope) => ({
-          token: envelope.recipient.token,
-          documentId: envelope.document.id,
-          recipientId: envelope.recipient.id,
-          action:
-            envelope.recipient.signingStatus === SigningStatus.SIGNED ? 'document-completed' : 'document-rejected',
-          reason:
-            envelope.recipient.signingStatus === SigningStatus.REJECTED
-              ? envelope.recipient.rejectionReason
-              : undefined,
-        })),
+    postEmbedParentMessage(
+      {
+        action: 'all-documents-completed',
+        data: {
+          documents: envelopes.map((envelope) => ({
+            token: envelope.recipient.token,
+            documentId: envelope.document.id,
+            recipientId: envelope.recipient.id,
+            action:
+              envelope.recipient.signingStatus === SigningStatus.SIGNED ? 'document-completed' : 'document-rejected',
+            reason:
+              envelope.recipient.signingStatus === SigningStatus.REJECTED
+                ? envelope.recipient.rejectionReason
+                : undefined,
+          })),
+        },
       },
-    });
+      embedAllowedOrigins,
+    );
   };
 
   useEffect(() => {

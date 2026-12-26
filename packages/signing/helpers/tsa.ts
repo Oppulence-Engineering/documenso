@@ -6,6 +6,17 @@ import { HttpTimestampAuthority } from '@libpdf/core';
 const DEFAULT_TSA_TIMEOUT_MS = 10_000;
 const DEFAULT_MAX_RETRIES_PER_URL = 2;
 
+const resolveTsaTimeoutMs = (): number => {
+  const raw = env('NEXT_PRIVATE_SIGNING_TSA_TIMEOUT_MS');
+  const parsed = raw !== undefined && raw !== '' ? Number(raw) : Number.NaN;
+
+  if (Number.isFinite(parsed) && parsed > 0) {
+    return parsed;
+  }
+
+  return DEFAULT_TSA_TIMEOUT_MS;
+};
+
 export const parseTimestampAuthorityUrls = (raw = NEXT_PRIVATE_SIGNING_TIMESTAMP_AUTHORITY()): string[] => {
   if (!raw) {
     return [];
@@ -63,7 +74,7 @@ const withTimeout = async <T>(promise: Promise<T>, timeoutMs: number, label: str
  */
 export const createFailoverTimestampAuthority = ({
   authorities,
-  timeoutMs = Number(env('NEXT_PRIVATE_SIGNING_TSA_TIMEOUT_MS')) || DEFAULT_TSA_TIMEOUT_MS,
+  timeoutMs = resolveTsaTimeoutMs(),
   maxAttemptsPerAuthority = DEFAULT_MAX_RETRIES_PER_URL,
 }: FailoverTsaOptions): TimestampAuthority & { getLastUsedUrl: () => string | null } => {
   let lastUsedUrl: string | null = null;
@@ -99,7 +110,7 @@ export const getTimestampAuthority = (): (TimestampAuthority & { getLastUsedUrl:
     return null;
   }
 
-  const timeoutMs = Number(env('NEXT_PRIVATE_SIGNING_TSA_TIMEOUT_MS')) || DEFAULT_TSA_TIMEOUT_MS;
+  const timeoutMs = resolveTsaTimeoutMs();
 
   return createFailoverTimestampAuthority({
     authorities: urls.map((url) => ({

@@ -145,6 +145,9 @@ describe('signing hardening (TSA fail-closed, failover, reload & pdfsig tamper d
     expect(signed.certSubject).toContain('Oppulence PDF Signing Test');
 
     if (!hasPdfsig()) {
+      if (process.env.CI === 'true') {
+        throw new Error('pdfsig binary is required in CI to verify PAdES signature integrity');
+      }
       return;
     }
 

@@ -61,25 +61,25 @@ export const webhookRouter = router({
   organisation: {
     create: createOrganisationWebhookRoute,
     find: findOrganisationWebhooksRoute,
-    get: getOrganisationWebhookRoute,
-    update: updateOrganisationWebhookRoute,
-    delete: deleteOrganisationWebhookRoute,
     dlq: {
       find: findOrganisationWebhookDlqRoute,
       replay: replayOrganisationWebhookDlqRoute,
     },
+    get: getOrganisationWebhookRoute,
+    update: updateOrganisationWebhookRoute,
+    delete: deleteOrganisationWebhookRoute,
   },
 
   instance: {
     create: createInstanceWebhookRoute,
     find: findInstanceWebhooksRoute,
-    get: getInstanceWebhookRoute,
-    update: updateInstanceWebhookRoute,
-    delete: deleteInstanceWebhookRoute,
     dlq: {
       find: findInstanceWebhookDlqRoute,
       replay: replayInstanceWebhookDlqRoute,
     },
+    get: getInstanceWebhookRoute,
+    update: updateInstanceWebhookRoute,
+    delete: deleteInstanceWebhookRoute,
   },
 
   getTeamWebhooks: authenticatedProcedure.query(async ({ ctx }) => {
