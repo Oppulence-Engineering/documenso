@@ -56,6 +56,7 @@ jobs:
         id: meta
         run: |
           echo "IMAGE=${IMAGE_REGISTRY}/$(printf '%s' "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
+          echo "commit_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           if [[ "${{ github.ref_type }}" == "tag" ]]; then
             version="${{ github.ref_name }}"
           else
@@ -82,7 +83,7 @@ jobs:
           platforms: ${{ matrix.platform }}
           push: true
           build-args: |
-            APP_COMMIT_SHA=${{ github.sha }}
+            APP_COMMIT_SHA=${{ steps.meta.outputs.commit_sha }}
           tags: ${{ env.IMAGE }}:${{ steps.meta.outputs.version }}-${{ matrix.arch }}
           cache-from: type=gha,scope=${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
@@ -131,12 +132,20 @@ jobs:
             gotenberg/gotenberg:8-libreoffice \
             gotenberg --api-enable-basic-auth --libreoffice-deny-private-ips --pdfengines-disable-routes --webhook-disable --api-timeout=60s
 
+          PG_READY=0
           for i in $(seq 1 30); do
-            if docker exec smoke-postgres pg_isready -U documenso -d documenso >/dev/null 2>&1; then
+            if docker exec smoke-postgres pg_isready -h 127.0.0.1 -p 5432 -U documenso -d documenso >/dev/null 2>&1; then
+              PG_READY=1
               break
             fi
             sleep 1
           done
+
+          if [ "$PG_READY" -ne 1 ]; then
+            docker logs smoke-postgres || true
+            echo "Postgres failed to accept TCP connections on 127.0.0.1:5432"
+            exit 1
+          fi
 
           docker run -d --name smoke-app --network "$NET" -p 127.0.0.1:3000:3000 \
             -e PORT=3000 \

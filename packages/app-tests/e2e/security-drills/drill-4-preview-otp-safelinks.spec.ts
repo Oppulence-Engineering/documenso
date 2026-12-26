@@ -61,7 +61,7 @@ test.describe('Drill 4 — Pre-View OTP Confidentiality & SafeLinks Probe (F023)
     for (const fileUrl of [
       `${WEBAPP_BASE_URL}/api/files/token/${recipient.token}/envelopeItem/${envelopeItem.id}`,
       `${WEBAPP_BASE_URL}/api/files/token/${recipient.token}/envelopeItem/${envelopeItem.id}/download/original`,
-      `${WEBAPP_BASE_URL}/api/files/token/${recipient.token}/envelope/${envelope.id}/envelopeItem/${envelopeItem.id}/dataId/${envelopeItem.documentDataId}/original/item.pdf`,
+      `${WEBAPP_BASE_URL}/api/files/token/${recipient.token}/envelope/${envelope.id}/envelopeItem/${envelopeItem.id}/dataId/${envelopeItem.documentDataId}/current/item.pdf`,
     ]) {
       const fileResponse = await request.get(fileUrl);
       expect(fileResponse.status()).toBe(403);

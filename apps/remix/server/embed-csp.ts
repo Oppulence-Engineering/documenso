@@ -1,10 +1,11 @@
 import { getBasePath, NEXT_PUBLIC_WEBAPP_URL } from '@documenso/lib/constants/app';
-import { buildEmbedFrameAncestorsDirective } from '@documenso/lib/utils/embed-origins';
+import { buildEmbedFrameAncestorsDirective, normalizeEmbedOrigins } from '@documenso/lib/utils/embed-origins';
 import { prisma } from '@documenso/prisma';
 
 const EMBED_SIGN_PATH_REGEX = /^\/(?:embed\/)?sign\/([^/?#]+)/;
 const EMBED_DIRECT_PATH_REGEX = /^\/(?:embed\/direct|d)\/([^/?#]+)/;
 const EMBED_MULTISIGN_PATH_REGEX = /^\/embed\/v1\/multisign(?:\/|$)/;
+const FRAME_ANCESTORS_NONE = "frame-ancestors 'none'";
 
 const EMBED_ORIGINS_SELECT = {
   envelope: {
@@ -57,6 +58,35 @@ const extractOriginHeader = (raw: string | null): string | null => {
   }
 };
 
+/**
+ * Intersects multiple organisations' `embedAllowedOrigins` lists for multi-token embeds.
+ * Returns `{ blocked: true }` when two restricted orgs share zero allowed origins.
+ */
+export const intersectEmbedAllowedOrigins = (
+  originLists: readonly (readonly string[])[],
+): { blocked: boolean; origins: string[] } => {
+  const restrictedLists = originLists.filter((list) => list.length > 0);
+
+  if (restrictedLists.length === 0) {
+    return { blocked: false, origins: [] };
+  }
+
+  const normalizedSets = restrictedLists.map((list) => new Set(normalizeEmbedOrigins(list)));
+
+  if (normalizedSets.some((set) => set.size === 0)) {
+    return { blocked: true, origins: [] };
+  }
+
+  const [first, ...rest] = normalizedSets;
+  const intersection = Array.from(first).filter((origin) => rest.every((set) => set.has(origin)));
+
+  if (intersection.length === 0) {
+    return { blocked: true, origins: [] };
+  }
+
+  return { blocked: false, origins: intersection };
+};
+
 export const getEmbedAllowedOriginsForTeamId = async (teamId: number): Promise<string[]> => {
   const team = await prisma.team.findFirst({
     where: {
@@ -105,7 +135,7 @@ export const resolveEmbedSigningFrameAncestors = async (rawPath: string, request
     const token = safeDecodeSegment(signMatch[1]);
 
     if (!token) {
-      return "'none'";
+      return FRAME_ANCESTORS_NONE;
     }
 
     const recipient = await prisma.recipient.findFirst({
@@ -120,7 +150,7 @@ export const resolveEmbedSigningFrameAncestors = async (rawPath: string, request
     const token = safeDecodeSegment(directMatch[1]);
 
     if (!token) {
-      return "'none'";
+      return FRAME_ANCESTORS_NONE;
     }
 
     const directLink = await prisma.templateDirectLink.findFirst({
@@ -133,17 +163,27 @@ export const resolveEmbedSigningFrameAncestors = async (rawPath: string, request
     allowedOrigins = directLink?.envelope.team.organisation.organisationGlobalSettings.embedAllowedOrigins ?? [];
   } else if (isMultisign) {
     const parsedUrl = new URL(request.url);
-    const firstToken = parsedUrl.searchParams.get('token');
+    const tokens = parsedUrl.searchParams.getAll('token').filter(Boolean);
 
-    if (firstToken) {
-      const recipient = await prisma.recipient.findFirst({
+    if (tokens.length > 0) {
+      const recipients = await prisma.recipient.findMany({
         where: {
-          token: firstToken,
+          token: {
+            in: tokens,
+          },
         },
         select: EMBED_ORIGINS_SELECT,
       });
 
-      allowedOrigins = recipient?.envelope.team.organisation.organisationGlobalSettings.embedAllowedOrigins ?? [];
+      const intersected = intersectEmbedAllowedOrigins(
+        recipients.map((r) => r.envelope.team.organisation.organisationGlobalSettings.embedAllowedOrigins ?? []),
+      );
+
+      if (intersected.blocked) {
+        return FRAME_ANCESTORS_NONE;
+      }
+
+      allowedOrigins = intersected.origins;
     }
   }
 

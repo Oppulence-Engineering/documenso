@@ -16,17 +16,37 @@ export type SignWebhookRequestOptions = {
   body: string;
 };
 
+const MIN_WEBHOOK_V2_KEY_BYTES = 16;
+
+const decodeWebhookV2Key = (secret: string): Buffer | null => {
+  if (!secret.startsWith(WEBHOOK_V2_SECRET_PREFIX)) {
+    return null;
+  }
+
+  const rawKey = secret.slice(WEBHOOK_V2_SECRET_PREFIX.length);
+  if (!rawKey || !/^[A-Za-z0-9+/]+={0,2}$/.test(rawKey)) {
+    return null;
+  }
+
+  const key = Buffer.from(rawKey, 'base64');
+  if (key.length < MIN_WEBHOOK_V2_KEY_BYTES) {
+    return null;
+  }
+
+  return key;
+};
+
 /**
  * Build the Standard Webhooks headers for a request, so receivers can verify it with an existing library.
  *
  * @see https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md
  */
 export const signWebhookRequest = ({ secret, id, timestamp, body }: SignWebhookRequestOptions) => {
-  if (!secret.startsWith(WEBHOOK_V2_SECRET_PREFIX)) {
-    throw new Error('Webhook secret is not a version 2 signing secret');
-  }
+  const key = decodeWebhookV2Key(secret);
 
-  const key = Buffer.from(secret.slice(WEBHOOK_V2_SECRET_PREFIX.length), 'base64');
+  if (!key) {
+    throw new Error('Webhook secret is not a valid version 2 signing secret');
+  }
 
   const signature = createHmac('sha256', key).update(`${id}.${timestamp}.${body}`).digest('base64');
 
@@ -84,7 +104,9 @@ export const verifyWebhookRequest = ({
   toleranceSeconds = DEFAULT_WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS,
   nowSeconds = Math.floor(Date.now() / 1000),
 }: VerifyWebhookRequestOptions): VerifyWebhookRequestResult => {
-  if (!secret.startsWith(WEBHOOK_V2_SECRET_PREFIX)) {
+  const key = decodeWebhookV2Key(secret);
+
+  if (!key) {
     return { valid: false, reason: 'invalid_secret' };
   }
 
@@ -106,7 +128,6 @@ export const verifyWebhookRequest = ({
     return { valid: false, reason: 'timestamp_out_of_tolerance' };
   }
 
-  const key = Buffer.from(secret.slice(WEBHOOK_V2_SECRET_PREFIX.length), 'base64');
   const expected = Buffer.from(createHmac('sha256', key).update(`${id}.${timestamp}.${body}`).digest('base64'), 'utf8');
 
   const candidates = rawSignature.split(/\s+/).filter(Boolean);

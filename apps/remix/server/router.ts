@@ -86,8 +86,8 @@ for (const signingPattern of ['/embed/*', '/sign/*', '/d/*']) {
         c.set(FRAME_ANCESTORS_OVERRIDE_KEY, frameAncestors);
       }
     } catch {
-      // Fail closed on lookup error so an org allowlist cannot be bypassed during DB blips.
-      c.set(FRAME_ANCESTORS_OVERRIDE_KEY, "'none'");
+      // Fail closed on lookup error with a valid CSP frame-ancestors directive.
+      c.set(FRAME_ANCESTORS_OVERRIDE_KEY, "frame-ancestors 'none'");
     }
     await next();
   });

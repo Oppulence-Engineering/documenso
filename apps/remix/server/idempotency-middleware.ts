@@ -1,6 +1,8 @@
 import { getBasePath } from '@documenso/lib/constants/app';
+import { extractCookieValue } from '@documenso/lib/server-only/document/recipient-access-otp-session';
 import {
   computeIdempotencyScopeKey,
+  computeMultipartFormDataHash,
   computeRequestBodyHash,
   executeWithIdempotency,
   type IdempotencyRecord,
@@ -26,9 +28,22 @@ const stripBasePath = (rawPath: string): string => {
   return rawPath;
 };
 
+const extractSessionAuthTokenFromCookie = (cookieHeader: string | undefined): string | null => {
+  if (!cookieHeader) {
+    return null;
+  }
+
+  const sessionToken =
+    extractCookieValue(cookieHeader, 'sessionId') ?? extractCookieValue(cookieHeader, 'embedSessionId');
+
+  return sessionToken ? `session:${sessionToken}` : null;
+};
+
 const createPrismaIdempotencyStore = (): IdempotencyStore => ({
   async tryAcquire(record) {
     for (let attempt = 0; attempt < 2; attempt += 1) {
+      const lockAcquiredAt = new Date();
+
       try {
         await prisma.apiIdempotencyKey.create({
           data: {
@@ -38,11 +53,12 @@ const createPrismaIdempotencyStore = (): IdempotencyStore => ({
             idempotencyKey: record.idempotencyKey,
             requestHash: record.requestHash,
             status: 'IN_PROGRESS',
+            createdAt: lockAcquiredAt,
             expiresAt: record.expiresAt,
           },
         });
 
-        return { acquired: true };
+        return { acquired: true, lockAcquiredAt };
       } catch (error) {
         if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
           const existing = await prisma.apiIdempotencyKey.findUnique({
@@ -96,7 +112,7 @@ const createPrismaIdempotencyStore = (): IdempotencyStore => ({
             });
 
             if (reclaimed.count === 1) {
-              return { acquired: true };
+              return { acquired: true, lockAcquiredAt: now };
             }
 
             const refreshed = await prisma.apiIdempotencyKey.findUnique({
@@ -156,11 +172,16 @@ const createPrismaIdempotencyStore = (): IdempotencyStore => ({
     };
   },
 
-  async complete(key, response) {
+  async complete(key, response, lockAcquiredAt) {
     await prisma.apiIdempotencyKey
-      .update({
+      .updateMany({
         where: {
-          scopeKey_method_path_idempotencyKey: key,
+          scopeKey: key.scopeKey,
+          method: key.method,
+          path: key.path,
+          idempotencyKey: key.idempotencyKey,
+          status: 'IN_PROGRESS',
+          ...(lockAcquiredAt ? { createdAt: lockAcquiredAt } : {}),
         },
         data: {
           status: 'COMPLETED',
@@ -172,11 +193,16 @@ const createPrismaIdempotencyStore = (): IdempotencyStore => ({
       .catch(() => null);
   },
 
-  async release(key) {
+  async release(key, lockAcquiredAt) {
     await prisma.apiIdempotencyKey
-      .delete({
+      .deleteMany({
         where: {
-          scopeKey_method_path_idempotencyKey: key,
+          scopeKey: key.scopeKey,
+          method: key.method,
+          path: key.path,
+          idempotencyKey: key.idempotencyKey,
+          status: 'IN_PROGRESS',
+          ...(lockAcquiredAt ? { createdAt: lockAcquiredAt } : {}),
         },
       })
       .catch(() => null);
@@ -193,12 +219,13 @@ export const idempotencyMiddleware = createMiddleware<HonoEnv>(async (c, next) =
     return await next();
   }
 
-  // Bind idempotency keys strictly to caller credentials; skip unauthenticated requests
-  // so they cannot poison or replay cached responses across tenants.
+  // Bind idempotency keys strictly to caller credentials (Authorization or session cookie only);
+  // skip unauthenticated requests so they cannot poison or replay cached responses across tenants.
   const authorizationHeader = c.req.header('authorization')?.trim();
-  const cookieHeader = c.req.header('cookie')?.trim();
+  const sessionAuth = !authorizationHeader ? extractSessionAuthTokenFromCookie(c.req.header('cookie')) : null;
+  const authCredential = authorizationHeader || sessionAuth;
 
-  if (!authorizationHeader && !cookieHeader) {
+  if (!authCredential) {
     return await next();
   }
 
@@ -206,12 +233,19 @@ export const idempotencyMiddleware = createMiddleware<HonoEnv>(async (c, next) =
     return c.json({ error: 'Idempotency-Key header exceeds maximum length of 255 characters' }, 400);
   }
 
-  // Clone before reading so downstream OpenAPI handlers can still read the body stream cleanly.
-  const bodyBuffer = new Uint8Array(await c.req.raw.clone().arrayBuffer());
-  const requestHash = computeRequestBodyHash(bodyBuffer);
+  const contentTypeHeader = (c.req.header('content-type') ?? '').toLowerCase();
+  let requestHash: string;
+
+  if (contentTypeHeader.startsWith('multipart/form-data')) {
+    const formData = await c.req.raw.clone().formData();
+    requestHash = await computeMultipartFormDataHash(formData);
+  } else {
+    const bodyBuffer = new Uint8Array(await c.req.raw.clone().arrayBuffer());
+    requestHash = computeRequestBodyHash(bodyBuffer);
+  }
 
   const scopeKey = computeIdempotencyScopeKey({
-    authorizationHeader: authorizationHeader || `cookie:${cookieHeader}`,
+    authorizationHeader: authCredential,
     teamIdHeader: c.req.header('x-team-id'),
     organisationIdHeader: c.req.header('x-organisation-id'),
   });

@@ -60,6 +60,14 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
           },
         },
         envelopeItems: {
+          orderBy: [
+            {
+              order: 'asc',
+            },
+            {
+              id: 'asc',
+            },
+          ],
           include: {
             documentData: true,
             field: {
@@ -177,15 +185,32 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
       });
     }
 
-    // Pre-fetch all PDF data so we can read dimensions and pass it
-    // to decorateAndSignPdf without fetching again.
+    // Pre-fetch all PDF data (plus immutable initialData bytes for deterministic pre-seal hashing across reseals).
     const prefetchedItems = await Promise.all(
       envelopeItems.map(async (envelopeItem) => {
         const pdfData = await getFileServerSide(envelopeItem.documentData);
+        const initialPdfData =
+          envelopeItem.documentData.data === envelopeItem.documentData.initialData
+            ? pdfData
+            : await getFileServerSide({
+                ...envelopeItem.documentData,
+                data: envelopeItem.documentData.initialData,
+              });
+        const preSealDocumentSha256 = sha256Hex(initialPdfData);
 
-        return { envelopeItem, pdfData };
+        return { envelopeItem, pdfData, preSealDocumentSha256 };
       }),
     );
+
+    const envelopeAggregatePreSealSha256 =
+      prefetchedItems.length === 1
+        ? prefetchedItems[0].preSealDocumentSha256
+        : sha256Hex(
+            [...prefetchedItems]
+              .sort((a, b) => a.envelopeItem.id.localeCompare(b.envelopeItem.id))
+              .map((item) => item.preSealDocumentSha256)
+              .join(':'),
+          );
 
     const usePlaywrightPdf = NEXT_PRIVATE_USE_PLAYWRIGHT_PDF();
 
@@ -208,7 +233,7 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
 
     const sealTimestamp = new Date();
 
-    for (const { envelopeItem, pdfData } of prefetchedItems) {
+    for (const { envelopeItem, pdfData, preSealDocumentSha256 } of prefetchedItems) {
       const originalEnvelopeItem = envelope.envelopeItems.find((item) => item.id === envelopeItem.id);
 
       if (!originalEnvelopeItem) {
@@ -216,7 +241,6 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
       }
 
       const envelopeItemFields = originalEnvelopeItem.field;
-      const preSealDocumentSha256 = sha256Hex(pdfData);
 
       // Contents are inserted into the PDF when the envelope is sent, so the
       // current bytes already carry them and must not be drawn again. Only a
@@ -256,7 +280,7 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
           envelopeItems: envelopeItems.map((item) => item.title),
           pageWidth,
           pageHeight,
-          preSealDocumentSha256,
+          preSealDocumentSha256: envelopeAggregatePreSealSha256,
           completedAt: sealTimestamp,
           additionalAuditLogs,
         };

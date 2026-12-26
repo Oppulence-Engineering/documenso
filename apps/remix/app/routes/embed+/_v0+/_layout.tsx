@@ -60,49 +60,90 @@ export function ErrorBoundary() {
 
   if (isRouteErrorResponse(error)) {
     if (error.status === 401 && error.data.type === 'embed-authentication-required') {
-      return <EmbedAuthenticationRequired email={error.data.email} />;
+      return (
+        <>
+          <EmbedAuthenticationRequired email={error.data.email} />
+          <AppFooter />
+        </>
+      );
     }
 
     if (error.status === 403 && error.data.type === 'embed-otp-required') {
       return (
-        <DocumentSigningOtpGate
-          token={error.data.token}
-          email={error.data.email}
-          requiredAccessAuth={error.data.requiredAccessAuth}
-        />
+        <>
+          <DocumentSigningOtpGate
+            token={error.data.token}
+            email={error.data.email}
+            requiredAccessAuth={error.data.requiredAccessAuth}
+          />
+          <AppFooter />
+        </>
       );
     }
 
     if (error.status === 403 && error.data.type === 'embed-paywall') {
-      return <EmbedPaywall />;
+      return (
+        <>
+          <EmbedPaywall />
+          <AppFooter />
+        </>
+      );
     }
 
     if (error.status === 403 && error.data.type === 'embed-waiting-for-turn') {
-      return <EmbedDocumentWaitingForTurn embedAllowedOrigins={error.data.embedAllowedOrigins} />;
+      return (
+        <>
+          <EmbedDocumentWaitingForTurn embedAllowedOrigins={error.data.embedAllowedOrigins} />
+          <AppFooter />
+        </>
+      );
     }
 
     if (error.status === 403 && error.data.type === 'embed-recipient-expired') {
-      return <EmbedRecipientExpired embedAllowedOrigins={error.data.embedAllowedOrigins} />;
+      return (
+        <>
+          <EmbedRecipientExpired embedAllowedOrigins={error.data.embedAllowedOrigins} />
+          <AppFooter />
+        </>
+      );
     }
 
     if (error.status === 403 && error.data.type === 'embed-sender-disabled') {
-      return <EmbedSenderDisabled embedAllowedOrigins={error.data.embedAllowedOrigins} />;
+      return (
+        <>
+          <EmbedSenderDisabled embedAllowedOrigins={error.data.embedAllowedOrigins} />
+          <AppFooter />
+        </>
+      );
     }
 
     // !: Not used at the moment, may be removed in the future.
     if (error.status === 403 && error.data.type === 'embed-document-rejected') {
-      return <EmbedDocumentRejected />;
+      return (
+        <>
+          <EmbedDocumentRejected />
+          <AppFooter />
+        </>
+      );
     }
 
     // !: Not used at the moment, may be removed in the future.
     if (error.status === 403 && error.data.type === 'embed-document-completed') {
-      return <EmbedDocumentCompleted name={error.data.name} signature={error.data.signature} />;
+      return (
+        <>
+          <EmbedDocumentCompleted name={error.data.name} signature={error.data.signature} />
+          <AppFooter />
+        </>
+      );
     }
   }
 
   return (
-    <div>
-      <Trans>Not Found</Trans>
-    </div>
+    <>
+      <div>
+        <Trans>Not Found</Trans>
+      </div>
+      <AppFooter />
+    </>
   );
 }

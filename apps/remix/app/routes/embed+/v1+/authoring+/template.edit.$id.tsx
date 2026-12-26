@@ -18,13 +18,13 @@ import { useLingui } from '@lingui/react';
 import { DocumentDistributionMethod, DocumentSigningOrder, SigningStatus } from '@prisma/client';
 import { useLayoutEffect, useMemo, useState } from 'react';
 import { redirect, useLoaderData } from 'react-router';
-
 import { ConfigureDocumentProvider } from '~/components/embed/authoring/configure-document-context';
 import { ConfigureDocumentView } from '~/components/embed/authoring/configure-document-view';
 import type { TConfigureEmbedFormSchema } from '~/components/embed/authoring/configure-document-view.types';
 import { ConfigureFieldsView } from '~/components/embed/authoring/configure-fields-view';
 import type { TConfigureFieldsFormSchema } from '~/components/embed/authoring/configure-fields-view.types';
 import { getEmbedAuthoringErrorPath } from '~/utils/embed-authoring-error';
+import { postEmbedParentMessage } from '~/utils/embed-post-message';
 
 import type { Route } from './+types/document.edit.$id';
 
@@ -250,16 +250,11 @@ export default function EmbeddingAuthoringTemplateEditPage() {
       });
 
       // Send a message to the parent window with the template details
-      if (window.parent !== window) {
-        window.parent.postMessage(
-          {
-            type: 'template-updated',
-            templateId: updateResult.templateId,
-            externalId: templateExternalId,
-          },
-          '*',
-        );
-      }
+      postEmbedParentMessage({
+        type: 'template-updated',
+        templateId: updateResult.templateId,
+        externalId: templateExternalId,
+      });
     } catch (err) {
       console.error('Error updating template:', err);
 

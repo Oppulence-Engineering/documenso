@@ -1,7 +1,9 @@
 import { getOptionalSession } from '@documenso/auth/server/lib/utils/get-session';
 import { IS_INSTANCE_CSC_MODE } from '@documenso/lib/constants/app';
+import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { captureServerEvent } from '@documenso/lib/server-only/analytics/capture-server-event';
 import { getDocumentAndSenderByToken } from '@documenso/lib/server-only/document/get-document-by-token';
+import { verifyRecipientOtpSessionCookie } from '@documenso/lib/server-only/document/recipient-access-otp-session';
 import { getOrganisationClaimByTeamId } from '@documenso/lib/server-only/organisation/get-organisation-claims';
 import { getRecipientByToken } from '@documenso/lib/server-only/recipient/get-recipient-by-token';
 import { ZSignDocumentEmbedDataSchema } from '@documenso/lib/types/embed-document-sign-schema';
@@ -14,7 +16,8 @@ import { SigningStatus } from '@prisma/client';
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { useRevalidator } from 'react-router';
 
-import { getEmbedAllowedOriginsForTeamId } from '~/../server/embed-csp';
+import { getEmbedAllowedOriginsForTeamId, intersectEmbedAllowedOrigins } from '~/../server/embed-csp';
+import { AppFooter } from '~/components/general/app-footer';
 import { DocumentSigningAuthProvider } from '~/components/general/document-signing/document-signing-auth-provider';
 import { DocumentSigningProvider } from '~/components/general/document-signing/document-signing-provider';
 import { DocumentSigningRecipientProvider } from '~/components/general/document-signing/document-signing-recipient-provider';
@@ -33,13 +36,28 @@ export async function loader({ request }: Route.LoaderArgs) {
 
   const tokens = url.searchParams.getAll('token');
 
+  const cookieHeader = request.headers.get('cookie');
+
   const envelopes = await Promise.all(
     tokens.map(async (token) => {
-      const document = await getDocumentAndSenderByToken({
-        token,
+      const recipient = await getRecipientByToken({ token });
+      const hasVerifiedAccess2FASession = verifyRecipientOtpSessionCookie({
+        cookieHeader,
+        envelopeId: recipient.envelopeId,
+        recipientId: recipient.id,
       });
 
-      const recipient = await getRecipientByToken({ token });
+      const document = await getDocumentAndSenderByToken({
+        token,
+        userId: user?.id,
+        hasVerifiedAccess2FASession,
+      }).catch((err) => {
+        const parsed = AppError.parseError(err);
+        if (parsed.code === AppErrorCode.UNAUTHORIZED) {
+          throw new Response('Authentication required', { status: 403 });
+        }
+        throw err;
+      });
 
       return { document, recipient };
     }),
@@ -76,10 +94,16 @@ export async function loader({ request }: Route.LoaderArgs) {
     });
   }
 
-  const [organisationClaim, embedAllowedOrigins] = await Promise.all([
+  const uniqueTeamIds = Array.from(new Set(envelopes.map(({ document }) => document.teamId)));
+
+  const [organisationClaim, teamOriginLists] = await Promise.all([
     getOrganisationClaimByTeamId({ teamId: firstDocument.teamId }),
-    getEmbedAllowedOriginsForTeamId(firstDocument.teamId),
+    Promise.all(uniqueTeamIds.map((teamId) => getEmbedAllowedOriginsForTeamId(teamId))),
   ]);
+
+  const intersectedOrigins = intersectEmbedAllowedOrigins(teamOriginLists);
+  // Pass a non-matching sentinel when disjoint org allowlists collide so postEmbedParentMessage fails closed.
+  const embedAllowedOrigins = intersectedOrigins.blocked ? ['https://blocked.invalid'] : intersectedOrigins.origins;
 
   const allowWhitelabelling = organisationClaim.flags.embedSigningWhiteLabel;
   const hidePoweredBy = organisationClaim.flags.hidePoweredBy;
@@ -273,24 +297,26 @@ export default function MultisignPage() {
 
   if (hasUnsupportedTspEnvelope) {
     return (
-      <div className="flex min-h-[100dvh] w-full items-center justify-center p-4">
+      <div className="flex min-h-[100dvh] w-full flex-col items-center justify-center p-4">
         <Alert variant="destructive" className="w-full max-w-md">
           <AlertDescription>
             <Trans>Qualified electronic signatures are not supported in this embed.</Trans>
           </AlertDescription>
         </Alert>
+        <AppFooter />
       </div>
     );
   }
 
   if (hasUnsupportedEnvelopeVersion) {
     return (
-      <div className="flex min-h-[100dvh] w-full items-center justify-center p-4">
+      <div className="flex min-h-[100dvh] w-full flex-col items-center justify-center p-4">
         <Alert variant="destructive" className="w-full max-w-md">
           <AlertDescription>
             <Trans>Envelopes are not supported in this embed.</Trans>
           </AlertDescription>
         </Alert>
+        <AppFooter />
       </div>
     );
   }
@@ -330,6 +356,7 @@ export default function MultisignPage() {
             </DocumentSigningRecipientProvider>
           </DocumentSigningAuthProvider>
         </DocumentSigningProvider>
+        <AppFooter />
       </div>
     );
   }
@@ -338,6 +365,7 @@ export default function MultisignPage() {
   return (
     <div className="p-4">
       <MultiSignDocumentList envelopes={envelopes} onDocumentSelect={onSelectDocument} />
+      <AppFooter />
     </div>
   );
 }

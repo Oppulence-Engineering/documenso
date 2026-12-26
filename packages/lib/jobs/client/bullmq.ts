@@ -25,6 +25,7 @@ const DEFAULT_CONCURRENCY = 10;
 const DEFAULT_MAX_RETRIES = 3;
 const DEFAULT_BACKOFF_DELAY = 1000;
 const MAX_DLQ_WAITING_JOBS = 10_000;
+const PRODUCER_ENQUEUE_TIMEOUT_MS = 5_000;
 
 declare global {
   // eslint-disable-next-line no-var
@@ -162,22 +163,37 @@ export class BullMQJobProvider extends BaseJobProvider {
           },
         });
 
-        await this._queue.add(
-          job.id,
-          {
-            name: options.name,
-            payload: options.payload,
-            backgroundJobId: backgroundJob.id,
-          },
-          {
-            jobId: options.id,
-            attempts: job.retry?.maxAttempts ?? DEFAULT_MAX_RETRIES,
-            backoff: {
-              type: 'exponential',
-              delay: job.retry?.backoffDelayMs ?? DEFAULT_BACKOFF_DELAY,
-            },
-          },
-        );
+        let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+
+        try {
+          await Promise.race([
+            this._queue.add(
+              job.id,
+              {
+                name: options.name,
+                payload: options.payload,
+                backgroundJobId: backgroundJob.id,
+              },
+              {
+                jobId: options.id,
+                attempts: job.retry?.maxAttempts ?? DEFAULT_MAX_RETRIES,
+                backoff: {
+                  type: 'exponential',
+                  delay: job.retry?.backoffDelayMs ?? DEFAULT_BACKOFF_DELAY,
+                },
+              },
+            ),
+            new Promise<never>((_, reject) => {
+              timeoutHandle = setTimeout(() => {
+                reject(new Error(`[JOBS]: Timed out enqueueing job ${job.id} after ${PRODUCER_ENQUEUE_TIMEOUT_MS}ms`));
+              }, PRODUCER_ENQUEUE_TIMEOUT_MS);
+            }),
+          ]);
+        } finally {
+          if (timeoutHandle) {
+            clearTimeout(timeoutHandle);
+          }
+        }
       }),
     );
   }
@@ -338,7 +354,8 @@ export class BullMQJobProvider extends BaseJobProvider {
           .then(async () => {
             const waitingCount = await this._dlqQueue.getWaitingCount();
             if (waitingCount > MAX_DLQ_WAITING_JOBS) {
-              await this._dlqQueue.clean(7 * 24 * 60 * 60 * 1000, waitingCount - MAX_DLQ_WAITING_JOBS, 'wait');
+              // Grace 0 trims excess waiting entries immediately even during short bursts.
+              await this._dlqQueue.clean(0, waitingCount - MAX_DLQ_WAITING_JOBS, 'wait');
             }
           })
           .catch(() => null);

@@ -82,12 +82,15 @@ describe('extractSecondaryReferences', () => {
       organisationMemberIds: ['mem_1', 'mem_2'],
       invitationIds: ['inv_1'],
       envelopeIds: ['envelope_abc'],
-      numericEnvelopeIds: [42],
+      numericDocumentIds: [42],
+      numericTemplateIds: [],
+      fieldIds: [],
+      attachmentIds: [],
       webhookIds: ['wh_1'],
     });
   });
 
-  it('scopes groupId to organisation/team group routes and ignores client field groupId on envelope routes', () => {
+  it('scopes groupId, ignores formValues/list templateId, and parses multipart payload & get-many ids', () => {
     expect(
       extractSecondaryReferences({ teamId: 5, memberId: 'tmem_1' }, '/team/{teamId}/member/{memberId}/delete'),
     ).toMatchObject({
@@ -96,13 +99,35 @@ describe('extractSecondaryReferences', () => {
 
     expect(
       extractSecondaryReferences(
-        { envelopeId: 'envelope_1', fields: [{ groupId: 'client-radio-group-1' }] },
+        {
+          envelopeId: 'envelope_1',
+          fields: [{ groupId: 'client-radio-group-1' }],
+          formValues: { memberId: 'EMP-1042', documentId: '999' },
+        },
         '/envelope/field/create-many',
       ),
     ).toMatchObject({
       organisationGroupIds: [],
       teamGroupIds: [],
+      organisationMemberIds: [],
+      numericDocumentIds: [],
       envelopeIds: ['envelope_1'],
+    });
+
+    expect(extractSecondaryReferences({ templateId: 42 }, '/document')).toMatchObject({
+      numericTemplateIds: [],
+    });
+
+    expect(
+      extractSecondaryReferences({ ids: { type: 'envelopeId', ids: ['envelope_b'] } }, '/envelope/get-many'),
+    ).toMatchObject({
+      envelopeIds: ['envelope_b'],
+    });
+
+    expect(
+      extractSecondaryReferences({ payload: JSON.stringify({ envelopeId: 'envelope_c' }) }, '/envelope/use'),
+    ).toMatchObject({
+      envelopeIds: ['envelope_c'],
     });
 
     expect(

@@ -11,6 +11,7 @@ export interface GetDocumentAndSenderByTokenOptions {
   token: string;
   userId?: number;
   accessAuth?: TDocumentAuthMethods;
+  hasVerifiedAccess2FASession?: boolean;
 
   /**
    * Whether we enforce the access requirement.
@@ -61,6 +62,7 @@ export const getDocumentAndSenderByToken = async ({
   token,
   userId,
   accessAuth,
+  hasVerifiedAccess2FASession = false,
   requireAccessAuth = true,
 }: GetDocumentAndSenderByTokenOptions) => {
   if (!token) {
@@ -140,6 +142,7 @@ export const getDocumentAndSenderByToken = async ({
       recipient,
       userId,
       authOptions: accessAuth,
+      hasVerifiedAccess2FASession,
     });
   }
 

@@ -29,10 +29,10 @@ import { DocumentStatus, EnvelopeType, ReadStatus, SendStatus, SigningStatus } f
 import { CheckCircle2Icon } from 'lucide-react';
 import { useLayoutEffect, useMemo, useState } from 'react';
 import { redirect } from 'react-router';
-
 import { EnvelopeEditor } from '~/components/general/envelope-editor/envelope-editor';
 import { EnvelopeEditorRenderProviderWrapper } from '~/components/general/envelope-editor/envelope-editor-renderer-provider-wrapper';
 import { getEmbedAuthoringErrorPath } from '~/utils/embed-authoring-error';
+import { postEmbedParentMessage } from '~/utils/embed-post-message';
 import { superLoaderJson, useSuperLoaderData } from '~/utils/super-json-loader';
 
 import type { Route } from './+types/envelope.create._index';
@@ -312,16 +312,11 @@ const EnvelopeCreatePage = ({ embedAuthoringOptions }: EnvelopeCreatePageProps) 
       const { id } = await createEmbeddingEnvelope(formData);
 
       // Send a message to the parent window with the document details
-      if (window.parent !== window) {
-        window.parent.postMessage(
-          {
-            type: 'envelope-created',
-            envelopeId: id,
-            externalId: envelopeWithoutId.externalId,
-          },
-          '*',
-        );
-      }
+      postEmbedParentMessage({
+        type: 'envelope-created',
+        envelopeId: id,
+        externalId: envelopeWithoutId.externalId,
+      });
 
       setCreatedEnvelope({ id });
     } catch (err) {

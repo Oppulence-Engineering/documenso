@@ -1,6 +1,7 @@
 import { getOptionalSession } from '@documenso/auth/server/lib/utils/get-session';
 import { loadRecipientBrandingByTeamId } from '@documenso/lib/server-only/branding/load-recipient-branding';
 import { getDocumentAndSenderByToken } from '@documenso/lib/server-only/document/get-document-by-token';
+import { verifyRecipientOtpSessionCookie } from '@documenso/lib/server-only/document/recipient-access-otp-session';
 import { getEnvelopeById } from '@documenso/lib/server-only/envelope/get-envelope-by-id';
 import { getRecipientByToken } from '@documenso/lib/server-only/recipient/get-recipient-by-token';
 import { getTeamById } from '@documenso/lib/server-only/team/get-team';
@@ -25,12 +26,25 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     throw new Response('Not Found', { status: 404 });
   }
 
-  const [document, recipient] = await Promise.all([
-    getDocumentAndSenderByToken({ token }).catch(() => null),
-    getRecipientByToken({ token }).catch(() => null),
-  ]);
+  const recipient = await getRecipientByToken({ token }).catch(() => null);
 
-  if (!document || !recipient) {
+  if (!recipient) {
+    throw new Response('Not Found', { status: 404 });
+  }
+
+  const hasVerifiedAccess2FASession = verifyRecipientOtpSessionCookie({
+    cookieHeader: request.headers.get('cookie'),
+    envelopeId: recipient.envelopeId,
+    recipientId: recipient.id,
+  });
+
+  const document = await getDocumentAndSenderByToken({
+    token,
+    userId: user?.id,
+    hasVerifiedAccess2FASession,
+  }).catch(() => null);
+
+  if (!document) {
     throw new Response('Not Found', { status: 404 });
   }
 

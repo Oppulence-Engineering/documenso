@@ -54,7 +54,21 @@ export const getGoogleCloudConfigFingerprint = (slot: SigningKeySlot = 'active')
   ].join('|');
 };
 
+const ensureGoogleApplicationCredentialsFile = (): void => {
+  const googleAuthCredentials = env('GOOGLE_APPLICATION_CREDENTIALS');
+  const googleAuthCredentialContents = env('NEXT_PRIVATE_SIGNING_GCLOUD_APPLICATION_CREDENTIALS_CONTENTS');
+
+  // To handle hosting in serverless/container environments we can supply the base64 encoded
+  // application credentials as an environment variable and write it to a file if it doesn't exist.
+  if (googleAuthCredentials && googleAuthCredentialContents && !fs.existsSync(googleAuthCredentials)) {
+    const contents = new Uint8Array(Buffer.from(googleAuthCredentialContents, 'base64'));
+
+    fs.writeFileSync(googleAuthCredentials, contents);
+  }
+};
+
 export const loadGoogleCloudCertificates = async (slot: SigningKeySlot = 'active'): Promise<Uint8Array[]> => {
+  ensureGoogleApplicationCredentialsFile();
   const keys = getSlotEnvKeys(slot);
 
   // Try chain first (takes precedence)
@@ -105,18 +119,7 @@ export const createGoogleCloudSigner = async (options: GoogleCloudSignerOptions 
     throw new Error(`No key path provided for Google Cloud HSM signing (${slot} slot)`);
   }
 
-  const googleAuthCredentials = env('GOOGLE_APPLICATION_CREDENTIALS');
-  const googleAuthCredentialContents = env('NEXT_PRIVATE_SIGNING_GCLOUD_APPLICATION_CREDENTIALS_CONTENTS');
-
-  // To handle hosting in serverless environments we can supply the base64 encoded
-  // application credentials as an environment variable and write it to a file if it doesn't exist.
-  if (googleAuthCredentials && googleAuthCredentialContents) {
-    if (!fs.existsSync(googleAuthCredentials)) {
-      const contents = new Uint8Array(Buffer.from(googleAuthCredentialContents, 'base64'));
-
-      fs.writeFileSync(googleAuthCredentials, contents);
-    }
-  }
+  ensureGoogleApplicationCredentialsFile();
 
   const certs = await loadGoogleCloudCertificates(slot);
 

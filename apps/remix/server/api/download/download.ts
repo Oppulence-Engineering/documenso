@@ -189,7 +189,7 @@ export const downloadRoute = new Hono<HonoEnv>()
           teamId: apiToken.teamId,
         }).catch(() => null);
 
-        if (!envelope) {
+        if (!envelope || envelope.teamId !== apiToken.teamId) {
           return c.json({ error: 'Document not found' }, 404);
         }
 
@@ -283,7 +283,7 @@ export const downloadRoute = new Hono<HonoEnv>()
           },
         });
 
-        if (!envelope) {
+        if (!envelope || envelope.teamId !== apiToken.teamId) {
           return c.json({ error: 'Document not found' }, 404);
         }
 
@@ -364,7 +364,7 @@ export const downloadRoute = new Hono<HonoEnv>()
         teamId: apiToken.teamId,
       }).catch(() => null);
 
-      if (!envelope) {
+      if (!envelope || envelope.teamId !== apiToken.teamId) {
         return c.json({ error: 'Document not found' }, 404);
       }
 

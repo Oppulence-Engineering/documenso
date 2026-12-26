@@ -174,6 +174,12 @@ export const isRecipientAuthorized = async ({
         });
       }
 
+      // Bind authenticator TOTP strictly to the recipient's own email so another signed-in
+      // user cannot unlock or complete a victim's 2FA-gated document with their own TOTP device.
+      if (user.email.toLowerCase() !== recipient.email.toLowerCase()) {
+        return false;
+      }
+
       // For ACTION auth or authenticator method, use TOTP
       return await verifyTwoFactorAuthenticationToken({
         user,

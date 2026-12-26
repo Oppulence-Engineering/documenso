@@ -1,4 +1,5 @@
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
+import { assertRecipientTokenAccess } from '@documenso/lib/server-only/document/assert-recipient-token-access';
 import { findAttachmentsByEnvelopeId } from '@documenso/lib/server-only/envelope-attachment/find-attachments-by-envelope-id';
 import { findAttachmentsByToken } from '@documenso/lib/server-only/envelope-attachment/find-attachments-by-token';
 
@@ -21,6 +22,12 @@ export const findAttachmentsRoute = maybeAuthenticatedProcedure
     });
 
     if (token) {
+      await assertRecipientTokenAccess({
+        token,
+        cookieHeader: ctx.req.headers.get('cookie'),
+        userId: ctx.user?.id,
+      });
+
       const data = await findAttachmentsByToken({ envelopeId, token });
 
       return {

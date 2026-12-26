@@ -59,10 +59,13 @@ export const buildObjectStorageKey = ({
 
   const baseKey = `${randomId}/${slugified}${ext}`;
 
-  const cleanPrefix = tenantPrefix?.replace(/^\/+|\/+$/g, '');
+  const sanitizedPrefixSegments = (tenantPrefix ?? '')
+    .split('/')
+    .map((segment) => segment.trim())
+    .filter((segment) => segment.length > 0 && segment !== '.' && segment !== '..' && SAFE_ID_SEGMENT.test(segment));
 
-  if (cleanPrefix) {
-    return `${cleanPrefix}/${baseKey}`;
+  if (sanitizedPrefixSegments.length > 0) {
+    return `${sanitizedPrefixSegments.join('/')}/${baseKey}`;
   }
 
   if (userId) {

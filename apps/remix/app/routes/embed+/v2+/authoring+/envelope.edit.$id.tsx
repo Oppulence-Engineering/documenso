@@ -27,10 +27,10 @@ import { EnvelopeType } from '@prisma/client';
 import { CheckCircle2Icon } from 'lucide-react';
 import { useLayoutEffect, useMemo, useState } from 'react';
 import { redirect, type ShouldRevalidateFunctionArgs } from 'react-router';
-
 import { EnvelopeEditor } from '~/components/general/envelope-editor/envelope-editor';
 import { EnvelopeEditorRenderProviderWrapper } from '~/components/general/envelope-editor/envelope-editor-renderer-provider-wrapper';
 import { getEmbedAuthoringErrorPath } from '~/utils/embed-authoring-error';
+import { postEmbedParentMessage } from '~/utils/embed-post-message';
 import { superLoaderJson, useSuperLoaderData } from '~/utils/super-json-loader';
 
 import type { Route } from './+types/envelope.edit.$id';
@@ -320,16 +320,11 @@ const EnvelopeEditPage = ({ embedAuthoringOptions }: EnvelopeEditPageProps) => {
       await updateEmbeddingEnvelope(formData);
 
       // Send a message to the parent window with the document details
-      if (window.parent !== window) {
-        window.parent.postMessage(
-          {
-            type: 'envelope-updated',
-            envelopeId: envelope.id,
-            externalId: envelope.externalId || null,
-          },
-          '*',
-        );
-      }
+      postEmbedParentMessage({
+        type: 'envelope-updated',
+        envelopeId: envelope.id,
+        externalId: envelope.externalId || null,
+      });
 
       // Navigate to the completion page.
       setUpdatedEnvelope({ id: envelope.id });

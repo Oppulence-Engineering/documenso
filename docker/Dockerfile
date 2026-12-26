@@ -93,6 +93,7 @@ RUN npx turbo run build --filter=@documenso/remix...
 ###########################
 FROM base AS runner
 
+ENV NODE_ENV=production
 ENV HUSKY=0
 ENV DOCKER_OUTPUT=1
 

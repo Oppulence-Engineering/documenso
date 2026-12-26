@@ -473,6 +473,7 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
         select: {
           internalVersion: true,
           userId: true,
+          teamId: true,
         },
       },
     },
@@ -486,9 +487,12 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
     await assertSenderNotDisabled({ userId: foundRecipient.envelope.userId });
   } catch (e) {
     if (AppError.parseError(e).code === AppErrorCode.SENDER_DISABLED) {
+      const embedAllowedOrigins = await getEmbedAllowedOriginsForTeamId(foundRecipient.envelope.teamId);
+
       throw data(
         {
           type: 'embed-sender-disabled',
+          embedAllowedOrigins,
         },
         {
           status: 403,

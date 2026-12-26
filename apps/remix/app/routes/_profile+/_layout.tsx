@@ -6,7 +6,7 @@ import { Trans } from '@lingui/react/macro';
 import { ChevronLeft, PlusIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { isRouteErrorResponse, Link, Outlet } from 'react-router';
-
+import { AppFooter } from '~/components/general/app-footer';
 import { Header as AuthenticatedHeader } from '~/components/general/app-header';
 import { BrandingLogo } from '~/components/general/branding-logo';
 import { BrandingLogoIcon } from '~/components/general/branding-logo-icon';
@@ -84,6 +84,7 @@ export default function PublicProfileLayout() {
       <main className="my-8 px-4 md:my-12 md:px-8">
         <Outlet />
       </main>
+      <AppFooter />
     </div>
   );
 }

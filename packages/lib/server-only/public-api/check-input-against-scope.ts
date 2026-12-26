@@ -18,13 +18,18 @@ const TEAM_TOKEN_FORBIDDEN_PREFIXES = ['/organisation', '/team'];
 
 const ORGANISATION_TOKEN_FORBIDDEN_PATHS = new Set(['/organisation/create']);
 
+const TEMPLATE_FILTER_LIST_PATHS = new Set(['/document', '/envelope']);
+
 export type SecondaryReferences = {
   organisationGroupIds: string[];
   teamGroupIds: string[];
   organisationMemberIds: string[];
   invitationIds: string[];
   envelopeIds: string[];
-  numericEnvelopeIds: number[];
+  numericDocumentIds: number[];
+  numericTemplateIds: number[];
+  fieldIds: number[];
+  attachmentIds: string[];
   webhookIds: string[];
 };
 
@@ -121,7 +126,28 @@ const addStringOrArray = (target: Set<string>, value: unknown) => {
   }
 };
 
-const addEnvelopeIdOrArray = (stringTarget: Set<string>, numericTarget: Set<number>, value: unknown) => {
+const addPositiveIntOrArray = (target: Set<number>, value: unknown) => {
+  const push = (item: unknown) => {
+    if (typeof item === 'string' && /^\d+$/.test(item)) {
+      const parsed = Number(item);
+      if (Number.isInteger(parsed) && parsed > 0) {
+        target.add(parsed);
+      }
+    } else if (typeof item === 'number' && Number.isInteger(item) && item > 0) {
+      target.add(item);
+    }
+  };
+
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      push(item);
+    }
+  } else {
+    push(value);
+  }
+};
+
+const addTypedEnvelopeIdOrArray = (stringTarget: Set<string>, numericTarget: Set<number>, value: unknown) => {
   const push = (item: unknown) => {
     if (typeof item === 'string' && item.length > 0) {
       if (/^\d+$/.test(item)) {
@@ -157,12 +183,17 @@ export const extractSecondaryReferences = (rawInput: unknown, openapiPath = ''):
   const organisationMemberIds = new Set<string>();
   const invitationIds = new Set<string>();
   const envelopeIds = new Set<string>();
-  const numericEnvelopeIds = new Set<number>();
+  const numericDocumentIds = new Set<number>();
+  const numericTemplateIds = new Set<number>();
+  const fieldIds = new Set<number>();
+  const attachmentIds = new Set<string>();
   const webhookIds = new Set<string>();
 
   const isOrganisationRoute = openapiPath.startsWith('/organisation');
   const isTeamGroupRoute = openapiPath.startsWith('/team') && openapiPath.includes('/group');
   const isWebhookRoute = openapiPath.includes('/webhook');
+  const isAttachmentRoute = openapiPath.includes('/attachment');
+  const isTemplateFilterListRoute = TEMPLATE_FILTER_LIST_PATHS.has(openapiPath);
 
   const visit = (node: unknown, depth: number) => {
     if (depth > 6 || node === null || node === undefined) {
@@ -182,7 +213,43 @@ export const extractSecondaryReferences = (rawInput: unknown, openapiPath = ''):
 
     const record = node as Record<string, unknown>;
 
+    // Multipart endpoints (e.g. POST /envelope/use, /envelope/item/create-many) arrive as
+    // `{ payload: "<json string>", files: ... }` before Zod's zfd.json() runs.
+    if (depth === 0 && typeof record.payload === 'string') {
+      const trimmed = record.payload.trim();
+      if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+        try {
+          visit(JSON.parse(trimmed), depth + 1);
+        } catch {
+          // Malformed JSON will be rejected by downstream Zod validation.
+        }
+      }
+    }
+
+    // Handle POST /envelope/get-many `{ ids: { type: 'envelopeId' | 'documentId' | 'templateId', ids: [...] } }`.
+    if (
+      record.ids &&
+      typeof record.ids === 'object' &&
+      !Array.isArray(record.ids) &&
+      typeof (record.ids as Record<string, unknown>).type === 'string' &&
+      Array.isArray((record.ids as Record<string, unknown>).ids)
+    ) {
+      const typedIds = record.ids as { type: string; ids: unknown[] };
+      if (typedIds.type === 'envelopeId') {
+        addStringOrArray(envelopeIds, typedIds.ids);
+      } else if (typedIds.type === 'documentId') {
+        addTypedEnvelopeIdOrArray(envelopeIds, numericDocumentIds, typedIds.ids);
+      } else if (typedIds.type === 'templateId') {
+        addTypedEnvelopeIdOrArray(envelopeIds, numericTemplateIds, typedIds.ids);
+      }
+    }
+
     for (const [key, value] of Object.entries(record)) {
+      // Never inspect arbitrary user-defined PDF AcroForm field maps as database IDs.
+      if (key === 'formValues') {
+        continue;
+      }
+
       if (key === 'organisationGroupId' || (key === 'groupId' && isOrganisationRoute)) {
         addStringOrArray(organisationGroupIds, value);
       } else if (key === 'teamGroupId' || (key === 'groupId' && isTeamGroupRoute)) {
@@ -196,14 +263,16 @@ export const extractSecondaryReferences = (rawInput: unknown, openapiPath = ''):
         addStringOrArray(organisationMemberIds, value);
       } else if (key === 'invitationId' || key === 'invitationIds') {
         addStringOrArray(invitationIds, value);
-      } else if (
-        key === 'envelopeId' ||
-        key === 'documentId' ||
-        key === 'documentIds' ||
-        key === 'templateId' ||
-        key === 'templateIds'
-      ) {
-        addEnvelopeIdOrArray(envelopeIds, numericEnvelopeIds, value);
+      } else if (key === 'envelopeId' || key === 'envelopeIds') {
+        addStringOrArray(envelopeIds, value);
+      } else if (key === 'documentId' || key === 'documentIds') {
+        addTypedEnvelopeIdOrArray(envelopeIds, numericDocumentIds, value);
+      } else if ((key === 'templateId' || key === 'templateIds') && !isTemplateFilterListRoute) {
+        addTypedEnvelopeIdOrArray(envelopeIds, numericTemplateIds, value);
+      } else if (key === 'fieldId' || key === 'fieldIds') {
+        addPositiveIntOrArray(fieldIds, value);
+      } else if (key === 'attachmentId' || (isAttachmentRoute && depth === 0 && key === 'id')) {
+        addStringOrArray(attachmentIds, value);
       } else if (key === 'webhookId' || (isWebhookRoute && depth === 0 && key === 'id')) {
         addStringOrArray(webhookIds, value);
       }
@@ -222,7 +291,10 @@ export const extractSecondaryReferences = (rawInput: unknown, openapiPath = ''):
     organisationMemberIds: Array.from(organisationMemberIds),
     invitationIds: Array.from(invitationIds),
     envelopeIds: Array.from(envelopeIds),
-    numericEnvelopeIds: Array.from(numericEnvelopeIds),
+    numericDocumentIds: Array.from(numericDocumentIds),
+    numericTemplateIds: Array.from(numericTemplateIds),
+    fieldIds: Array.from(fieldIds),
+    attachmentIds: Array.from(attachmentIds),
     webhookIds: Array.from(webhookIds),
   };
 };

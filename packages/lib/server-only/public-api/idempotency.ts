@@ -29,7 +29,7 @@ export type IdempotencyRecord = {
 export type IdempotencyStore = {
   tryAcquire: (
     record: Omit<IdempotencyRecord, 'status' | 'responseStatus' | 'responseBody' | 'contentType'>,
-  ) => Promise<{ acquired: true } | { acquired: false; existing: IdempotencyRecord }>;
+  ) => Promise<{ acquired: true; lockAcquiredAt?: Date } | { acquired: false; existing: IdempotencyRecord }>;
   get: (key: {
     scopeKey: string;
     method: string;
@@ -39,8 +39,12 @@ export type IdempotencyStore = {
   complete: (
     key: { scopeKey: string; method: string; path: string; idempotencyKey: string },
     response: { status: number; body: string; contentType: string },
+    lockAcquiredAt?: Date,
   ) => Promise<void>;
-  release: (key: { scopeKey: string; method: string; path: string; idempotencyKey: string }) => Promise<void>;
+  release: (
+    key: { scopeKey: string; method: string; path: string; idempotencyKey: string },
+    lockAcquiredAt?: Date,
+  ) => Promise<void>;
 };
 
 export const isIdempotentEndpoint = (method: string, path: string): boolean => {
@@ -68,6 +72,37 @@ export const computeIdempotencyScopeKey = ({
 
 export const computeRequestBodyHash = (bodyBytes: Uint8Array): string => {
   return createHash('sha256').update(bodyBytes).digest('hex');
+};
+
+/**
+ * Computes a boundary-independent SHA-256 hash of a `multipart/form-data` payload
+ * so retries from clients generating fresh random multipart boundaries still match.
+ */
+export const computeMultipartFormDataHash = async (formData: FormData): Promise<string> => {
+  const hash = createHash('sha256');
+  hash.update('multipart-v1:');
+
+  const entries: Array<[string, FormDataEntryValue]> = [];
+  for (const [key, value] of formData.entries()) {
+    entries.push([key, value]);
+  }
+
+  entries.sort(([a], [b]) => a.localeCompare(b));
+
+  for (const [key, value] of entries) {
+    hash.update(`k:${key.length}:${key}|`);
+
+    if (typeof value === 'string') {
+      hash.update(`s:${Buffer.byteLength(value, 'utf8')}:${value}\n`);
+    } else {
+      const fileBytes = new Uint8Array(await value.arrayBuffer());
+      hash.update(`f:${value.name}:${value.type}:${fileBytes.byteLength}:`);
+      hash.update(fileBytes);
+      hash.update('\n');
+    }
+  }
+
+  return hash.digest('hex');
 };
 
 export type ExecuteWithIdempotencyResult =
@@ -165,11 +200,11 @@ export const executeWithIdempotency = async ({
   try {
     const result = await execute();
 
-    // Never cache auth failures (401/403) or transient server errors (5xx).
-    if (result.status >= 500 || result.status === 401 || result.status === 403) {
-      await store.release(key);
+    // Never cache auth failures (401/403), rate-limit responses (429), or transient server errors (5xx).
+    if (result.status >= 500 || result.status === 401 || result.status === 403 || result.status === 429) {
+      await store.release(key, attempt.lockAcquiredAt);
     } else {
-      await store.complete(key, result);
+      await store.complete(key, result, attempt.lockAcquiredAt);
     }
 
     return {
@@ -177,7 +212,7 @@ export const executeWithIdempotency = async ({
       ...result,
     };
   } catch (error) {
-    await store.release(key);
+    await store.release(key, attempt.lockAcquiredAt);
     throw error;
   }
 };

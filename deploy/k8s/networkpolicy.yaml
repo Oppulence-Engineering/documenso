@@ -16,6 +16,9 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: ingress-nginx
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
       ports:
         - protocol: TCP
           port: 3000
@@ -31,8 +34,9 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    # Public internet (Cloudflare R2, Google Cloud KMS/HSM, RFC 3161 TSA, SMTP/SESv2, customer webhooks).
-    # Explicitly blocks link-local / cloud metadata (169.254.0.0/16) and RFC 1918 private ranges.
+    # Public internet: HTTPS (Cloudflare R2, Google Cloud KMS/HSM, RFC 3161 TSA, customer webhooks),
+    # HTTP (X.509 AIA/OCSP/CRL revocation checks and HTTP RFC 3161 TSAs), and SMTP STARTTLS (AWS SESv2).
+    # Blocks link-local / cloud metadata (169.254.0.0/16) and RFC 1918 private networks by default.
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
@@ -43,7 +47,33 @@ spec:
               - 169.254.0.0/16
       ports:
         - protocol: TCP
+          port: 80
+        - protocol: TCP
           port: 443
         - protocol: TCP
           port: 587
-    # Add targeted CIDR/namespace rules below for your external PostgreSQL (5432) and Valkey/Redis (6379).
+    # External/in-cluster PostgreSQL (5432) and Valkey/Redis (6379).
+    # Restrict these CIDRs/selectors to your exact database and cache subnets in production.
+    - to:
+        - ipBlock:
+            cidr: 10.0.0.0/8
+        - ipBlock:
+            cidr: 172.16.0.0/12
+        - ipBlock:
+            cidr: 192.168.0.0/16
+      ports:
+        - protocol: TCP
+          port: 5432
+        - protocol: TCP
+          port: 6379
+    # Optional: GKE Workload Identity Federation metadata server (uncomment on GKE):
+    # - to:
+    #     - ipBlock:
+    #         cidr: 169.254.169.254/32
+    #     - ipBlock:
+    #         cidr: 169.254.169.252/32
+    #   ports:
+    #     - protocol: TCP
+    #       port: 80
+    #     - protocol: TCP
+    #       port: 988

@@ -178,10 +178,15 @@ export const enforceApiTokenScope = experimental_standaloneMiddleware<{
     }
   }
 
-  if (secondaryRefs.envelopeIds.length > 0 || secondaryRefs.numericEnvelopeIds.length > 0) {
+  if (
+    secondaryRefs.envelopeIds.length > 0 ||
+    secondaryRefs.numericDocumentIds.length > 0 ||
+    secondaryRefs.numericTemplateIds.length > 0
+  ) {
     const candidateSecondaryIds = [
       ...secondaryRefs.envelopeIds,
-      ...secondaryRefs.numericEnvelopeIds.flatMap((id) => [`document_${id}`, `template_${id}`]),
+      ...secondaryRefs.numericDocumentIds.map((id) => `document_${id}`),
+      ...secondaryRefs.numericTemplateIds.map((id) => `template_${id}`),
     ];
 
     const ownedEnvelopes = await prisma.envelope.findMany({
@@ -221,11 +226,50 @@ export const enforceApiTokenScope = experimental_standaloneMiddleware<{
     }
 
     const allStringsOwned = secondaryRefs.envelopeIds.every((id) => matchedKeys.has(id));
-    const allNumbersOwned = secondaryRefs.numericEnvelopeIds.every(
-      (id) => matchedKeys.has(`document_${id}`) || matchedKeys.has(`template_${id}`),
-    );
+    const allDocumentsOwned = secondaryRefs.numericDocumentIds.every((id) => matchedKeys.has(`document_${id}`));
+    const allTemplatesOwned = secondaryRefs.numericTemplateIds.every((id) => matchedKeys.has(`template_${id}`));
 
-    if (!allStringsOwned || !allNumbersOwned) {
+    if (!allStringsOwned || !allDocumentsOwned || !allTemplatesOwned) {
+      throwCrossTenantNotFound();
+    }
+  }
+
+  if (secondaryRefs.fieldIds.length > 0) {
+    const ownedCount = await prisma.field.count({
+      where: {
+        id: {
+          in: secondaryRefs.fieldIds,
+        },
+        envelope: {
+          team: {
+            organisationId: scopedOrganisationId,
+            ...(scopedTeamId !== null ? { id: scopedTeamId } : {}),
+          },
+        },
+      },
+    });
+
+    if (ownedCount !== secondaryRefs.fieldIds.length) {
+      throwCrossTenantNotFound();
+    }
+  }
+
+  if (secondaryRefs.attachmentIds.length > 0) {
+    const ownedCount = await prisma.envelopeAttachment.count({
+      where: {
+        id: {
+          in: secondaryRefs.attachmentIds,
+        },
+        envelope: {
+          team: {
+            organisationId: scopedOrganisationId,
+            ...(scopedTeamId !== null ? { id: scopedTeamId } : {}),
+          },
+        },
+      },
+    });
+
+    if (ownedCount !== secondaryRefs.attachmentIds.length) {
       throwCrossTenantNotFound();
     }
   }

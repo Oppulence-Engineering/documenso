@@ -91,6 +91,14 @@ const sanitizeValue = (value: unknown, depth: number): unknown => {
  * plaintext signer text or raw signature image data.
  */
 export const sanitizeAuditLogPayload = <TData>(type: TDocumentAuditLog['type'], data: TData): TData => {
+  // Capture raw field data before inline-secret sanitization so valueSha256 and byteLength
+  // reflect the exact original field input rather than the placeholder string.
+  const rawInputField =
+    typeof data === 'object' && data !== null && 'field' in data
+      ? ((data as Record<string, unknown>).field as { data?: unknown } | null)
+      : null;
+  const originalRawFieldValue = typeof rawInputField?.data === 'string' ? rawInputField.data : null;
+
   const sanitized = sanitizeValue(data, 0) as Record<string, unknown>;
 
   if (
@@ -114,7 +122,7 @@ export const sanitizeAuditLogPayload = <TData>(type: TDocumentAuditLog['type'], 
       typeof fieldRecord.valueSha256 === 'string';
 
     if (!isAlreadyRedacted && fieldRecord.type) {
-      const rawValue = typeof fieldRecord.data === 'string' ? fieldRecord.data : '';
+      const rawValue = originalRawFieldValue ?? (typeof fieldRecord.data === 'string' ? fieldRecord.data : '');
       const fieldId =
         typeof fieldRecord.fieldId === 'string'
           ? fieldRecord.fieldId

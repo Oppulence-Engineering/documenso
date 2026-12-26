@@ -12,10 +12,11 @@ Generic, open-source Kubernetes reference manifests for running **Oppulence Sign
 
 ## Files
 
+- [`serviceaccount.yaml`](./serviceaccount.yaml) — Dedicated `ServiceAccount` (`documenso`) ready for Workload Identity / IRSA annotations.
 - [`deployment.yaml`](./deployment.yaml) — Hardened `Deployment` with app + optional Gotenberg sidecar, probes, and graceful shutdown.
 - [`service.yaml`](./service.yaml) — ClusterIP `Service` targeting port `3000`.
 - [`hpa.yaml`](./hpa.yaml) — `HorizontalPodAutoscaler` scaling on CPU and memory utilization.
-- [`networkpolicy.yaml`](./networkpolicy.yaml) — Default-deny ingress/egress policy permitting only required external dependencies.
+- [`networkpolicy.yaml`](./networkpolicy.yaml) — Default-deny ingress/egress policy permitting ingress, Prometheus scraping, Postgres/Valkey, HTTPS/SMTP/OCSP, and optional GKE Workload Identity.
 - [`values.example.yaml`](./values.example.yaml) — Helm-compatible configuration values template.
 
 ## Required Kubernetes Secret Keys (`documenso-secrets`)
@@ -28,8 +29,12 @@ Create the secret out-of-band (External Secrets Operator, Sealed Secrets, or KMS
 - `NEXT_PRIVATE_DATABASE_URL`
 - `NEXT_PRIVATE_DIRECT_DATABASE_URL`
 - `NEXT_PRIVATE_REDIS_URL`
+- `NEXT_PRIVATE_UPLOAD_BUCKET`
+- `NEXT_PRIVATE_UPLOAD_ENDPOINT` (required for Cloudflare R2 / S3-compatible object storage)
 - `NEXT_PRIVATE_UPLOAD_ACCESS_KEY_ID`
 - `NEXT_PRIVATE_UPLOAD_SECRET_ACCESS_KEY`
+- `NEXT_PRIVATE_SMTP_HOST`
+- `NEXT_PRIVATE_SMTP_PORT`
 - `NEXT_PRIVATE_SMTP_USERNAME`
 - `NEXT_PRIVATE_SMTP_PASSWORD`
 - `NEXT_PRIVATE_DOCUMENT_CONVERSION_PASSWORD`

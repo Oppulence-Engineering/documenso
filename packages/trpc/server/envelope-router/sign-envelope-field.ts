@@ -1,6 +1,7 @@
 import { isFieldGroupValueShared } from '@documenso/lib/constants/field-groups';
 import { isBase64Image } from '@documenso/lib/constants/signatures';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
+import { assertRecipientTokenAccess } from '@documenso/lib/server-only/document/assert-recipient-token-access';
 import { validateFieldAuth } from '@documenso/lib/server-only/document/validate-field-auth';
 import { lockFieldForSigning } from '@documenso/lib/server-only/field/lock-field-for-signing';
 import { assertSenderNotDisabled } from '@documenso/lib/server-only/user/assert-user-not-disabled';
@@ -39,6 +40,12 @@ export const signEnvelopeFieldRoute = procedure
       input: {
         fieldId,
       },
+    });
+
+    await assertRecipientTokenAccess({
+      token,
+      cookieHeader: ctx.req.headers.get('cookie'),
+      userId: user?.id,
     });
 
     const recipient = await prisma.recipient.findFirst({

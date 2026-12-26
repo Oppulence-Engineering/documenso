@@ -74,15 +74,19 @@ test.describe('Drill 2 — Cross-Org Tenant Isolation Storm (F005)', () => {
       request.get(`${API_V2}/template/${foreignTemplate.secondaryId.replace('template_', '')}`, { headers }),
       request.post(`${API_V2}/organisation/${orgA.id}/groups/${foreignOrgGroup.id}/delete`, {
         headers,
+        data: {},
       }),
       request.post(`${API_V2}/organisation/${orgA.id}/member/${foreignMember.id}/delete`, {
         headers,
+        data: {},
       }),
       request.post(`${API_V2}/organisation/${orgA.id}/member/invite/${foreignInvitation.id}/resend`, {
         headers,
+        data: {},
       }),
       request.post(`${API_V2}/organisation/${orgA.id}/webhook/${foreignWebhook.id}/delete`, {
         headers,
+        data: {},
       }),
     ]);
 

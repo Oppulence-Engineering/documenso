@@ -2,9 +2,10 @@ import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { jobs } from '@documenso/lib/jobs/client';
 import { ZWebhookPayloadSchema } from '@documenso/lib/types/webhook-payload';
 import { isWebhookV2ReplayableEventType } from '@documenso/lib/types/webhook-v2';
+import { buildOrganisationWhereQuery } from '@documenso/lib/utils/organisations';
 import { prisma } from '@documenso/prisma';
 import type { Prisma } from '@prisma/client';
-import { WebhookCallStatus } from '@prisma/client';
+import { OrganisationMemberRole, WebhookCallStatus } from '@prisma/client';
 
 import { adminProcedure, authenticatedProcedure } from '../trpc';
 import {
@@ -121,6 +122,7 @@ const replayWebhookDlqCall = async (where: Prisma.WebhookCallWhereInput) => {
         select: {
           id: true,
           teamId: true,
+          enabled: true,
         },
       },
     },
@@ -135,6 +137,12 @@ const replayWebhookDlqCall = async (where: Prisma.WebhookCallWhereInput) => {
   if (webhookCall.status !== WebhookCallStatus.DEAD_LETTER) {
     throw new AppError(AppErrorCode.INVALID_REQUEST, {
       message: 'Only dead-letter webhook calls can be replayed via the DLQ endpoint',
+    });
+  }
+
+  if (!webhookCall.webhook.enabled) {
+    throw new AppError(AppErrorCode.INVALID_REQUEST, {
+      message: 'Enable the webhook endpoint before replaying dead-letter calls',
     });
   }
 
@@ -154,27 +162,47 @@ const replayWebhookDlqCall = async (where: Prisma.WebhookCallWhereInput) => {
 
   const teamId = extractReplayTeamId(webhookCall.requestBody, webhookCall.webhook.teamId);
 
-  await jobs.triggerJob({
-    name: 'internal.execute-webhook',
-    payload: {
-      event: webhookCall.event,
-      webhookId: webhookCall.webhookId,
-      data: parsedPayload.data.payload,
-      teamId,
-      eventId: webhookCall.eventId ?? undefined,
-    },
-  });
-
-  // Transition the dead-lettered record out of DEAD_LETTER so it is not re-listed indefinitely;
-  // the newly triggered attempt records its own SUCCESS / FAILED / DEAD_LETTER row.
-  await prisma.webhookCall.update({
+  const claimed = await prisma.webhookCall.updateMany({
     where: {
       id: webhookCall.id,
+      status: WebhookCallStatus.DEAD_LETTER,
     },
     data: {
       status: WebhookCallStatus.FAILED,
     },
   });
+
+  if (claimed.count !== 1) {
+    throw new AppError(AppErrorCode.INVALID_REQUEST, {
+      message: 'Dead-letter webhook call was already replayed',
+    });
+  }
+
+  try {
+    await jobs.triggerJob({
+      name: 'internal.execute-webhook',
+      payload: {
+        event: webhookCall.event,
+        webhookId: webhookCall.webhookId,
+        data: parsedPayload.data.payload,
+        teamId,
+        eventId: webhookCall.eventId ?? undefined,
+      },
+    });
+  } catch (error) {
+    await prisma.webhookCall
+      .update({
+        where: {
+          id: webhookCall.id,
+        },
+        data: {
+          status: WebhookCallStatus.DEAD_LETTER,
+        },
+      })
+      .catch(() => null);
+
+    throw error;
+  }
 
   return {
     replayed: true,
@@ -192,14 +220,11 @@ export const findOrganisationWebhookDlqRoute = authenticatedProcedure
     const { organisationId, webhookId, page, perPage } = input;
 
     const organisation = await prisma.organisation.findFirst({
-      where: {
-        id: organisationId,
-        members: {
-          some: {
-            userId: ctx.user.id,
-          },
-        },
-      },
+      where: buildOrganisationWhereQuery({
+        organisationId,
+        userId: ctx.user.id,
+        roles: [OrganisationMemberRole.ADMIN, OrganisationMemberRole.MANAGER],
+      }),
       select: {
         id: true,
       },
@@ -241,14 +266,11 @@ export const replayOrganisationWebhookDlqRoute = authenticatedProcedure
     const { organisationId, webhookCallId } = input;
 
     const organisation = await prisma.organisation.findFirst({
-      where: {
-        id: organisationId,
-        members: {
-          some: {
-            userId: ctx.user.id,
-          },
-        },
-      },
+      where: buildOrganisationWhereQuery({
+        organisationId,
+        userId: ctx.user.id,
+        roles: [OrganisationMemberRole.ADMIN, OrganisationMemberRole.MANAGER],
+      }),
       select: {
         id: true,
       },

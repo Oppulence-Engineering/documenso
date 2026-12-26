@@ -1,4 +1,5 @@
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
+import { assertRecipientTokenAccess } from '@documenso/lib/server-only/document/assert-recipient-token-access';
 import { getEnvelopeWhereInput } from '@documenso/lib/server-only/envelope/get-envelope-by-id';
 import { getOrganisationTemplateWhereInput } from '@documenso/lib/server-only/template/get-organisation-template-by-id';
 import { prisma } from '@documenso/prisma';
@@ -44,6 +45,12 @@ export const getEnvelopeItemsByTokenRoute = maybeAuthenticatedProcedure
         data,
       };
     }
+
+    await assertRecipientTokenAccess({
+      token: access.token,
+      cookieHeader: ctx.req.headers.get('cookie'),
+      userId: user?.id,
+    });
 
     const { envelopeItems: data } = await handleGetEnvelopeItemsByToken({
       envelopeId,

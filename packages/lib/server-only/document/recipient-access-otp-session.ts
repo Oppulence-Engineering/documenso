@@ -157,6 +157,8 @@ export const buildRecipientOtpSetCookieHeader = (
 
   if (isSecure) {
     parts.push('Secure');
+    // CHIPS Partitioned attribute allows the OTP cookie to persist inside cross-site signing iframes.
+    parts.push('Partitioned');
   }
 
   return parts.join('; ');

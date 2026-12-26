@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { formatSigningCertPrometheusMetrics } from '@documenso/lib/server-only/cert/cert-expiry-metrics';
 import { getCertificateStatus } from '@documenso/lib/server-only/cert/cert-status';
 import { env } from '@documenso/lib/utils/env';
@@ -12,7 +13,14 @@ const isAuthorizedHealthRequest = (request: Request): boolean => {
 
   const authHeader = request.headers.get('authorization');
 
-  return authHeader === `Bearer ${expectedToken}`;
+  if (!authHeader) {
+    return false;
+  }
+
+  const actualDigest = createHash('sha256').update(authHeader, 'utf8').digest();
+  const expectedDigest = createHash('sha256').update(`Bearer ${expectedToken}`, 'utf8').digest();
+
+  return timingSafeEqual(actualDigest, expectedDigest);
 };
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
@@ -30,8 +38,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     (accept.includes('text/plain') && !accept.includes('application/json'));
 
   if (wantsPrometheus) {
+    // Prometheus requires HTTP 200 to ingest gauges (including available=0 / expired alerts).
     return new Response(formatSigningCertPrometheusMetrics(status), {
-      status: status.isAvailable ? 200 : 503,
+      status: 200,
       headers: {
         'Content-Type': 'text/plain; version=0.0.4; charset=utf-8',
         'Cache-Control': 'no-store',

@@ -1,4 +1,5 @@
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
+import { assertRecipientTokenAccess } from '@documenso/lib/server-only/document/assert-recipient-token-access';
 import { completeDocumentWithToken } from '@documenso/lib/server-only/document/complete-document-with-token';
 import { verifyRecipientOtpSessionCookie } from '@documenso/lib/server-only/document/recipient-access-otp-session';
 import { rejectDocumentWithToken } from '@documenso/lib/server-only/document/reject-document-with-token';
@@ -696,6 +697,12 @@ export const recipientRouter = router({
       input: {
         documentId,
       },
+    });
+
+    await assertRecipientTokenAccess({
+      token,
+      cookieHeader: ctx.req.headers.get('cookie'),
+      userId: ctx.user?.id,
     });
 
     return await rejectDocumentWithToken({

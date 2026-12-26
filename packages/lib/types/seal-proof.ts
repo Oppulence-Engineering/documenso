@@ -60,10 +60,16 @@ export const buildDetachedSealProof = ({
     byteLength: number;
   }>;
 }): EnvelopeSealProof => {
+  const sortedItems = [...items].sort((a, b) => a.envelopeItemId.localeCompare(b.envelopeItemId));
+
   const aggregatePreSeal =
-    items.length === 1 ? items[0].preSealSha256 : sha256Hex(items.map((item) => item.preSealSha256).join(':'));
+    sortedItems.length === 1
+      ? sortedItems[0].preSealSha256
+      : sha256Hex(sortedItems.map((item) => item.preSealSha256).join(':'));
   const aggregatePostSeal =
-    items.length === 1 ? items[0].postSealSha256 : sha256Hex(items.map((item) => item.postSealSha256).join(':'));
+    sortedItems.length === 1
+      ? sortedItems[0].postSealSha256
+      : sha256Hex(sortedItems.map((item) => item.postSealSha256).join(':'));
 
   const tsaSerial = null;
 
@@ -79,6 +85,6 @@ export const buildDetachedSealProof = ({
     tsaSerial,
     preSealSha256: aggregatePreSeal,
     postSealSha256: aggregatePostSeal,
-    items,
+    items: sortedItems,
   };
 };

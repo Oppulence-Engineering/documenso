@@ -127,8 +127,8 @@ export default function SignatureDisclosure() {
         </h2>
         <p>
           <Trans>
-            By proceeding to use the electronic signature service provided by Hill, you affirm that you have read and
-            understood this disclosure. You agree to all terms and conditions related to the use of electronic
+            By proceeding to use the electronic signature service provided by Oppulence Sign, you affirm that you have
+            read and understood this disclosure. You agree to all terms and conditions related to the use of electronic
             signatures and electronic transactions as outlined herein.
           </Trans>
         </p>

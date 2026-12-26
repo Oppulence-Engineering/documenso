@@ -3,6 +3,9 @@ import { CheckCircle2 } from 'lucide-react';
 import { useEffect } from 'react';
 import { useSearchParams } from 'react-router';
 
+import { AppFooter } from '~/components/general/app-footer';
+import { postEmbedParentMessage } from '~/utils/embed-post-message';
+
 export default function EmbeddingAuthoringCompletedPage() {
   const [searchParams] = useSearchParams();
 
@@ -20,14 +23,11 @@ export default function EmbeddingAuthoringCompletedPage() {
       return;
     }
 
-    window.parent.postMessage(
-      {
-        type: `${type}-created`,
-        [`${type}Id`]: id,
-        externalId,
-      },
-      '*',
-    );
+    postEmbedParentMessage({
+      type: `${type}-created`,
+      [`${type}Id`]: id,
+      externalId,
+    });
   }, [id, type, externalId]);
 
   return (
@@ -47,6 +47,7 @@ export default function EmbeddingAuthoringCompletedPage() {
           )}
         </p>
       </div>
+      <AppFooter />
     </div>
   );
 }

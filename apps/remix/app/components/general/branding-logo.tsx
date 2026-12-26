@@ -3,19 +3,32 @@ import type { SVGAttributes } from 'react';
 export type LogoProps = SVGAttributes<SVGSVGElement>;
 
 /**
- * Default brand wordmark SVG. Drawn in `currentColor`, so it follows the text
- * colour and needs no dark variant.
+ * Default brand wordmark SVG for Oppulence Sign. Drawn in `currentColor`, so it
+ * follows the active theme text colour without requiring a separate dark variant.
  */
 export const BrandingLogo = ({ ...props }: LogoProps) => {
   return (
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 601 204" role="img" aria-label="Oppulence Sign" {...props}>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 40" role="img" aria-label="Oppulence Sign" {...props}>
       <g fill="currentColor">
-        <path d="M449 59.2906H479V204H449V59.2906Z" />
-        <path d="M510 3.01478H540V204H510V3.01478Z" />
-        <path d="M571 3.01478H601V204H571V3.01478Z" />
-        <path d="M260 3.01478H290V87.4287H388V3.01478H418V204H388V113.557H290V204H260V3.01478Z" />
-        <path d="M481 17.0837C481 26.5188 473.389 34.1675 464 34.1675C454.611 34.1675 447 26.5188 447 17.0837C447 7.64865 454.611 0 464 0C473.389 0 481 7.64865 481 17.0837Z" />
-        <path d="M190 3H200V191C200 197.627 194.627 203 188 203H0V193C140 189 186 143 190 3Z" />
+        <rect x="2" y="6" width="28" height="28" rx="7" fill="none" stroke="currentColor" strokeWidth="3" />
+        <path
+          d="M10 20L15 25L23 15"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="3"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <text
+          x="40"
+          y="27"
+          fontFamily="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
+          fontSize="21"
+          fontWeight="700"
+          letterSpacing="-0.02em"
+        >
+          Oppulence Sign
+        </text>
       </g>
     </svg>
   );

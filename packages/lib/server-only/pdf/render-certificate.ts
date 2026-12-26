@@ -996,28 +996,12 @@ export async function renderCertificate({
     pages.push(new Uint8Array(buffer));
   }
 
-  // Create an overflow page for any unplaced integrity card or branding block.
-  if (!isIntegrityPlaced || (!hidePoweredBy && !isQrPlaced)) {
-    stage.destroyChildren();
+  const renderOverflowPage = async (nodes: Konva.Group[]) => {
+    stage!.destroyChildren();
     const page = new Konva.Layer();
 
-    let cursorY = pageTopMargin / 2;
-
-    if (!isIntegrityPlaced) {
-      integrityCard.setAttrs({
-        x: margin,
-        y: cursorY,
-      } satisfies Partial<Konva.GroupConfig>);
-      page.add(integrityCard);
-      cursorY += integrityRect.height + brandingTopPadding;
-    }
-
-    if (!hidePoweredBy && !isQrPlaced) {
-      brandingGroup.setAttrs({
-        x: pageWidth - brandingRect.width - margin,
-        y: cursorY,
-      } satisfies Partial<Konva.GroupConfig>);
-      page.add(brandingGroup);
+    for (const node of nodes) {
+      page.add(node);
     }
 
     const overflowFooterText = new Konva.Text({
@@ -1030,13 +1014,55 @@ export async function renderCertificate({
     });
     page.add(overflowFooterText);
 
-    stage.add(page);
+    stage!.add(page);
 
     // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
     const canvas = page.canvas._canvas as unknown as Canvas;
     const buffer = await canvas.toBuffer('pdf');
 
     pages.push(new Uint8Array(buffer));
+  };
+
+  // Create overflow page(s) for any unplaced integrity card or branding block without overlapping footer text.
+  if (!isIntegrityPlaced || (!hidePoweredBy && !isQrPlaced)) {
+    const footerTopY = pageHeight - textXs - 18;
+    const startY = pageTopMargin / 2;
+
+    if (!isIntegrityPlaced && !hidePoweredBy && !isQrPlaced) {
+      const combinedBottom = startY + integrityRect.height + brandingTopPadding + brandingRect.height;
+
+      integrityCard.setAttrs({
+        x: margin,
+        y: startY,
+      } satisfies Partial<Konva.GroupConfig>);
+
+      if (combinedBottom <= footerTopY) {
+        brandingGroup.setAttrs({
+          x: pageWidth - brandingRect.width - margin,
+          y: startY + integrityRect.height + brandingTopPadding,
+        } satisfies Partial<Konva.GroupConfig>);
+        await renderOverflowPage([integrityCard, brandingGroup]);
+      } else {
+        await renderOverflowPage([integrityCard]);
+        brandingGroup.setAttrs({
+          x: pageWidth - brandingRect.width - margin,
+          y: startY,
+        } satisfies Partial<Konva.GroupConfig>);
+        await renderOverflowPage([brandingGroup]);
+      }
+    } else if (!isIntegrityPlaced) {
+      integrityCard.setAttrs({
+        x: margin,
+        y: startY,
+      } satisfies Partial<Konva.GroupConfig>);
+      await renderOverflowPage([integrityCard]);
+    } else if (!hidePoweredBy && !isQrPlaced) {
+      brandingGroup.setAttrs({
+        x: pageWidth - brandingRect.width - margin,
+        y: startY,
+      } satisfies Partial<Konva.GroupConfig>);
+      await renderOverflowPage([brandingGroup]);
+    }
   }
 
   stage.destroy();

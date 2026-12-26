@@ -245,6 +245,9 @@ export const templateRouter = router({
         },
         {
           flattenForm: false,
+          tenant: {
+            teamId,
+          },
         },
       );
 

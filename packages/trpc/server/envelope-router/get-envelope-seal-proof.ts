@@ -1,7 +1,8 @@
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
+import { getEnvelopeWhereInput } from '@documenso/lib/server-only/envelope/get-envelope-by-id';
 import { ZEnvelopeSealProofSchema } from '@documenso/lib/types/seal-proof';
-import { buildTeamWhereQuery } from '@documenso/lib/utils/teams';
 import { prisma } from '@documenso/prisma';
+import { EnvelopeType } from '@prisma/client';
 
 import { authenticatedProcedure } from '../trpc';
 import {
@@ -24,14 +25,18 @@ export const getEnvelopeSealProofRoute = authenticatedProcedure
       },
     });
 
-    const envelope = await prisma.envelope.findFirst({
-      where: {
+    const { envelopeWhereInput } = await getEnvelopeWhereInput({
+      id: {
+        type: 'envelopeId',
         id: envelopeId,
-        team: buildTeamWhereQuery({
-          teamId,
-          userId: user.id,
-        }),
       },
+      type: EnvelopeType.DOCUMENT,
+      userId: user.id,
+      teamId,
+    });
+
+    const envelope = await prisma.envelope.findFirst({
+      where: envelopeWhereInput,
       select: {
         sealProof: {
           select: {
