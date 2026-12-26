@@ -20,8 +20,12 @@ import { BaseJobProvider } from './base';
 
 const QUEUE_NAME = 'documenso-jobs';
 const DLQ_QUEUE_NAME = 'documenso-jobs-dlq';
+const SIEM_QUEUE_NAME = 'documenso-siem';
+const SIEM_DLQ_QUEUE_NAME = 'documenso-siem-dlq';
 
 const DEFAULT_CONCURRENCY = 10;
+const SIEM_CONCURRENCY = 2;
+const SIEM_JOB_PRIORITY = 10;
 const DEFAULT_MAX_RETRIES = 3;
 const DEFAULT_BACKOFF_DELAY = 1000;
 const MAX_DLQ_WAITING_JOBS = 10_000;
@@ -35,7 +39,10 @@ declare global {
 export class BullMQJobProvider extends BaseJobProvider {
   private _queue: Queue;
   private _dlqQueue: Queue;
+  private _siemQueue: Queue;
+  private _siemDlqQueue: Queue;
   private _worker: Worker;
+  private _siemWorker: Worker;
   private _connection: IORedis;
   private _producerConnection: IORedis;
   private _jobDefinitions: Record<string, JobDefinition> = {};
@@ -72,17 +79,39 @@ export class BullMQJobProvider extends BaseJobProvider {
       prefix,
     });
 
+    this._siemQueue = new Queue(SIEM_QUEUE_NAME, {
+      connection: this._producerConnection,
+      prefix,
+    });
+
+    this._siemDlqQueue = new Queue(SIEM_DLQ_QUEUE_NAME, {
+      connection: this._producerConnection,
+      prefix,
+    });
+
     const concurrency = Number(env('NEXT_PRIVATE_BULLMQ_CONCURRENCY')) || DEFAULT_CONCURRENCY;
 
     this._worker = new Worker(
       QUEUE_NAME,
       async (job: Job) => {
-        await this.processJob(job);
+        await this.processJob(job, this._dlqQueue);
       },
       {
         connection: this._connection,
         prefix,
         concurrency,
+      },
+    );
+
+    this._siemWorker = new Worker(
+      SIEM_QUEUE_NAME,
+      async (job: Job) => {
+        await this.processJob(job, this._siemDlqQueue);
+      },
+      {
+        connection: this._connection,
+        prefix,
+        concurrency: SIEM_CONCURRENCY,
       },
     );
 
@@ -92,6 +121,14 @@ export class BullMQJobProvider extends BaseJobProvider {
 
     this._worker.on('error', (error) => {
       console.error('[JOBS]: Worker error', error);
+    });
+
+    this._siemWorker.on('failed', (job, error) => {
+      console.error(`[SIEM-JOBS]: Job ${job?.name ?? 'unknown'} failed`, error);
+    });
+
+    this._siemWorker.on('error', (error) => {
+      console.error('[SIEM-JOBS]: Worker error', error);
     });
 
     console.log(`[JOBS]: BullMQ provider initialized (concurrency: ${concurrency})`);
@@ -212,10 +249,20 @@ export class BullMQJobProvider extends BaseJobProvider {
   public override async close(): Promise<void> {
     // Drain active worker jobs first so in-flight handlers can still enqueue child jobs
     // or write final-attempt DLQ records before queue handles and Redis connections close.
-    await this._worker.close().catch((error) => {
-      console.error('[JOBS]: Error closing BullMQ worker', error);
-    });
-    await Promise.allSettled([this._queue.close(), this._dlqQueue.close()]);
+    await Promise.allSettled([
+      this._worker.close().catch((error) => {
+        console.error('[JOBS]: Error closing BullMQ worker', error);
+      }),
+      this._siemWorker.close().catch((error) => {
+        console.error('[SIEM-JOBS]: Error closing SIEM BullMQ worker', error);
+      }),
+    ]);
+    await Promise.allSettled([
+      this._queue.close(),
+      this._dlqQueue.close(),
+      this._siemQueue.close(),
+      this._siemDlqQueue.close(),
+    ]);
     this._connection.disconnect();
     this._producerConnection.disconnect();
   }
@@ -245,9 +292,11 @@ export class BullMQJobProvider extends BaseJobProvider {
 
         let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
 
+        const targetQueue = job.queue === 'siem' ? this._siemQueue : this._queue;
+
         try {
           await Promise.race([
-            this._queue.add(
+            targetQueue.add(
               job.id,
               {
                 name: options.name,
@@ -256,6 +305,7 @@ export class BullMQJobProvider extends BaseJobProvider {
               },
               {
                 jobId: options.id,
+                ...(job.queue === 'siem' ? { priority: SIEM_JOB_PRIORITY } : {}),
                 attempts: job.retry?.maxAttempts ?? DEFAULT_MAX_RETRIES,
                 backoff: {
                   type: 'exponential',
@@ -325,7 +375,12 @@ export class BullMQJobProvider extends BaseJobProvider {
     const serverAdapter = new HonoAdapter(serveStatic);
 
     createBullBoard({
-      queues: [new BullMQAdapter(this._queue), new BullMQAdapter(this._dlqQueue)],
+      queues: [
+        new BullMQAdapter(this._queue),
+        new BullMQAdapter(this._dlqQueue),
+        new BullMQAdapter(this._siemQueue),
+        new BullMQAdapter(this._siemDlqQueue),
+      ],
       serverAdapter,
       options: { uiBasePath: uiPackagePath },
     });
@@ -339,7 +394,7 @@ export class BullMQJobProvider extends BaseJobProvider {
     return app;
   }
 
-  private async processJob(job: Job) {
+  private async processJob(job: Job, dlqQueue: Queue = this._dlqQueue) {
     const definitionId = job.name;
     const definition = this._jobDefinitions[definitionId];
 
@@ -435,7 +490,7 @@ export class BullMQJobProvider extends BaseJobProvider {
       }
 
       if (isFinalAttempt) {
-        await this._dlqQueue
+        await dlqQueue
           .add(`${definitionId}:dlq`, {
             originalJobId: job.id,
             backgroundJobId,
@@ -446,10 +501,10 @@ export class BullMQJobProvider extends BaseJobProvider {
             error: error instanceof Error ? error.message : String(error),
           })
           .then(async () => {
-            const waitingCount = await this._dlqQueue.getWaitingCount();
+            const waitingCount = await dlqQueue.getWaitingCount();
             if (waitingCount > MAX_DLQ_WAITING_JOBS) {
               // Grace 0 trims excess waiting entries immediately even during short bursts.
-              await this._dlqQueue.clean(0, waitingCount - MAX_DLQ_WAITING_JOBS, 'wait');
+              await dlqQueue.clean(0, waitingCount - MAX_DLQ_WAITING_JOBS, 'wait');
             }
           })
           .catch(() => null);

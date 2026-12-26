@@ -34,6 +34,11 @@ export type JobDefinition<Name extends string = string, Schema = any> = {
   enabled?: boolean;
   optimizeParallelism?: boolean;
   /**
+   * Queue lane for BullMQ routing. `'siem'` routes to the dedicated low-priority
+   * `documenso-siem` queue + DLQ so SIEM outages never block signing operations.
+   */
+  queue?: 'default' | 'siem';
+  /**
    * Optional per-job retry policy (used by BullMQ provider).
    */
   retry?: {
