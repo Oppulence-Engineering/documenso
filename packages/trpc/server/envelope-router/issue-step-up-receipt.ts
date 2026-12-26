@@ -8,12 +8,13 @@ import {
 } from '@documenso/lib/server-only/auth/step-up-assertion';
 import { assertRecipientTokenAccess } from '@documenso/lib/server-only/document/assert-recipient-token-access';
 import { isRecipientAuthorized } from '@documenso/lib/server-only/document/is-recipient-authorized';
+import { recordRecipientAttestation } from '@documenso/lib/server-only/organisation/recipient-attestations';
 import { assertRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limit-middleware';
 import { issueStepUpReceiptRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limits';
 import { DocumentAuth } from '@documenso/lib/types/document-auth';
 import { createDocumentAuthOptions } from '@documenso/lib/utils/document-auth';
 import { prisma } from '@documenso/prisma';
-import { DocumentStatus, EnvelopeType, Prisma, SigningStatus } from '@prisma/client';
+import { DocumentStatus, EnvelopeType, Prisma, RecipientAttestationType, SigningStatus } from '@prisma/client';
 
 import { authenticatedProcedure } from '../trpc';
 import { ZIssueStepUpReceiptRequestSchema, ZIssueStepUpReceiptResponseSchema } from './issue-step-up-receipt.types';
@@ -68,6 +69,15 @@ export const issueStepUpReceiptRoute = authenticatedProcedure
         email: true,
         envelopeId: true,
         authOptions: true,
+        envelope: {
+          select: {
+            team: {
+              select: {
+                organisationId: true,
+              },
+            },
+          },
+        },
       },
     });
 
@@ -182,6 +192,15 @@ export const issueStepUpReceiptRoute = authenticatedProcedure
       envelopeId: recipient.envelopeId,
       recipientId: recipient.id,
       method: input.method,
+    });
+
+    await recordRecipientAttestation({
+      organisationId: recipient.envelope.team.organisationId,
+      envelopeId: recipient.envelopeId,
+      recipientEmail: recipient.email,
+      attestationType: RecipientAttestationType.STEP_UP_AUTH,
+      provider: input.method,
+      expiresAt: new Date(Date.now() + STEP_UP_MAX_AGE_SECONDS * 1000),
     });
 
     return {

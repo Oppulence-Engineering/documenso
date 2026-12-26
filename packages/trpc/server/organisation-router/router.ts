@@ -23,6 +23,7 @@ import { getOrganisationQuotaFlagsRoute } from './get-organisation-quota-flags';
 import { getOrganisationSessionRoute } from './get-organisation-session';
 import { getOrganisationsRoute } from './get-organisations';
 import { leaveOrganisationRoute } from './leave-organisation';
+import { listOrganisationRecipientAttestationsRoute } from './list-recipient-attestations';
 import { revokeOrganisationEncryptionKeyRoute, setOrganisationEncryptionKeyRoute } from './manage-encryption-key';
 import { upsertOrganisationRetentionPolicyRoute } from './manage-retention-policy';
 import {
@@ -88,6 +89,9 @@ export const organisationRouter = router({
     create: createOrganisationSiemSubscriptionRoute,
     find: findOrganisationSiemSubscriptionsRoute,
     delete: deleteOrganisationSiemSubscriptionRoute,
+  },
+  verifications: {
+    list: listOrganisationRecipientAttestationsRoute,
   },
   internal: {
     getOrganisationSession: getOrganisationSessionRoute,
