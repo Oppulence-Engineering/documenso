@@ -3,7 +3,7 @@
 // Do not edit manually; re-run `npx tsx scripts/generate-sdk-openapi.mjs`.
 
 export const DOCUMENSO_OPENAPI_VERSION = '3.0.3' as const;
-export const DOCUMENSO_OPENAPI_PATH_COUNT = 171 as const;
+export const DOCUMENSO_OPENAPI_PATH_COUNT = 186 as const;
 
 export type DocumensoOperationDescriptor = {
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -386,6 +386,24 @@ export const DOCUMENSO_OPENAPI_OPERATIONS: readonly DocumensoOperationDescriptor
     summary: 'Download envelope certificate PDF',
   },
   {
+    method: 'GET',
+    path: '/envelope/{envelopeId}/engagement',
+    contentType: 'application/json',
+    summary: 'Get envelope engagement & buyer-intent telemetry',
+  },
+  {
+    method: 'GET',
+    path: '/envelope/{envelopeId}/evidence-bundle',
+    contentType: 'application/json',
+    summary: 'Export cryptographic evidence bundle ZIP for an envelope',
+  },
+  {
+    method: 'POST',
+    path: '/envelope/{envelopeId}/item/{envelopeItemId}/replace',
+    contentType: 'application/json',
+    summary: 'Compile and replace an envelope item PDF in-place',
+  },
+  {
     method: 'POST',
     path: '/envelope/{envelopeId}/legal-hold',
     contentType: 'application/json',
@@ -408,6 +426,18 @@ export const DOCUMENSO_OPENAPI_OPERATIONS: readonly DocumensoOperationDescriptor
     path: '/envelope/{envelopeId}/revision-comments',
     contentType: 'application/json',
     summary: 'List inline revision comments for an envelope',
+  },
+  {
+    method: 'POST',
+    path: '/envelope/{envelopeId}/revision-comments/resolve',
+    contentType: 'application/json',
+    summary: 'Resolve, reject, or reopen inline revision comments',
+  },
+  {
+    method: 'POST',
+    path: '/envelope/{envelopeId}/schedule',
+    contentType: 'application/json',
+    summary: 'Configure scheduled send time, hard expiration, and reminder ladder',
   },
   {
     method: 'GET',
@@ -438,6 +468,18 @@ export const DOCUMENSO_OPENAPI_OPERATIONS: readonly DocumensoOperationDescriptor
     path: '/envelope/{envelopeId}/structured-values',
     contentType: 'application/json',
     summary: 'Get normalized structured field values for an envelope',
+  },
+  {
+    method: 'GET',
+    path: '/envelope/{envelopeId}/versions',
+    contentType: 'application/json',
+    summary: 'List versioned redline snapshots for an envelope',
+  },
+  {
+    method: 'GET',
+    path: '/envelope/{envelopeId}/versions/diff',
+    contentType: 'application/json',
+    summary: 'Compare two envelope item versions and linked comment resolutions',
   },
   {
     method: 'GET',
@@ -489,6 +531,12 @@ export const DOCUMENSO_OPENAPI_OPERATIONS: readonly DocumensoOperationDescriptor
   },
   {
     method: 'POST',
+    path: '/envelope/compile',
+    contentType: 'application/json',
+    summary: 'Compile Typst, HTML, DOCX, or PDF sources into an envelope',
+  },
+  {
+    method: 'POST',
     path: '/envelope/create',
     contentType: 'multipart/form-data',
     summary: 'Create envelope',
@@ -510,6 +558,12 @@ export const DOCUMENSO_OPENAPI_OPERATIONS: readonly DocumensoOperationDescriptor
     path: '/envelope/duplicate',
     contentType: 'application/json',
     summary: 'Duplicate envelope',
+  },
+  {
+    method: 'POST',
+    path: '/envelope/engagement/record',
+    contentType: 'application/json',
+    summary: 'Record page-level engagement telemetry',
   },
   {
     method: 'GET',
@@ -588,6 +642,18 @@ export const DOCUMENSO_OPENAPI_OPERATIONS: readonly DocumensoOperationDescriptor
     path: '/envelope/recipient/delete',
     contentType: 'application/json',
     summary: 'Delete envelope recipient',
+  },
+  {
+    method: 'POST',
+    path: '/envelope/recipient/reassign',
+    contentType: 'application/json',
+    summary: 'Reassign an unsigned recipient under envelope delegation policy',
+  },
+  {
+    method: 'POST',
+    path: '/envelope/recipient/step-up',
+    contentType: 'application/json',
+    summary: 'Issue a fresh <=5m OIDC/MFA/Passkey step-up assertion receipt',
   },
   {
     method: 'POST',
@@ -744,6 +810,12 @@ export const DOCUMENSO_OPENAPI_OPERATIONS: readonly DocumensoOperationDescriptor
     path: '/organisation/{organisationId}/update',
     contentType: 'application/json',
     summary: 'Update organisation',
+  },
+  {
+    method: 'GET',
+    path: '/organisation/{organisationId}/verifications',
+    contentType: 'application/json',
+    summary: 'List org-scoped reusable recipient verification attestations',
   },
   {
     method: 'GET',
@@ -1050,6 +1122,24 @@ export const DOCUMENSO_OPENAPI_OPERATIONS: readonly DocumensoOperationDescriptor
     path: '/verify/{sha256}',
     contentType: 'application/json',
     summary: 'Verify sealed PDF SHA-256 digest',
+  },
+  {
+    method: 'GET',
+    path: '/webhook/dlq',
+    contentType: 'application/json',
+    summary: 'List dead-letter webhook calls for the active team',
+  },
+  {
+    method: 'POST',
+    path: '/webhook/dlq/{webhookCallId}/replay',
+    contentType: 'application/json',
+    summary: 'Replay a dead-letter webhook call for the active team',
+  },
+  {
+    method: 'POST',
+    path: '/webhook/field-validate/dry-run',
+    contentType: 'application/json',
+    summary: 'Dry-run a field.validate deal-desk webhook',
   },
 ] as const;
 

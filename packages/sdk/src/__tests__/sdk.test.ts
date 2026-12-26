@@ -1,4 +1,4 @@
-import { createHmac, randomBytes } from 'node:crypto';
+import { createHmac, hkdfSync, randomBytes } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -14,6 +14,7 @@ import {
   normalizeEmbedHostOrigin,
   parseEmbedParentMessage,
 } from '../embed-protocol';
+import { verifyCompletionHandoffToken } from '../handoff';
 import { CONTRACT_TEMPLATE_IDS, extractContractStructuredData, renderContractTemplate } from '../templates';
 import {
   createDocumensoWebhookConsumer,
@@ -818,5 +819,214 @@ describe('4. Typst contract template library & structured-values extractor', () 
     expect(extractedProposal.purchaseOrderNumber).toBe('PO-90812');
     expect(extractedProposal.billingContactEmail).toBe('ap@acme.test');
     expect(extractedProposal.prospectSignedAt).toBe('2026-12-26T12:15:00.000Z');
+  });
+});
+
+describe('5. Wave 5-6 SDK helpers, webhooks & completion handoff verification', () => {
+  it('exposes all Wave 5-6 OpenAPI v2 endpoints and routes Wave 5-6 webhooks', async () => {
+    expect(DOCUMENSO_OPENAPI_PATH_COUNT).toBeGreaterThanOrEqual(186);
+
+    const requiredPaths = [
+      '/envelope/compile',
+      '/envelope/{envelopeId}/item/{envelopeItemId}/replace',
+      '/envelope/recipient/step-up',
+      '/envelope/{envelopeId}/evidence-bundle',
+      '/envelope/engagement/record',
+      '/envelope/{envelopeId}/engagement',
+      '/envelope/{envelopeId}/versions',
+      '/envelope/{envelopeId}/versions/diff',
+      '/envelope/{envelopeId}/revision-comments/resolve',
+      '/envelope/recipient/reassign',
+      '/envelope/{envelopeId}/schedule',
+      '/organisation/{organisationId}/verifications',
+      '/webhook/dlq',
+      '/webhook/dlq/{webhookCallId}/replay',
+      '/webhook/field-validate/dry-run',
+    ];
+
+    for (const requiredPath of requiredPaths) {
+      expect(DOCUMENSO_OPENAPI_OPERATIONS.some((op) => op.path === requiredPath)).toBe(true);
+    }
+
+    const handled: string[] = [];
+    const consumer = createDocumensoWebhookConsumer({
+      secret: TEST_SECRET,
+      handlers: {
+        onEnvelopeActivity: (d) => {
+          handled.push(`activity:${d.eventType}:${d.page}`);
+        },
+        onRecipientReassigned: (d) => {
+          handled.push(`reassigned:${d.previousEmail}->${d.newEmail}`);
+        },
+        onEnvelopeExpired: (d) => {
+          handled.push(`expired:${d.envelopeId}`);
+        },
+        onDeliveryDispatch: (d) => {
+          handled.push(`dispatch:${d.deliveryKind}:${d.recipientEmail}`);
+        },
+      },
+    });
+
+    const now = 1_760_000_000;
+    const waveEvents = [
+      {
+        id: 'msg_act_1',
+        body: {
+          id: 'evt_act_1',
+          type: 'envelope.activity',
+          timestamp: '2026-12-26T12:00:00.000Z',
+          data: {
+            envelopeId: 'env_1',
+            recipientId: 1,
+            eventType: 'PAGE_VIEWED',
+            page: 3,
+            dwellMs: 25_000,
+            deviceCategory: 'desktop',
+            sessionHash: '0123456789abcdef',
+            occurredAt: '2026-12-26T12:00:00.000Z',
+          },
+        },
+      },
+      {
+        id: 'msg_reas_1',
+        body: {
+          id: 'evt_reas_1',
+          type: 'recipient.reassigned',
+          timestamp: '2026-12-26T12:01:00.000Z',
+          data: {
+            envelopeId: 'env_1',
+            recipientId: 1,
+            previousEmail: 'old@acme.com',
+            previousName: 'Old Signer',
+            newEmail: 'new@acme.com',
+            newName: 'New Signer',
+            reason: 'CFO signs over $50k',
+            policy: 'SAME_EMAIL_DOMAIN',
+            initiatedBy: 'RECIPIENT',
+            reassignedAt: '2026-12-26T12:01:00.000Z',
+          },
+        },
+      },
+      {
+        id: 'msg_exp_1',
+        body: {
+          id: 'evt_exp_1',
+          type: 'envelope.expired',
+          timestamp: '2026-12-26T12:02:00.000Z',
+          data: {
+            envelopeId: 'env_1',
+            externalId: 'deal_9',
+            title: 'Q4 Order Form',
+            expiresAt: '2026-12-26T12:00:00.000Z',
+            expiredAt: '2026-12-26T12:02:00.000Z',
+          },
+        },
+      },
+      {
+        id: 'msg_disp_1',
+        body: {
+          id: 'evt_disp_1',
+          type: 'delivery.dispatch',
+          timestamp: '2026-12-26T12:03:00.000Z',
+          data: {
+            envelopeId: 'env_1',
+            externalId: 'deal_9',
+            title: 'Q4 Order Form',
+            recipientId: 1,
+            recipientEmail: 'buyer@acme.com',
+            recipientName: 'Buyer',
+            recipientRole: 'SIGNER',
+            deliveryKind: 'INVITE',
+            signingUrl: 'https://sign.oppulence.ai/sign/tok_123',
+            token: 'tok_123',
+            expiresAt: null,
+            locale: 'en',
+            metadata: null,
+          },
+        },
+      },
+    ];
+
+    for (const evt of waveEvents) {
+      const rawBody = JSON.stringify(evt.body);
+      const res = await consumer.handle({
+        headers: signStandardWebhookPayload({
+          secret: TEST_SECRET,
+          id: evt.id,
+          timestamp: now,
+          rawBody,
+        }),
+        rawBody,
+        nowSeconds: now,
+      });
+      expect(res.status).toBe(200);
+    }
+
+    expect(handled).toEqual([
+      'activity:PAGE_VIEWED:3',
+      'reassigned:old@acme.com->new@acme.com',
+      'expired:env_1',
+      'dispatch:INVITE:buyer@acme.com',
+    ]);
+  });
+
+  it('verifies HKDF/HMAC-SHA256 completion handoff tokens and rejects tampered or expired tokens', () => {
+    const sharedSecret = 'super-secret-handoff-key-32-bytes!!';
+    const key = Buffer.from(
+      hkdfSync(
+        'sha256',
+        Buffer.from(sharedSecret, 'utf8'),
+        'documenso-completion-handoff-salt-v1',
+        'documenso:completion-handoff:v1',
+        32,
+      ),
+    );
+
+    const payload = {
+      envelopeId: 'env_pay_1',
+      recipientId: 7,
+      externalId: 'deal_pay_1',
+      netTotalMinor: 125_000,
+      depositMinor: 25_000,
+      currency: 'USD',
+      structuredValuesSha256: 'a'.repeat(64),
+      issuedAt: 1_760_000_000,
+      expiresAt: 1_760_000_900,
+    };
+
+    const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+    const signingInput = `v1.${payloadB64}`;
+    const sig = createHmac('sha256', key).update(signingInput, 'utf8').digest('base64url');
+    const token = `${signingInput}.${sig}`;
+
+    const verified = verifyCompletionHandoffToken({
+      token,
+      secret: sharedSecret,
+      nowSeconds: 1_760_000_100,
+    });
+    expect(verified).toEqual({
+      valid: true,
+      payload,
+    });
+
+    const expired = verifyCompletionHandoffToken({
+      token,
+      secret: sharedSecret,
+      nowSeconds: 1_760_001_000,
+    });
+    expect(expired).toEqual({
+      valid: false,
+      reason: 'expired',
+    });
+
+    const tampered = verifyCompletionHandoffToken({
+      token: `${signingInput}.tampered_sig`,
+      secret: sharedSecret,
+      nowSeconds: 1_760_000_100,
+    });
+    expect(tampered).toEqual({
+      valid: false,
+      reason: 'signature_mismatch',
+    });
   });
 });

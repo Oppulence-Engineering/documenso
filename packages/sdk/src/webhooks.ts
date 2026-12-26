@@ -266,6 +266,62 @@ export const ZSiemAuditEventDataSchema = z.object({
 
 export type SiemAuditEventData = z.infer<typeof ZSiemAuditEventDataSchema>;
 
+export const ZEnvelopeActivityDataSchema = z.object({
+  envelopeId: z.string(),
+  recipientId: z.number().int().nullable(),
+  eventType: z.enum(['OPENED', 'PAGE_VIEWED', 'DOWNLOADED', 'PRINTED']),
+  page: z.number().int().nullable(),
+  dwellMs: z.number().int().nullable(),
+  deviceCategory: z.string().nullable(),
+  sessionHash: z.string().nullable(),
+  occurredAt: z.string(),
+});
+
+export type EnvelopeActivityData = z.infer<typeof ZEnvelopeActivityDataSchema>;
+
+export const ZRecipientReassignedDataSchema = z.object({
+  envelopeId: z.string(),
+  recipientId: z.number().int(),
+  previousEmail: z.string(),
+  previousName: z.string(),
+  newEmail: z.string(),
+  newName: z.string(),
+  reason: z.string().nullable(),
+  policy: z.string(),
+  initiatedBy: z.enum(['RECIPIENT', 'TEAM_MEMBER']),
+  reassignedAt: z.string(),
+});
+
+export type RecipientReassignedData = z.infer<typeof ZRecipientReassignedDataSchema>;
+
+export const ZEnvelopeExpiredDataSchema = z.object({
+  envelopeId: z.string(),
+  externalId: z.string().nullable(),
+  title: z.string(),
+  expiresAt: z.string(),
+  expiredAt: z.string(),
+});
+
+export type EnvelopeExpiredData = z.infer<typeof ZEnvelopeExpiredDataSchema>;
+
+export const ZDeliveryDispatchDataSchema = z.object({
+  envelopeId: z.string(),
+  externalId: z.string().nullable(),
+  title: z.string(),
+  recipientId: z.number().int(),
+  recipientEmail: z.string(),
+  recipientName: z.string(),
+  recipientRole: z.string(),
+  deliveryKind: z.enum(['INVITE', 'REMINDER', 'REASSIGNED']),
+  signingUrl: z.string(),
+  token: z.string(),
+  expiresAt: z.string().nullable(),
+  locale: z.string(),
+  metadata: z.record(z.string(), z.unknown()).nullable(),
+});
+
+export type DeliveryDispatchData = z.infer<typeof ZDeliveryDispatchDataSchema>;
+
 export type BiometricIdvStatus = 'PENDING' | 'VERIFIED' | 'FAILED';
 
 export type BiometricIdvEvent = {
@@ -436,6 +492,10 @@ export type DocumensoWebhookHandlers = {
   onOtpDispatch?: (data: OtpDispatchData, ctx: WebhookDeliveryContext) => Promise<void> | void;
   onExternal2faRequested?: (data: External2faRequestedData, ctx: WebhookDeliveryContext) => Promise<void> | void;
   onSiemAuditEvent?: (data: SiemAuditEventData, ctx: WebhookDeliveryContext) => Promise<void> | void;
+  onEnvelopeActivity?: (data: EnvelopeActivityData, ctx: WebhookDeliveryContext) => Promise<void> | void;
+  onRecipientReassigned?: (data: RecipientReassignedData, ctx: WebhookDeliveryContext) => Promise<void> | void;
+  onEnvelopeExpired?: (data: EnvelopeExpiredData, ctx: WebhookDeliveryContext) => Promise<void> | void;
+  onDeliveryDispatch?: (data: DeliveryDispatchData, ctx: WebhookDeliveryContext) => Promise<void> | void;
   onBiometricIdvEvent?: (event: BiometricIdvEvent) => Promise<void> | void;
   onEvent?: (
     event: { id: string; type: string; timestamp: string; data: Record<string, unknown> },
@@ -524,7 +584,8 @@ export const createDocumensoWebhookConsumer = ({
     const isSyncEvent =
       event.type === 'field.validate' ||
       event.type === 'otp.dispatch' ||
-      event.type === 'recipient.external_2fa_requested';
+      event.type === 'recipient.external_2fa_requested' ||
+      event.type === 'delivery.dispatch';
 
     if (!isSyncEvent && idempotencyStore && (await idempotencyStore.hasProcessed(verification.id))) {
       return jsonResult(200, {
@@ -601,6 +662,25 @@ export const createDocumensoWebhookConsumer = ({
       });
     }
 
+    if (event.type === 'delivery.dispatch') {
+      const parsedDispatch = ZDeliveryDispatchDataSchema.safeParse(event.data);
+
+      if (!parsedDispatch.success) {
+        return jsonResult(400, {
+          error: 'Malformed delivery.dispatch payload',
+        });
+      }
+
+      if (handlers.onDeliveryDispatch) {
+        await handlers.onDeliveryDispatch(parsedDispatch.data, ctx);
+      }
+
+      return jsonResult(200, {
+        received: true,
+        eventType: event.type,
+      });
+    }
+
     if (event.type === 'document.completed' || event.type === 'envelope.completed') {
       if (handlers.onEnvelopeCompleted) {
         await handlers.onEnvelopeCompleted(event.data, ctx);
@@ -628,6 +708,42 @@ export const createDocumensoWebhookConsumer = ({
 
       if (handlers.onSiemAuditEvent) {
         await handlers.onSiemAuditEvent(parsedSiem.data, ctx);
+      }
+    } else if (event.type === 'envelope.activity') {
+      const parsedActivity = ZEnvelopeActivityDataSchema.safeParse(event.data);
+
+      if (!parsedActivity.success) {
+        return jsonResult(400, {
+          error: 'Malformed envelope.activity payload',
+        });
+      }
+
+      if (handlers.onEnvelopeActivity) {
+        await handlers.onEnvelopeActivity(parsedActivity.data, ctx);
+      }
+    } else if (event.type === 'recipient.reassigned') {
+      const parsedReassigned = ZRecipientReassignedDataSchema.safeParse(event.data);
+
+      if (!parsedReassigned.success) {
+        return jsonResult(400, {
+          error: 'Malformed recipient.reassigned payload',
+        });
+      }
+
+      if (handlers.onRecipientReassigned) {
+        await handlers.onRecipientReassigned(parsedReassigned.data, ctx);
+      }
+    } else if (event.type === 'envelope.expired') {
+      const parsedExpired = ZEnvelopeExpiredDataSchema.safeParse(event.data);
+
+      if (!parsedExpired.success) {
+        return jsonResult(400, {
+          error: 'Malformed envelope.expired payload',
+        });
+      }
+
+      if (handlers.onEnvelopeExpired) {
+        await handlers.onEnvelopeExpired(parsedExpired.data, ctx);
       }
     }
 
