@@ -172,7 +172,14 @@ by a Google Cloud HSM asymmetric key and configure:
 | `NEXT_PRIVATE_SIGNING_GCLOUD_HSM_KEY_PATH` | Full Cloud KMS cryptoKeyVersion resource path. |
 | `NEXT_PRIVATE_SIGNING_GCLOUD_HSM_CERT_CHAIN_CONTENTS` | Base64-encoded PEM certificate chain (preferred; or use `NEXT_PRIVATE_SIGNING_GCLOUD_HSM_CERT_CHAIN_FILE_PATH`, `NEXT_PRIVATE_SIGNING_GCLOUD_HSM_PUBLIC_CRT_FILE_CONTENTS`, `NEXT_PRIVATE_SIGNING_GCLOUD_HSM_PUBLIC_CRT_FILE_PATH`, or `NEXT_PRIVATE_SIGNING_GCLOUD_HSM_SECRET_MANAGER_CERT_PATH`). |
 | `GOOGLE_APPLICATION_CREDENTIALS` | Path to GCP service-account JSON key (optional: pair with base64 `NEXT_PRIVATE_SIGNING_GCLOUD_APPLICATION_CREDENTIALS_CONTENTS` for container/serverless envs). |
-| `NEXT_PRIVATE_SIGNING_TIMESTAMP_AUTHORITY` | Optional RFC 3161 Timestamp Authority URL for long-term trusted timestamps. |
+| `NEXT_PRIVATE_SIGNING_TIMESTAMP_AUTHORITY` | Comma-separated RFC 3161 Timestamp Authority URLs for PAdES-B-LTA archival timestamps (fail-closed in production unless `NEXT_PRIVATE_SIGNING_ALLOW_NO_TSA="true"`). |
+
+### Production Background Jobs, Storage & Email Defaults
+
+- **Durable Jobs (`bullmq`):** Set `NEXT_PRIVATE_JOBS_PROVIDER=bullmq` with Valkey/Redis (`--maxmemory-policy noeviction`) so PDF sealing and Standard Webhooks V2 deliveries survive restarts and retry over 24 hours into the DLQ. In `docker/production/compose.yml`, enable the bundled services via `docker compose -f docker/production/compose.yml --profile full up -d` (or `--profile bullmq` / `--profile gotenberg` individually).
+- **Cloudflare R2 12-Month Hot-Tier Lifecycle:** All uploaded and sealed PDFs are written under tenant-isolated `org_<organisationId>/team_<teamId>/` object keys. Configure your R2 bucket lifecycle rule to retain objects in Standard (hot) storage for at least **365 days** before transitioning to Infrequent Access or cold archival, avoiding early-retrieval fees on active signing and audit downloads.
+- **AWS SESv2 `NONE` Opt-Out (July 2026 Essentials Default):** When relaying transactional signing emails through AWS SESv2 SMTP, explicitly opt out of the paid Essentials / Virtual Deliverability Manager default (`VdmEnabled=DISABLED` / tier `NONE` on account and configuration sets) so per-message billing stays at base SES rates instead of the `$0.16/1K` Essentials add-on.
+- **Hardened Gotenberg Sidecar:** The production Compose `gotenberg` profile runs with `--api-enable-basic-auth`, `--libreoffice-deny-private-ips`, `--pdfengines-disable-routes`, `--webhook-disable`, `--api-timeout=60s`, and a `1536M` memory cap.
 
 ## Troubleshooting
 
