@@ -69,6 +69,7 @@ export const ZDocumentAuditLogTypeSchema = z.enum([
   'DOCUMENT_IDV_SESSION_CREATED', // When an external biometric IDV session is initialized for a recipient.
   'DOCUMENT_IDV_VERIFIED', // When an external biometric IDV provider verifies the recipient.
   'DOCUMENT_IDV_FAILED', // When an external biometric IDV session fails or is canceled.
+  'DOCUMENT_ACCESS_POLICY_BLOCKED', // When a request is blocked by CIDR or ISO-3166 country access policy.
 
   // CSC / TSP signing events.
   'DOCUMENT_RECIPIENT_CSC_AUTHENTICATED', // Service-scope OAuth complete; CSC credential persisted.
@@ -1009,6 +1010,16 @@ export const ZDocumentAuditLogEventDocumentIdvFailedSchema = z.object({
   }),
 });
 
+export const ZDocumentAuditLogEventDocumentAccessPolicyBlockedSchema = z.object({
+  type: z.literal(DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_ACCESS_POLICY_BLOCKED),
+  data: z.object({
+    scope: z.enum(['ORGANISATION', 'ENVELOPE']),
+    reason: z.string(),
+    countryCode: z.string().nullable(),
+    recipientId: z.number().nullable(),
+  }),
+});
+
 export const ZDocumentAuditLogBaseSchema = z.object({
   id: z.string(),
   createdAt: z.date(),
@@ -1072,6 +1083,7 @@ export const ZDocumentAuditLogSchema = ZDocumentAuditLogBaseSchema.and(
     ZDocumentAuditLogEventDocumentIdvSessionCreatedSchema,
     ZDocumentAuditLogEventDocumentIdvVerifiedSchema,
     ZDocumentAuditLogEventDocumentIdvFailedSchema,
+    ZDocumentAuditLogEventDocumentAccessPolicyBlockedSchema,
     ZDocumentAuditLogEventDocumentRecipientCscAuthenticatedSchema,
     ZDocumentAuditLogEventDocumentRecipientCscAuthenticationFailedSchema,
     ZDocumentAuditLogEventDocumentRecipientCscSignRequestedSchema,

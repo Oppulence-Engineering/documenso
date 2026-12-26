@@ -853,6 +853,11 @@ export const formatDocumentAuditLogAction = (i18n: I18n, auditLog: TDocumentAudi
       you: msg`Your identity verification failed (${data.provider})`,
       user: msg`${user}'s identity verification failed (${data.provider})`,
     }))
+    .with({ type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_ACCESS_POLICY_BLOCKED }, ({ data }) => ({
+      anonymous: msg`Access blocked by network/geographic policy (${data.reason})`,
+      you: msg`Access blocked by network/geographic policy (${data.reason})`,
+      user: msg`Access blocked for ${user} by network/geographic policy (${data.reason})`,
+    }))
     .exhaustive();
 
   let selectedDescription = description.anonymous;

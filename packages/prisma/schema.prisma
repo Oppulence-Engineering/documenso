@@ -536,6 +536,7 @@ model Envelope {
   requireFreshStepUp     Boolean            @default(false)
   accessPinHash          String?
   requireIdv             Boolean            @default(false)
+  accessPolicyJson       Json? /// [AccessPolicy]
   visibility             DocumentVisibility @default(EVERYONE)
 
   // Template specific fields.
@@ -561,6 +562,7 @@ model Envelope {
   envelopeAttachments EnvelopeAttachment[]
   signerAttachments   EnvelopeSignerAttachment[]
   revisionComments    EnvelopeRevisionComment[]
+  dek                 EnvelopeDek?
   outgoingRelations   EnvelopeRelation[]   @relation("EnvelopeRelationSource")
   incomingRelations   EnvelopeRelation[]   @relation("EnvelopeRelationTarget")
 
@@ -575,6 +577,41 @@ model Envelope {
   @@index([metadata], map: "Envelope_metadata_gin_idx", type: Gin)
   @@index([supersededByEnvelopeId])
   @@index([validationWebhookId])
+}
+
+enum EncryptionKeyStatus {
+  ACTIVE
+  REVOKED
+}
+
+model OrganisationEncryptionKey {
+  id             String              @id @default(cuid())
+  organisationId String              @unique
+  kmsKeyArn      String
+  kmsRegion      String
+  status         EncryptionKeyStatus @default(ACTIVE)
+  revokedAt      DateTime?
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @default(now()) @updatedAt
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+}
+
+model EnvelopeDek {
+  id               String    @id @default(cuid())
+  envelopeId       String    @unique
+  organisationId   String
+  kmsKeyArn        String
+  wrappedDekBase64 String
+  algorithm        String    @default("AES-256-GCM")
+  keyVersion       Int       @default(1)
+  destroyedAt      DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @default(now()) @updatedAt
+
+  envelope Envelope @relation(fields: [envelopeId], references: [id], onDelete: Cascade)
+
+  @@index([organisationId])
 }
 
 enum IdvVerificationStatus {
@@ -1121,6 +1158,8 @@ model Organisation {
   organisationAuthenticationPortalId String                           @unique
   organisationAuthenticationPortal   OrganisationAuthenticationPortal @relation(fields: [organisationAuthenticationPortalId], references: [id])
 
+  encryptionKey OrganisationEncryptionKey?
+
   @@index([name])
   @@index([ownerUserId])
 }
@@ -1227,7 +1266,7 @@ enum OrganisationMemberInviteStatus {
   DECLINED
 }
 
-/// @zod.import(["import { ZDocumentEmailSettingsSchema } from '@documenso/lib/types/document-email';", "import { ZDefaultRecipientsSchema } from '@documenso/lib/types/default-recipients';", "import { ZEnvelopeExpirationPeriod as ZEnvelopeExpirationPeriodSchema } from '@documenso/lib/constants/envelope-expiration';", "import { ZEnvelopeReminderSettings as ZEnvelopeReminderSettingsSchema } from '@documenso/lib/constants/envelope-reminder';", "import { ZCssVarsSchema } from '@documenso/lib/types/css-vars';"])
+/// @zod.import(["import { ZDocumentEmailSettingsSchema } from '@documenso/lib/types/document-email';", "import { ZDefaultRecipientsSchema } from '@documenso/lib/types/default-recipients';", "import { ZEnvelopeExpirationPeriod as ZEnvelopeExpirationPeriodSchema } from '@documenso/lib/constants/envelope-expiration';", "import { ZEnvelopeReminderSettings as ZEnvelopeReminderSettingsSchema } from '@documenso/lib/constants/envelope-reminder';", "import { ZCssVarsSchema } from '@documenso/lib/types/css-vars';", "import { ZAccessPolicySchema } from '@documenso/lib/utils/access-policy';"])
 model OrganisationGlobalSettings {
   id           String        @id
   organisation Organisation?
@@ -1272,6 +1311,9 @@ model OrganisationGlobalSettings {
 
   // Embedded signing security allowlist (strict origins for frame-ancestors CSP & postMessage targetOrigin).
   embedAllowedOrigins String[] @default([])
+
+  // Optional organisation-wide CIDR / ISO-3166 country access policy.
+  accessPolicyJson Json? /// [AccessPolicy] @zod.custom.use(ZAccessPolicySchema)
 }
 
 /// @zod.import(["import { ZDocumentEmailSettingsSchema } from '@documenso/lib/types/document-email';", "import { ZDefaultRecipientsSchema } from '@documenso/lib/types/default-recipients';", "import { ZEnvelopeExpirationPeriod as ZEnvelopeExpirationPeriodSchema } from '@documenso/lib/constants/envelope-expiration';", "import { ZEnvelopeReminderSettings as ZEnvelopeReminderSettingsSchema } from '@documenso/lib/constants/envelope-reminder';", "import { ZCssVarsSchema } from '@documenso/lib/types/css-vars';"])

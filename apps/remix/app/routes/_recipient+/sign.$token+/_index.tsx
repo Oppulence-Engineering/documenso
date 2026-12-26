@@ -7,6 +7,7 @@ import {
   resolveEffectiveAccessPinHash,
   verifyRecipientPinSessionCookie,
 } from '@documenso/lib/server-only/auth/access-pin';
+import { assertEnvelopeAccessPolicy } from '@documenso/lib/server-only/auth/enforce-access-policy';
 import { loadRecipientBrandingByTeamId } from '@documenso/lib/server-only/branding/load-recipient-branding';
 import { getDocumentAndSenderByToken } from '@documenso/lib/server-only/document/get-document-by-token';
 import { verifyRecipientOtpSessionCookie } from '@documenso/lib/server-only/document/recipient-access-otp-session';
@@ -374,6 +375,8 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
     },
     select: {
       id: true,
+      email: true,
+      name: true,
       envelopeId: true,
       signingStatus: true,
       expiresAt: true,
@@ -391,6 +394,20 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
           authOptions: true,
           accessPinHash: true,
           requireIdv: true,
+          accessPolicyJson: true,
+          team: {
+            select: {
+              organisation: {
+                select: {
+                  organisationGlobalSettings: {
+                    select: {
+                      accessPolicyJson: true,
+                    },
+                  },
+                },
+              },
+            },
+          },
         },
       },
     },
@@ -398,6 +415,30 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
 
   if (!foundRecipient) {
     throw new Response('Not Found', { status: 404 });
+  }
+
+  try {
+    const { requestMetadata } = getOptionalLoaderContext();
+
+    await assertEnvelopeAccessPolicy({
+      envelopeId: foundRecipient.envelopeId,
+      orgAccessPolicy: foundRecipient.envelope.team.organisation.organisationGlobalSettings.accessPolicyJson,
+      envelopeAccessPolicy: foundRecipient.envelope.accessPolicyJson,
+      getHeader: (headerName) => loaderArgs.request.headers.get(headerName),
+      remoteAddress: requestMetadata?.ipAddress ?? null,
+      recipient: {
+        id: foundRecipient.id,
+        email: foundRecipient.email,
+        name: foundRecipient.name,
+      },
+    });
+  } catch {
+    throw new Response('Access denied by network or geographic access policy.', {
+      status: 403,
+      headers: {
+        'Cache-Control': 'private, no-store',
+      },
+    });
   }
 
   if (foundRecipient.signingStatus === SigningStatus.SKIPPED_BY_CONDITION) {

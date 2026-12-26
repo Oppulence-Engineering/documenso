@@ -3,6 +3,7 @@ import {
   resolveEffectiveAccessPinHash,
   verifyRecipientPinSessionCookie,
 } from '@documenso/lib/server-only/auth/access-pin';
+import { assertEnvelopeAccessPolicy } from '@documenso/lib/server-only/auth/enforce-access-policy';
 import { verifyRecipientOtpSessionCookie } from '@documenso/lib/server-only/document/recipient-access-otp-session';
 import { isRecipientIdvSatisfied } from '@documenso/lib/server-only/idv/identity-verification-provider';
 import { DocumentAccessAuth } from '@documenso/lib/types/document-auth';
@@ -48,6 +49,7 @@ export const assertTokenFileAccess = async (c: Context<HonoEnv>, token: string):
     select: {
       id: true,
       email: true,
+      name: true,
       envelopeId: true,
       authOptions: true,
       accessPinHash: true,
@@ -59,6 +61,20 @@ export const assertTokenFileAccess = async (c: Context<HonoEnv>, token: string):
           authOptions: true,
           accessPinHash: true,
           requireIdv: true,
+          accessPolicyJson: true,
+          team: {
+            select: {
+              organisation: {
+                select: {
+                  organisationGlobalSettings: {
+                    select: {
+                      accessPolicyJson: true,
+                    },
+                  },
+                },
+              },
+            },
+          },
         },
       },
     },
@@ -68,6 +84,34 @@ export const assertTokenFileAccess = async (c: Context<HonoEnv>, token: string):
     return {
       allowed: true,
       requiresAuth: false,
+    };
+  }
+
+  // Enforce organisation & envelope CIDR / ISO-3166 country access policy (F028 / #23).
+  try {
+    await assertEnvelopeAccessPolicy({
+      envelopeId: recipient.envelopeId,
+      orgAccessPolicy: recipient.envelope.team.organisation.organisationGlobalSettings.accessPolicyJson,
+      envelopeAccessPolicy: recipient.envelope.accessPolicyJson,
+      getHeader: (headerName) => c.req.header(headerName),
+      remoteAddress: c.get('context')?.requestMetadata?.ipAddress ?? null,
+      recipient: {
+        id: recipient.id,
+        email: recipient.email,
+        name: recipient.name,
+      },
+    });
+  } catch {
+    c.header('Cache-Control', 'private, no-store');
+    return {
+      allowed: false,
+      response: c.json(
+        {
+          error: 'Access denied by network or geographic access policy',
+          code: 'ACCESS_POLICY_BLOCKED',
+        },
+        403,
+      ),
     };
   }
 

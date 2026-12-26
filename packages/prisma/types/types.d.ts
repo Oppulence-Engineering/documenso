@@ -17,6 +17,7 @@ import type { TEnvelopeContentMeta } from '@documenso/lib/types/envelope-content
 import type { EnvelopeMetadata as TEnvelopeMetadata } from '@documenso/lib/types/envelope-metadata';
 import type { TFieldMetaNotOptionalSchema } from '@documenso/lib/types/field-meta';
 import type { TClaimFlags } from '@documenso/lib/types/subscription';
+import type { TAccessPolicy } from '@documenso/lib/utils/access-policy';
 import type { TRecipientRoutingCondition } from '@documenso/lib/utils/routing-condition';
 
 /**
@@ -33,6 +34,7 @@ declare global {
 
     type RecipientAuthOptions = TRecipientAuthOptions;
     type RecipientRoutingCondition = TRecipientRoutingCondition;
+    type AccessPolicy = TAccessPolicy;
 
     type FieldMeta = TFieldMetaNotOptionalSchema;
     type EnvelopeContentMeta = TEnvelopeContentMeta;
