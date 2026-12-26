@@ -1,0 +1,140 @@
+import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
+import { buildEvidenceBundleZip } from '@documenso/lib/server-only/envelope/evidence-bundle';
+import { getEnvelopeWhereInput } from '@documenso/lib/server-only/envelope/get-envelope-by-id';
+import { getFileServerSide } from '@documenso/lib/universal/upload/get-file.server';
+import { verifyAuditLogChain } from '@documenso/lib/utils/audit-log-chain';
+import { prisma } from '@documenso/prisma';
+
+import { authenticatedProcedure } from '../trpc';
+import {
+  getEnvelopeEvidenceBundleMeta,
+  ZGetEnvelopeEvidenceBundleRequestSchema,
+  ZGetEnvelopeEvidenceBundleResponseSchema,
+} from './get-envelope-evidence-bundle.types';
+
+export const getEnvelopeEvidenceBundleRoute = authenticatedProcedure
+  .meta(getEnvelopeEvidenceBundleMeta)
+  .input(ZGetEnvelopeEvidenceBundleRequestSchema)
+  .output(ZGetEnvelopeEvidenceBundleResponseSchema)
+  .query(async ({ input, ctx }) => {
+    const { envelopeId, batesPrefix, redactPii } = input;
+    const { teamId, user } = ctx;
+
+    const { envelopeWhereInput } = await getEnvelopeWhereInput({
+      id: {
+        type: 'envelopeId',
+        id: envelopeId,
+      },
+      type: null,
+      userId: user.id,
+      teamId,
+    });
+
+    const envelope = await prisma.envelope.findFirst({
+      where: envelopeWhereInput,
+      include: {
+        envelopeItems: {
+          orderBy: {
+            order: 'asc',
+          },
+          include: {
+            documentData: true,
+          },
+        },
+        sealProof: true,
+      },
+    });
+
+    if (!envelope) {
+      throw new AppError(AppErrorCode.NOT_FOUND, {
+        message: 'Envelope not found',
+        statusCode: 404,
+      });
+    }
+
+    if (envelope.shreddedAt) {
+      throw new AppError(AppErrorCode.FORBIDDEN, {
+        message: 'Envelope has been crypto-shredded; retrieve the shred certificate instead',
+        statusCode: 403,
+      });
+    }
+
+    const documents: Array<{ title: string; bytes: Buffer }> = [];
+
+    for (const item of envelope.envelopeItems) {
+      const fileBytes = await getFileServerSide({
+        type: item.documentData.type,
+        data: item.documentData.data,
+        cmekContext: {
+          teamId: envelope.teamId,
+          envelopeId: envelope.id,
+        },
+      });
+
+      documents.push({
+        title: item.title,
+        bytes: Buffer.from(fileBytes),
+      });
+    }
+
+    const auditLogs = await prisma.documentAuditLog.findMany({
+      where: {
+        envelopeId: envelope.id,
+      },
+      orderBy: [
+        {
+          sequenceNumber: 'asc',
+        },
+        {
+          createdAt: 'asc',
+        },
+        {
+          id: 'asc',
+        },
+      ],
+      select: {
+        id: true,
+        envelopeId: true,
+        sequenceNumber: true,
+        type: true,
+        createdAt: true,
+        data: true,
+        email: true,
+        name: true,
+        ipAddress: true,
+        prevEventSha256: true,
+        eventSha256: true,
+      },
+    });
+
+    const auditChainVerification = verifyAuditLogChain(auditLogs);
+
+    const bundle = buildEvidenceBundleZip({
+      envelope: {
+        id: envelope.id,
+        externalId: envelope.externalId,
+        title: envelope.title,
+        status: envelope.status,
+        completedAt: envelope.completedAt,
+        legalHold: envelope.legalHold,
+        legalHoldReason: envelope.legalHoldReason,
+      },
+      documents,
+      sealProof: (envelope.sealProof?.proofJson as Record<string, unknown> | null) ?? null,
+      auditChainVerification,
+      auditLogs,
+      batesPrefix,
+      redactPii,
+    });
+
+    return {
+      envelopeId: envelope.id,
+      filename: `${envelope.id}-evidence-bundle.zip`,
+      contentType: 'application/zip' as const,
+      zipBase64: bundle.zipBuffer.toString('base64'),
+      zipSha256: bundle.zipSha256,
+      manifestSha256: bundle.manifestSha256,
+      fileCount: bundle.fileCount,
+      batesIndex: bundle.batesIndex,
+    };
+  });

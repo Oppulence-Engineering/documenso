@@ -36,6 +36,7 @@ import { getEditorEnvelopeRoute } from './get-editor-envelope';
 import { getEnvelopeRoute } from './get-envelope';
 import { getEnvelopeBatchRoute } from './get-envelope-batch';
 import { getEnvelopeChangesRoute } from './get-envelope-changes';
+import { getEnvelopeEvidenceBundleRoute } from './get-envelope-evidence-bundle';
 import { getEnvelopeItemsRoute } from './get-envelope-items';
 import { getEnvelopeItemsByTokenRoute } from './get-envelope-items-by-token';
 import { getEnvelopeRelationsRoute } from './get-envelope-relations';
@@ -122,6 +123,9 @@ export const envelopeRouter = router({
   },
   sealProof: {
     get: getEnvelopeSealProofRoute,
+  },
+  evidenceBundle: {
+    get: getEnvelopeEvidenceBundleRoute,
   },
   changes: getEnvelopeChangesRoute,
   structuredValues: {
