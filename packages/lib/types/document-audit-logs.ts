@@ -58,6 +58,8 @@ export const ZDocumentAuditLogTypeSchema = z.enum([
   'DOCUMENT_ACCESS_AUTH_2FA_REQUESTED', // When ACCESS AUTH 2FA is requested.
   'DOCUMENT_ACCESS_AUTH_2FA_VALIDATED', // When ACCESS AUTH 2FA is successfully validated.
   'DOCUMENT_ACCESS_AUTH_2FA_FAILED', // When ACCESS AUTH 2FA validation fails.
+  'SMS_OTP_SENT', // When an SMS OTP is dispatched via otp.dispatch webhook (masked destination only).
+  'SMS_OTP_VERIFIED', // When a recipient successfully verifies an SMS OTP code.
 
   // CSC / TSP signing events.
   'DOCUMENT_RECIPIENT_CSC_AUTHENTICATED', // Service-scope OAuth complete; CSC credential persisted.
@@ -860,6 +862,29 @@ export const ZDocumentAuditLogEventDocumentRecipientCscSignedSchema = z.object({
   }),
 });
 
+export const ZDocumentAuditLogEventSmsOtpSentSchema = z.object({
+  type: z.literal(DOCUMENT_AUDIT_LOG_TYPE.SMS_OTP_SENT),
+  data: z.object({
+    recipientEmail: z.string(),
+    recipientName: z.string(),
+    recipientId: z.number(),
+    channel: z.literal('sms'),
+    destinationMasked: z.string(),
+    fallbackToEmail: z.boolean().optional(),
+  }),
+});
+
+export const ZDocumentAuditLogEventSmsOtpVerifiedSchema = z.object({
+  type: z.literal(DOCUMENT_AUDIT_LOG_TYPE.SMS_OTP_VERIFIED),
+  data: z.object({
+    recipientEmail: z.string(),
+    recipientName: z.string(),
+    recipientId: z.number(),
+    channel: z.literal('sms'),
+    destinationMasked: z.string(),
+  }),
+});
+
 export const ZDocumentAuditLogBaseSchema = z.object({
   id: z.string(),
   createdAt: z.date(),
@@ -899,6 +924,8 @@ export const ZDocumentAuditLogSchema = ZDocumentAuditLogBaseSchema.and(
     ZDocumentAuditLogEventDocumentRecipientRequested2FAEmailSchema,
     ZDocumentAuditLogEventDocumentRecipientValidated2FAEmailSchema,
     ZDocumentAuditLogEventDocumentRecipientFailed2FAEmailSchema,
+    ZDocumentAuditLogEventSmsOtpSentSchema,
+    ZDocumentAuditLogEventSmsOtpVerifiedSchema,
     ZDocumentAuditLogEventDocumentSentSchema,
     ZDocumentAuditLogEventDocumentTitleUpdatedSchema,
     ZDocumentAuditLogEventDocumentExternalIdUpdatedSchema,

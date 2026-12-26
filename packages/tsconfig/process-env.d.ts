@@ -151,6 +151,7 @@ declare namespace NodeJS {
     NEXT_PRIVATE_REDIS_URL?: string;
     NEXT_PRIVATE_REDIS_PREFIX?: string;
     NEXT_PRIVATE_BULLMQ_CONCURRENCY?: string;
+    NEXT_PRIVATE_SMS_OTP_ALLOW_EMAIL_FALLBACK?: string;
 
     /**
      * Inngest environment variables

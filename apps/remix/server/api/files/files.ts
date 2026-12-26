@@ -12,6 +12,7 @@ import {
 import { verifyEmbeddingPresignToken } from '@documenso/lib/server-only/embedding-presign/verify-embedding-presign-token';
 import { assertRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limit-middleware';
 import { verifyAccess2FACodeRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limits';
+import { maskSmsDestination, verifySmsOtpCode } from '@documenso/lib/server-only/sms-otp/sms-otp';
 import { DOCUMENT_AUDIT_LOG_TYPE } from '@documenso/lib/types/document-audit-logs';
 import { DocumentAuth } from '@documenso/lib/types/document-auth';
 import { putNormalizedPdfFileServerSide } from '@documenso/lib/universal/upload/put-file.server';
@@ -279,12 +280,13 @@ export const filesRoute = new Hono<HonoEnv>()
       'json',
       z.object({
         code: z.string().min(1).max(32),
-        method: z.enum(['email', 'authenticator', 'external']).default('email'),
+        method: z.enum(['email', 'authenticator', 'external', 'sms']).default('email'),
+        destinationRef: z.string().max(128).optional(),
       }),
     ),
     async (c) => {
       const { token } = c.req.valid('param');
-      const { code, method } = c.req.valid('json');
+      const { code, method, destinationRef } = c.req.valid('json');
       const { requestMetadata } = c.get('context');
 
       const recipient = await prisma.recipient.findFirst({
@@ -327,7 +329,57 @@ export const filesRoute = new Hono<HonoEnv>()
           isRecipientExpired(recipient));
 
       try {
-        if (method === 'email' && isTerminalExternal2FA) {
+        if (method === 'sms') {
+          const isValidSmsOtp = await verifySmsOtpCode({
+            envelopeId: recipient.envelope.id,
+            recipientId: recipient.id,
+            code,
+            ipAddress: requestMetadata?.ipAddress ?? 'unknown',
+          });
+
+          if (!isValidSmsOtp) {
+            await prisma.documentAuditLog.create({
+              data: createDocumentAuditLogData({
+                type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_ACCESS_AUTH_2FA_FAILED,
+                envelopeId: recipient.envelope.id,
+                user: {
+                  email: recipient.email,
+                  name: recipient.name,
+                },
+                requestMetadata,
+                data: {
+                  recipientId: recipient.id,
+                  recipientName: recipient.name,
+                  recipientEmail: recipient.email,
+                  method: 'external',
+                },
+              }),
+            });
+
+            throw new AppError(AppErrorCode.TWO_FACTOR_AUTH_FAILED, {
+              message: 'Invalid SMS verification code',
+            });
+          }
+
+          await prisma.documentAuditLog.create({
+            data: createDocumentAuditLogData({
+              type: DOCUMENT_AUDIT_LOG_TYPE.SMS_OTP_VERIFIED,
+              envelopeId: recipient.envelope.id,
+              user: {
+                email: recipient.email,
+                name: recipient.name,
+              },
+              requestMetadata,
+              data: {
+                recipientId: recipient.id,
+                recipientName: recipient.name,
+                recipientEmail: recipient.email,
+                channel: 'sms',
+                destinationMasked: maskSmsDestination(destinationRef),
+              },
+            }),
+          });
+        } else if (method === 'email' && isTerminalExternal2FA) {
           assertRateLimit(
             await verifyAccess2FACodeRateLimit.check({
               ip: requestMetadata?.ipAddress ?? 'unknown',

@@ -687,6 +687,16 @@ export const formatDocumentAuditLogAction = (i18n: I18n, auditLog: TDocumentAudi
         user: msg`${user} failed to validate a 2FA token for the document`,
       };
     })
+    .with({ type: DOCUMENT_AUDIT_LOG_TYPE.SMS_OTP_SENT }, ({ data }) => ({
+      anonymous: msg`SMS verification code sent to ${data.destinationMasked}`,
+      you: msg`An SMS verification code was sent to ${data.destinationMasked}`,
+      user: msg`An SMS verification code was sent to ${user} (${data.destinationMasked})`,
+    }))
+    .with({ type: DOCUMENT_AUDIT_LOG_TYPE.SMS_OTP_VERIFIED }, ({ data }) => ({
+      anonymous: msg`Recipient verified SMS code (${data.destinationMasked})`,
+      you: msg`You verified your SMS code (${data.destinationMasked})`,
+      user: msg`${user} verified their SMS code (${data.destinationMasked})`,
+    }))
     .with({ type: DOCUMENT_AUDIT_LOG_TYPE.EMAIL_SENT }, ({ data }) => {
       if (data.isResending) {
         return {

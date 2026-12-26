@@ -37,6 +37,22 @@ export const requestExternal2FACodeRateLimit = createRateLimit({
   window: '15m',
 });
 
+export const requestSmsOtpRateLimit = createRateLimit({
+  action: 'auth.request-sms-otp',
+  failClosed: true,
+  max: 3,
+  globalMax: 20,
+  window: '15m',
+});
+
+export const verifySmsOtpRateLimit = createRateLimit({
+  action: 'recipient.verify-sms-otp',
+  failClosed: true,
+  max: 5,
+  globalMax: 50,
+  window: '15m',
+});
+
 // ---- Auth (Tier 2 - Unauthenticated) ----
 
 export const loginRateLimit = createRateLimit({

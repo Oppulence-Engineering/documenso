@@ -57,6 +57,7 @@ export const WEBHOOK_V2_EVENT_TYPE = {
   TEMPLATE_DELETED: 'template.deleted',
   TEMPLATE_USED: 'template.used',
   ENVELOPE_EMAIL_BOUNCED: 'envelope.email_bounced',
+  OTP_DISPATCH: 'otp.dispatch',
 } as const;
 
 export type TWebhookV2EventType = (typeof WEBHOOK_V2_EVENT_TYPE)[keyof typeof WEBHOOK_V2_EVENT_TYPE];
@@ -89,6 +90,7 @@ export const mapWebhookTriggerEventToV2Type = (event: WebhookTriggerEvents): TWe
  */
 export const WEBHOOK_V2_SINGLE_SUBSCRIBER_EVENT_TYPES: TWebhookV2EventType[] = [
   WEBHOOK_V2_EVENT_TYPE.RECIPIENT_EXTERNAL_2FA_REQUESTED,
+  WEBHOOK_V2_EVENT_TYPE.OTP_DISPATCH,
 ];
 
 export type TWebhookV2EventData = {
@@ -124,6 +126,15 @@ export type TWebhookV2EventData = {
     feedbackId: string | null;
     timestamp: string;
   };
+  [WEBHOOK_V2_EVENT_TYPE.OTP_DISPATCH]: {
+    envelopeId: string;
+    recipientId: number;
+    channel: 'sms';
+    destinationMaskedOrRef: string;
+    code: string;
+    expiresAt: string;
+    locale: string;
+  };
 };
 
 /**
@@ -146,6 +157,7 @@ export const WEBHOOK_V2_REDACTED_FIELDS: Record<TWebhookV2EventType, string[]> =
   [WEBHOOK_V2_EVENT_TYPE.TEMPLATE_DELETED]: [],
   [WEBHOOK_V2_EVENT_TYPE.TEMPLATE_USED]: [],
   [WEBHOOK_V2_EVENT_TYPE.ENVELOPE_EMAIL_BOUNCED]: [],
+  [WEBHOOK_V2_EVENT_TYPE.OTP_DISPATCH]: ['code', 'destinationMaskedOrRef'],
 };
 
 export const isWebhookV2ReplayableEventType = (eventType: string | null | undefined): boolean => {
