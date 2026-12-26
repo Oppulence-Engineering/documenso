@@ -53,6 +53,18 @@ describe('WCAG 2.1 AA deterministic keyboard field reading order', () => {
     expect(isFieldMetaRequired(null, FieldType.SIGNATURE)).toBe(true);
     expect(isFieldMetaRequired(null, FieldType.TEXT)).toBe(false);
     expect(isFieldMetaRequired({ required: true }, FieldType.TEXT)).toBe(true);
-    expect(isFieldMetaRequired({ required: false }, FieldType.SIGNATURE)).toBe(false);
+    expect(isFieldMetaRequired({ required: false }, FieldType.SIGNATURE)).toBe(true);
+
+    // Multi-document envelope items must sort by item order and never merge rows across items.
+    const doc1Field = { id: 10, envelopeItemId: 'item-1', page: 1, positionX: 60, positionY: 20, type: FieldType.NAME };
+    const doc2Field = { id: 11, envelopeItemId: 'item-2', page: 1, positionX: 10, positionY: 20, type: FieldType.NAME };
+    const sortedMulti = sortFieldsInReadingOrder(
+      [doc2Field, doc1Field],
+      [
+        { id: 'item-1', order: 1 },
+        { id: 'item-2', order: 2 },
+      ],
+    );
+    expect(sortedMulti.map((f) => f.id)).toEqual([10, 11]);
   });
 });

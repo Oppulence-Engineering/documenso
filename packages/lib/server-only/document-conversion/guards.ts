@@ -6,7 +6,13 @@ import { DOCUMENT_CONVERSION_MAX_BYTES, DOCUMENT_CONVERSION_MAX_PAGES } from '..
 
 const ALLOWED_NETWORK_SCHEMES = new Set(['http:', 'https:']);
 const SAFE_RASTER_DATA_URI = /^data:image\/(?:png|jpeg|jpg|gif|webp);base64,/i;
-const SCRIPT_TAG_REGEX = /<\s*script\b/i;
+const DISALLOWED_HTML_PATTERNS = [
+  /<\s*script\b/i,
+  /<\s*(?:iframe|object|embed|base)\b/i,
+  /<\s*meta\b[^>]*http-equiv\s*=\s*["']?\s*refresh\b/i,
+  /\bsrcdoc\s*=/i,
+  /\bon[a-z]{2,}\s*=/i,
+];
 
 const BLOCKED_HOSTNAMES = new Set([
   'localhost',
@@ -80,59 +86,140 @@ const isPrivateIpv4 = (ip: string): boolean => {
   return false;
 };
 
-const extractEmbeddedIpv4FromIpv6Tail = (tail: string): string | null => {
-  if (net.isIPv4(tail)) {
-    return tail;
+const expandIpv6Hextets = (rawIp: string): number[] | null => {
+  const normalized = rawIp
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .split('%')[0];
+
+  let working = normalized;
+
+  // Convert trailing dotted-quad IPv4 (e.g. ::ffff:169.254.169.254) into two 16-bit hextets.
+  const lastColon = working.lastIndexOf(':');
+  if (lastColon !== -1 && working.slice(lastColon + 1).includes('.')) {
+    const ipv4Part = working.slice(lastColon + 1);
+    if (!net.isIPv4(ipv4Part)) {
+      return null;
+    }
+
+    const octets = ipv4Part.split('.').map((part) => Number(part));
+    const hi = ((octets[0] << 8) | octets[1]).toString(16);
+    const lo = ((octets[2] << 8) | octets[3]).toString(16);
+    working = `${working.slice(0, lastColon)}:${hi}:${lo}`;
   }
 
-  const hexMatch = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(tail);
-
-  if (!hexMatch) {
+  const doubleColonParts = working.split('::');
+  if (doubleColonParts.length > 2) {
     return null;
   }
 
-  const hi = parseInt(hexMatch[1], 16);
-  const lo = parseInt(hexMatch[2], 16);
+  const left = doubleColonParts[0] ? doubleColonParts[0].split(':') : [];
+  const right = doubleColonParts.length === 2 && doubleColonParts[1] ? doubleColonParts[1].split(':') : [];
 
+  const totalExplicit = left.length + right.length;
+  if (doubleColonParts.length === 1 && totalExplicit !== 8) {
+    return null;
+  }
+
+  if (doubleColonParts.length === 2 && totalExplicit >= 8) {
+    return null;
+  }
+
+  const missingZeros = doubleColonParts.length === 2 ? 8 - totalExplicit : 0;
+  const fullParts = [...left, ...Array.from({ length: missingZeros }, () => '0'), ...right];
+
+  if (fullParts.length !== 8) {
+    return null;
+  }
+
+  const hextets: number[] = [];
+
+  for (const part of fullParts) {
+    if (!/^[0-9a-f]{1,4}$/.test(part)) {
+      return null;
+    }
+    hextets.push(parseInt(part, 16));
+  }
+
+  return hextets;
+};
+
+const ipv4FromTwoHextets = (hi: number, lo: number): string => {
   return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
 };
 
 const isPrivateIpv6 = (rawIp: string): boolean => {
-  const normalized = rawIp.toLowerCase().replace(/^\[|\]$/g, '');
+  const hextets = expandIpv6Hextets(rawIp);
 
-  if (normalized === '::' || normalized === '::1') {
+  if (!hextets) {
     return true;
   }
 
-  // IPv4-mapped (::ffff:0:0/96), IPv4-translated (::ffff:0:0:0/96), NAT64 (64:ff9b::/96),
-  // and deprecated IPv4-compatible (::/96) addresses.
-  const embeddedPrefixes = ['::ffff:0:', '::ffff:', '64:ff9b::', '::'];
+  const [h0, h1, h2, h3, h4, h5, h6, h7] = hextets;
 
-  for (const prefix of embeddedPrefixes) {
-    if (normalized.startsWith(prefix)) {
-      const tail = normalized.slice(prefix.length);
-      const embeddedIpv4 = extractEmbeddedIpv4FromIpv6Tail(tail);
-
-      if (embeddedIpv4) {
-        return isPrivateIpv4(embeddedIpv4);
-      }
-    }
+  // ::/128 (unspecified) and ::1/128 (loopback)
+  if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0 && h6 === 0 && (h7 === 0 || h7 === 1)) {
+    return true;
   }
 
-  // fc00::/7 (Unique Local), fe80::/10 (Link-Local), ff00::/8 (Multicast)
+  // ::/96 (deprecated IPv4-compatible), ::ffff:0:0/96 (IPv4-mapped), ::ffff:0:0:0/96 (IPv4-translated)
   if (
-    normalized.startsWith('fc') ||
-    normalized.startsWith('fd') ||
-    normalized.startsWith('fe8') ||
-    normalized.startsWith('fe9') ||
-    normalized.startsWith('fea') ||
-    normalized.startsWith('feb') ||
-    normalized.startsWith('ff')
+    h0 === 0 &&
+    h1 === 0 &&
+    h2 === 0 &&
+    h3 === 0 &&
+    ((h4 === 0 && (h5 === 0 || h5 === 0xffff)) || (h4 === 0xffff && h5 === 0))
   ) {
+    return isPrivateIpv4(ipv4FromTwoHextets(h6, h7));
+  }
+
+  // 64:ff9b::/96 (well-known NAT64)
+  if (h0 === 0x0064 && h1 === 0xff9b && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0) {
+    return isPrivateIpv4(ipv4FromTwoHextets(h6, h7));
+  }
+
+  // 64:ff9b:1::/48 (RFC 8215 local-use NAT64)
+  if (h0 === 0x0064 && h1 === 0xff9b && h2 === 0x0001) {
+    return true;
+  }
+
+  // 2002::/16 (6to4 embedding IPv4 in h1:h2)
+  if (h0 === 0x2002) {
+    return isPrivateIpv4(ipv4FromTwoHextets(h1, h2));
+  }
+
+  // 100::/64 (RFC 6666 discard-only)
+  if (h0 === 0x0100 && h1 === 0 && h2 === 0 && h3 === 0) {
+    return true;
+  }
+
+  // 2001:db8::/32 (documentation)
+  if (h0 === 0x2001 && h1 === 0x0db8) {
+    return true;
+  }
+
+  // fc00::/7 (Unique Local), fe80::/10 (Link-Local), fec0::/10 (Site-Local), ff00::/8 (Multicast)
+  if ((h0 & 0xfe00) === 0xfc00 || (h0 & 0xffc0) === 0xfe80 || (h0 & 0xffc0) === 0xfec0 || (h0 & 0xff00) === 0xff00) {
     return true;
   }
 
   return false;
+};
+
+const HTML_NAMED_ENTITIES: Record<string, string> = {
+  colon: ':',
+  sol: '/',
+  bsol: '\\',
+  amp: '&',
+  period: '.',
+  tab: '\t',
+  newline: '\n',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  quest: '?',
+  num: '#',
 };
 
 const decodeHtmlAndCssEscapes = (input: string): string => {
@@ -145,14 +232,15 @@ const decodeHtmlAndCssEscapes = (input: string): string => {
       const codePoint = parseInt(dec, 10);
       return Number.isFinite(codePoint) && codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : '';
     })
-    .replace(/&colon;/gi, ':')
-    .replace(/&sol;/gi, '/')
-    .replace(/&amp;/gi, '&');
+    .replace(/&([a-z]+);/gi, (match, name: string) => HTML_NAMED_ENTITIES[name.toLowerCase()] ?? match);
 
-  return htmlDecoded.replace(/\\([0-9a-f]{1,6})\s?/gi, (_, hex) => {
-    const codePoint = parseInt(hex, 16);
-    return Number.isFinite(codePoint) && codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : '';
-  });
+  return htmlDecoded
+    .replace(/\\\r?\n/g, '')
+    .replace(/\\([0-9a-f]{1,6})\s?/gi, (_, hex) => {
+      const codePoint = parseInt(hex, 16);
+      return Number.isFinite(codePoint) && codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : '';
+    })
+    .replace(/\\([^\n\r\f0-9a-f])/gi, '$1');
 };
 
 /**
@@ -160,7 +248,9 @@ const decodeHtmlAndCssEscapes = (input: string): string => {
  * RFC 1918 private networks, loopback, link-local, or non-allowlisted schemes).
  */
 export const isBlockedConversionUrl = (rawUrl: string): boolean => {
-  const trimmed = decodeHtmlAndCssEscapes(rawUrl).trim();
+  const trimmed = decodeHtmlAndCssEscapes(rawUrl)
+    .replace(/[\t\r\n]/g, '')
+    .trim();
 
   if (!trimmed) {
     return false;
@@ -175,8 +265,19 @@ export const isBlockedConversionUrl = (rawUrl: string): boolean => {
     return !SAFE_RASTER_DATA_URI.test(trimmed);
   }
 
-  if (trimmed.startsWith('//')) {
-    return isBlockedConversionUrl(`https:${trimmed}`);
+  // Reject protocol-relative backslash variants (\\host, /\host, \/host) that Chromium normalizes to //.
+  if (/^(?:\/\/|\\\\|\/\\|\\\/)/.test(trimmed)) {
+    return isBlockedConversionUrl(`https://${trimmed.replace(/^[/\\]+/, '')}`);
+  }
+
+  // Reject unresolved HTML entities, backslashes, root-relative filesystem paths, and parent traversals.
+  if (
+    trimmed.includes('\\') ||
+    /&[a-z0-9#]+;/i.test(trimmed) ||
+    trimmed.startsWith('/') ||
+    /(?:^|\/)\.\.(?:\/|$)/.test(trimmed)
+  ) {
+    return true;
   }
 
   let parsed: URL;
@@ -184,8 +285,8 @@ export const isBlockedConversionUrl = (rawUrl: string): boolean => {
   try {
     parsed = new URL(trimmed);
   } catch {
-    // Relative asset URLs like `./logo.png` or `assets/style.css` do not trigger outbound fetches.
-    return false;
+    // Allow only simple relative local asset paths (e.g. `./logo.png` or `assets/style.css`).
+    return !/^(?:\.\/)?[a-zA-Z0-9._-]+(?:\/[a-zA-Z0-9._-]+)*$/.test(trimmed);
   }
 
   // Strict scheme allowlist: block file:, ws:, wss:, view-source:, ftp:, gopher:, javascript:, etc.
@@ -206,7 +307,9 @@ export const isBlockedConversionUrl = (rawUrl: string): boolean => {
     BLOCKED_HOSTNAMES.has(hostname) ||
     hostname.endsWith('.local') ||
     hostname.endsWith('.internal') ||
-    hostname.endsWith('.localhost')
+    hostname.endsWith('.localhost') ||
+    hostname.endsWith('.svc') ||
+    hostname.includes('.svc.')
   ) {
     return true;
   }
@@ -221,8 +324,8 @@ export const isBlockedConversionUrl = (rawUrl: string): boolean => {
     return isPrivateIpv6(hostname);
   }
 
-  // Reject decimal/octal/hex obfuscated IPv4 literals (e.g. http://2130706433 or http://0x7f000001).
-  if (/^(?:0x[0-9a-f]+|0[0-7]+|\d+)$/i.test(hostname)) {
+  // Reject decimal/octal/hex obfuscated IPv4 literals and single-label internal hostnames (e.g. http://gotenberg:3000).
+  if (/^(?:0x[0-9a-f]+|0[0-7]+|\d+)$/i.test(hostname) || !hostname.includes('.')) {
     return true;
   }
 
@@ -233,7 +336,8 @@ const extractCandidateUrlsFromText = (rawContent: string): string[] => {
   const content = decodeHtmlAndCssEscapes(rawContent);
   const candidates = new Set<string>();
 
-  const attributeRegex = /(?:src|href|action|data|poster|cite|xlink:href)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi;
+  const attributeRegex =
+    /(?:src|href|action|data|poster|cite|background|xlink:href)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi;
   for (const match of content.matchAll(attributeRegex)) {
     const value = match[1] ?? match[2] ?? match[3];
     if (value) {
@@ -268,8 +372,16 @@ const extractCandidateUrlsFromText = (rawContent: string): string[] => {
     }
   }
 
-  const cssImportRegex = /@import\s+(?:"([^"]+)"|'([^']+)')/gi;
+  const cssImportRegex = /@import(?:\s|\/\*[\s\S]*?\*\/)+(?:"([^"]+)"|'([^']+)')/gi;
   for (const match of content.matchAll(cssImportRegex)) {
+    const value = match[1] ?? match[2];
+    if (value) {
+      candidates.add(value.trim());
+    }
+  }
+
+  const cssImageSetRegex = /image-set\(\s*(?:"([^"]+)"|'([^']+)')/gi;
+  for (const match of content.matchAll(cssImageSetRegex)) {
     const value = match[1] ?? match[2];
     if (value) {
       candidates.add(value.trim());
@@ -292,10 +404,12 @@ export const assertHtmlNoSsrfReferences = (html: string, textAssets: string[] = 
   const sources = [html, ...textAssets];
 
   for (const source of sources) {
-    if (SCRIPT_TAG_REGEX.test(source)) {
+    const decoded = decodeHtmlAndCssEscapes(source);
+
+    if (DISALLOWED_HTML_PATTERNS.some((pattern) => pattern.test(source) || pattern.test(decoded))) {
       throw new AppError('CONVERSION_SSRF_BLOCKED', {
-        message: 'Disallowed <script> tag detected in HTML-to-PDF conversion payload',
-        userMessage: 'Scripts are not permitted in HTML-to-PDF conversion.',
+        message: 'Disallowed active HTML tag or script event handler detected in HTML-to-PDF payload',
+        userMessage: 'Scripts and active embeds are not permitted in HTML-to-PDF conversion.',
         statusCode: 422,
       });
     }

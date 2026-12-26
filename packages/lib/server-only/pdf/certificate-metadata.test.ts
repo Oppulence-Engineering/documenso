@@ -55,6 +55,22 @@ describe('certificate evidentiary metadata', () => {
       userAgent: 'Mozilla/5.0 TestBrowser',
     });
     expect(JSON.stringify(summary)).not.toContain('customText');
+
+    // Rejected/uncompleted recipients with only an openedLog must never receive fabricated ESIGN consent.
+    const rejectedSummary = buildEsignConsentSummary({
+      completedLog: null,
+      openedLog: {
+        createdAt: consentedAt,
+        ipAddress: '203.0.113.42',
+        userAgent: 'Mozilla/5.0 TestBrowser',
+      },
+    });
+
+    expect(rejectedSummary).toEqual({
+      consentedAtIso: null,
+      ipAddress: null,
+      userAgent: null,
+    });
   });
 
   it('extracts preSealSha256 from stored EnvelopeSealProof JSON safely', () => {

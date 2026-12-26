@@ -1,14 +1,66 @@
 import { createHash } from 'node:crypto';
+import { buildDetachedSealProof } from '@documenso/lib/types/seal-proof';
+import { prisma } from '@documenso/prisma';
+import { seedCompletedDocument } from '@documenso/prisma/seed/documents';
+import { seedUser } from '@documenso/prisma/seed/users';
 import { expect, test } from '@playwright/test';
+import type { Prisma } from '@prisma/client';
 
 test.describe('Public client-side SHA-256 /verify page', () => {
-  test('hashes PDF 100% in browser with zero upload requests and detects 1-byte tampering', async ({ page }) => {
-    const validPdfBytes = Buffer.from('%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n');
+  test('hashes PDF 100% in browser with zero upload requests and detects 1-byte tampering against live DB', async ({
+    page,
+  }) => {
+    const validPdfBytes = Buffer.from(
+      `%PDF-1.7\n% unique-${Date.now()}\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n`,
+    );
     const validHash = createHash('sha256').update(validPdfBytes).digest('hex');
 
     const tamperedPdfBytes = Buffer.from(validPdfBytes);
     tamperedPdfBytes[tamperedPdfBytes.length - 2] ^= 0x01;
     const tamperedHash = createHash('sha256').update(tamperedPdfBytes).digest('hex');
+
+    const { user, team } = await seedUser();
+    const completedDoc = await seedCompletedDocument(user, team.id, ['signer@example.com'], {
+      internalVersion: 2,
+    });
+
+    const proof = buildDetachedSealProof({
+      envelopeId: completedDoc.id,
+      externalId: null,
+      status: 'COMPLETED',
+      sealedAt: new Date().toISOString(),
+      aatlCertThumbprint: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+      certSubject: 'CN=Oppulence Sign E2E',
+      tsaUrl: 'https://tsa.example.com',
+      items: [
+        {
+          envelopeItemId: completedDoc.envelopeItems[0]?.id ?? 'item_e2e_1',
+          title: 'sealed-contract.pdf',
+          preSealSha256: validHash,
+          postSealSha256: validHash,
+          byteLength: validPdfBytes.byteLength,
+        },
+      ],
+    });
+
+    await prisma.envelopeSealProof.upsert({
+      where: {
+        envelopeId: completedDoc.id,
+      },
+      create: {
+        envelopeId: completedDoc.id,
+        postSealSha256: validHash,
+        itemHashes: [validHash],
+        // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+        proof: proof as unknown as Prisma.InputJsonValue,
+      },
+      update: {
+        postSealSha256: validHash,
+        itemHashes: [validHash],
+        // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+        proof: proof as unknown as Prisma.InputJsonValue,
+      },
+    });
 
     const observedRequests: Array<{ method: string; url: string; hasBody: boolean }> = [];
     page.on('request', (request) => {
@@ -16,42 +68,6 @@ test.describe('Public client-side SHA-256 /verify page', () => {
         method: request.method(),
         url: request.url(),
         hasBody: Boolean(request.postDataBuffer()),
-      });
-    });
-
-    await page.route(`**/api/v2/verify/${validHash}`, async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          verified: true,
-          sha256: validHash,
-          envelopeUuid: 'envelope_e2e_verify_1',
-          completedAt: '2026-12-26T00:00:00.000Z',
-          aatlCertThumbprint: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
-          tsaSerial: 'tsa-serial-99',
-          tsaUrl: 'https://tsa.example.com',
-          signerCount: 2,
-          status: 'COMPLETED',
-        }),
-      });
-    });
-
-    await page.route(`**/api/v2/verify/${tamperedHash}`, async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          verified: false,
-          sha256: tamperedHash,
-          envelopeUuid: null,
-          completedAt: null,
-          aatlCertThumbprint: null,
-          tsaSerial: null,
-          tsaUrl: null,
-          signerCount: 0,
-          status: null,
-        }),
       });
     });
 
@@ -66,10 +82,10 @@ test.describe('Public client-side SHA-256 /verify page', () => {
     });
 
     await expect(page.getByTestId('verify-result-valid')).toBeVisible();
-    await expect(page.getByTestId('verify-result-valid')).toContainText('envelope_e2e_verify_1');
-    await expect(page.getByTestId('verify-result-valid')).toContainText('tsa-serial-99');
+    await expect(page.getByTestId('verify-result-valid')).toContainText(completedDoc.id);
+    await expect(page.getByTestId('verify-result-valid')).toContainText(validHash);
 
-    // Mutate 1 byte and verify tamper-detected status.
+    // Mutate 1 byte and verify tamper-detected status against live /api/v2/verify/:sha256.
     await fileInput.setInputFiles({
       name: 'tampered-contract.pdf',
       mimeType: 'application/pdf',

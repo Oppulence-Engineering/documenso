@@ -63,7 +63,8 @@ NEXT_PRIVATE_SIGNING_GCLOUD_HSM_PUBLIC_CRT_FILE_CONTENTS="<base64-leaf-crt>"
 NEXT_PRIVATE_SIGNING_GCLOUD_HSM_CERT_CHAIN_CONTENTS="<base64-full-chain-pem>"
 # Or store PEM in GCP Secret Manager:
 # NEXT_PRIVATE_SIGNING_GCLOUD_HSM_SECRET_MANAGER_CERT_PATH="projects/<project>/secrets/aatl-cert/versions/latest"
-# Service account JSON (or omit when using GKE Workload Identity / IRSA):
+# Service account JSON (set both variables together, or omit both when using GKE Workload Identity / IRSA):
+# GOOGLE_APPLICATION_CREDENTIALS="/tmp/gcp-sa.json"
 # NEXT_PRIVATE_SIGNING_GCLOUD_APPLICATION_CREDENTIALS_CONTENTS="<base64-sa-json>"
 ```
 

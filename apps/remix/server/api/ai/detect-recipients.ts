@@ -1,8 +1,8 @@
 import { getSession } from '@documenso/auth/server/lib/utils/get-session';
-import { IS_AI_FEATURES_CONFIGURED } from '@documenso/lib/constants/app';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { detectRecipientsFromEnvelope } from '@documenso/lib/server-only/ai/envelope/detect-recipients';
 import { getTeamById } from '@documenso/lib/server-only/team/get-team';
+import { env } from '@documenso/lib/utils/env';
 import { sValidator } from '@hono/standard-validator';
 import { Hono } from 'hono';
 import { streamText } from 'hono/streaming';
@@ -50,9 +50,13 @@ export const detectRecipientsRoute = new Hono<HonoEnv>().post(
         });
       }
 
-      if (!IS_AI_FEATURES_CONFIGURED()) {
+      // Recipient detection uses Google Vertex directly; gate on Vertex credentials so ZDR-only
+      // deployments fail cleanly before opening the NDJSON stream.
+      const hasVertexCredentials = Boolean(env('GOOGLE_VERTEX_PROJECT_ID') && env('GOOGLE_VERTEX_API_KEY'));
+
+      if (!hasVertexCredentials) {
         throw new AppError(AppErrorCode.INVALID_REQUEST, {
-          message: 'AI features are not configured. Please contact support to enable AI features.',
+          message: 'AI recipient detection requires Google Vertex credentials to be configured.',
         });
       }
 

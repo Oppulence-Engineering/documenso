@@ -27,6 +27,7 @@ import {
 } from '@prisma/client';
 
 import { apiSignin, WEBAPP_ORIGIN_HEADERS } from '../fixtures/authentication';
+import { acceptEsignConsentIfVisible } from '../fixtures/envelope-signing';
 import { signSignaturePad } from '../fixtures/signature';
 import {
   canDeliverToWebhookReceiver,
@@ -184,6 +185,7 @@ const completeSignedDocumentAfterUnlock = async (
   }
 
   await page.getByRole('button', { name: 'Complete' }).click();
+  await acceptEsignConsentIfVisible(page);
   await page.getByRole('button', { name: 'Sign' }).click();
   await page.waitForURL(`/sign/${recipient.token}/complete`);
 };

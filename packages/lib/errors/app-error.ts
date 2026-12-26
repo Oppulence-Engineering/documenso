@@ -330,10 +330,19 @@ export class AppError extends Error {
   }
 
   static toRestAPIError(err: unknown): {
-    status: 400 | 401 | 403 | 404 | 429 | 500 | 501;
+    status: 400 | 401 | 403 | 404 | 429 | 500 | 501 | 503;
     body: { message: string };
   } {
     const error = AppError.parseError(err);
+
+    if (error.statusCode === 503) {
+      return {
+        status: 503,
+        body: {
+          message: 'Service temporarily unavailable',
+        },
+      };
+    }
 
     const status = match(error.code)
       .with(

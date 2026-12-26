@@ -1,5 +1,6 @@
 import { prisma } from '@documenso/prisma';
 import { seedPendingDocumentWithFullFields } from '@documenso/prisma/seed/documents';
+import { seedUser } from '@documenso/prisma/seed/users';
 import { expect, test } from '@playwright/test';
 
 const MOBILE_VIEWPORTS = [
@@ -15,9 +16,14 @@ test.describe('Mobile one-thumb touch targets (>=44px) and recipient locale acti
         height: viewport.height,
       });
 
+      const { user, team } = await seedUser();
       const { recipients } = await seedPendingDocumentWithFullFields({
-        owner: await prisma.user.findFirstOrThrow(),
+        owner: user,
+        teamId: team.id,
         recipients: ['mobile-signer@example.com'],
+        updateDocumentOptions: {
+          internalVersion: 2,
+        },
       });
 
       await page.goto(`/sign/${recipients[0].token}`);
@@ -29,39 +35,48 @@ test.describe('Mobile one-thumb touch targets (>=44px) and recipient locale acti
       });
       expect(overflow).toBeLessThanOrEqual(1);
 
-      // Verify sticky mobile widget interactive controls meet >=44x44px touch target requirement.
-      const mobileButtons = page.locator('[data-signing-viewport-overlay] button, nav button');
-      const count = await mobileButtons.count();
+      // Verify sticky mobile widget and header interactive controls meet >=44x44px touch target requirement.
+      const mobileControls = page.locator('[data-signing-viewport-overlay] button, nav button, nav a');
+      const count = await mobileControls.count();
       expect(count).toBeGreaterThan(0);
 
+      let measuredVisible = 0;
+
       for (let i = 0; i < count; i += 1) {
-        const button = mobileButtons.nth(i);
-        if (await button.isVisible()) {
-          const box = await button.boundingBox();
+        const control = mobileControls.nth(i);
+        if (await control.isVisible()) {
+          const box = await control.boundingBox();
           if (box) {
-            expect(box.height, `button #${i} height must be >= 44px`).toBeGreaterThanOrEqual(44);
-            expect(box.width, `button #${i} width must be >= 44px`).toBeGreaterThanOrEqual(44);
+            measuredVisible += 1;
+            expect(box.height, `control #${i} height must be >= 44px`).toBeGreaterThanOrEqual(44);
+            expect(box.width, `control #${i} width must be >= 44px`).toBeGreaterThanOrEqual(44);
           }
         }
       }
+
+      expect(measuredVisible).toBeGreaterThanOrEqual(3);
     });
   }
 
   test('activates es and pt (pt-BR) envelope locales on standalone /sign/:token', async ({ page }) => {
-    const owner = await prisma.user.findFirstOrThrow();
+    const { user, team } = await seedUser();
 
     for (const [language, expectedLang] of [
       ['es', 'es'],
       ['pt', 'pt-BR'],
     ] as const) {
-      const { envelope, recipients } = await seedPendingDocumentWithFullFields({
-        owner,
+      const { document: seededDocument, recipients } = await seedPendingDocumentWithFullFields({
+        owner: user,
+        teamId: team.id,
         recipients: [`locale-${language}@example.com`],
+        updateDocumentOptions: {
+          internalVersion: 2,
+        },
       });
 
       await prisma.documentMeta.update({
         where: {
-          id: envelope.documentMetaId,
+          id: seededDocument.documentMetaId,
         },
         data: {
           language,

@@ -338,7 +338,7 @@ export const filesRoute = new Hono<HonoEnv>()
 
           if (!allowsSmsOtp) {
             throw new AppError(AppErrorCode.INVALID_REQUEST, {
-              message: 'SMS OTP authentication is not enabled for this recipient',
+              message: 'Verification method unavailable',
             });
           }
 
@@ -346,15 +346,24 @@ export const filesRoute = new Hono<HonoEnv>()
 
           if (!smsWebhook) {
             throw new AppError(AppErrorCode.INVALID_REQUEST, {
-              message: 'SMS OTP is not configured for this team',
+              message: 'Verification method unavailable',
             });
           }
+
+          // Share the unified per-recipient verification attempt counter across all OTP methods.
+          assertRateLimit(
+            await verifyAccess2FACodeRateLimit.check({
+              ip: requestMetadata?.ipAddress ?? 'unknown',
+              identifier: String(recipient.id),
+            }),
+          );
 
           const isValidSmsOtp = await verifySmsOtpCode({
             envelopeId: recipient.envelope.id,
             recipientId: recipient.id,
             code,
             ipAddress: requestMetadata?.ipAddress ?? 'unknown',
+            skipRateLimit: true,
           });
 
           if (!isValidSmsOtp) {
@@ -479,7 +488,7 @@ export const filesRoute = new Hono<HonoEnv>()
           return c.json({ error: body.message, code: error.code }, status);
         }
 
-        return c.json({ error: 'OTP verification failed' }, 403);
+        return c.json({ error: 'Service temporarily unavailable' }, 503);
       }
 
       const cookieValue = createRecipientOtpSessionCookieValue({

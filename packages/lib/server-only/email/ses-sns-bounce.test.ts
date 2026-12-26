@@ -47,8 +47,16 @@ describe('AWS SES SNS bounce webhook ingestion', () => {
       false,
     );
     expect(isValidAwsSnsUrl('https://sns.us-east-1.amazonaws.com.evil.example/cert.pem', true)).toBe(false);
+    expect(isValidAwsSnsUrl('https://sns.s3.amazonaws.com/SimpleNotificationService-123456.pem', true)).toBe(false);
     expect(isValidAwsSnsUrl('https://169.254.169.254/latest/meta-data/cert.pem', true)).toBe(false);
     expect(isValidAwsSnsUrl('https://sns.us-east-1.amazonaws.com/cert.txt', true)).toBe(false);
+    expect(
+      isValidAwsSnsUrl(
+        'https://sns.eu-west-1.amazonaws.com/SimpleNotificationService-123456.pem',
+        true,
+        'sns.us-east-1.amazonaws.com',
+      ),
+    ).toBe(false);
   });
 
   it('verifies a signed SNS hard-bounce payload and emits a Standard Webhooks V2 signed envelope.email_bounced event', async () => {
@@ -103,8 +111,11 @@ describe('AWS SES SNS bounce webhook ingestion', () => {
       body: string;
     }> = [];
 
+    const testNowMs = Date.parse('2026-12-26T10:00:10.000Z');
+
     const result = await handleSesSnsWebhook(JSON.stringify(signedEnvelope), {
       allowedTopicArns: ['arn:aws:sns:us-east-1:123456789012:documenso-ses-bounces'],
+      nowMs: testNowMs,
       fetchCertificate: async () => PUBLIC_KEY_PEM,
       findReceivers: async (teamId) => {
         expect(teamId).toBe(99);
@@ -177,6 +188,20 @@ describe('AWS SES SNS bounce webhook ingestion', () => {
       feedbackId: 'feedback-hard-001',
       timestamp: '2026-12-26T10:00:05.000Z',
     });
+    const replayResult = await handleSesSnsWebhook(JSON.stringify(signedEnvelope), {
+      allowedTopicArns: ['arn:aws:sns:us-east-1:123456789012:documenso-ses-bounces'],
+      nowMs: testNowMs,
+      fetchCertificate: async () => PUBLIC_KEY_PEM,
+      findReceivers: async () => {
+        throw new Error('should not dispatch on replayed SNS MessageId');
+      },
+    });
+    expect(replayResult).toEqual({
+      ok: true,
+      action: 'ignored',
+      dispatchedCount: 0,
+      failedCount: 0,
+    });
   });
 
   it('rejects tampered SNS signatures, disallowed TopicArns, and ignores transient soft bounces', async () => {
@@ -205,8 +230,11 @@ describe('AWS SES SNS bounce webhook ingestion', () => {
       SigningCertURL: 'https://sns.us-east-1.amazonaws.com/SimpleNotificationService-test.pem',
     });
 
+    const testNowMs = Date.parse('2026-12-26T10:00:10.000Z');
+
     const unconfiguredTopicResult = await handleSesSnsWebhook(JSON.stringify(signed), {
       allowedTopicArns: [],
+      nowMs: testNowMs,
       fetchCertificate: async () => PUBLIC_KEY_PEM,
     });
 
@@ -223,6 +251,7 @@ describe('AWS SES SNS bounce webhook ingestion', () => {
       }),
       {
         allowedTopicArns: ['arn:aws:sns:us-east-1:123456789012:documenso-ses-bounces'],
+        nowMs: testNowMs,
         fetchCertificate: async () => PUBLIC_KEY_PEM,
       },
     );
@@ -233,8 +262,21 @@ describe('AWS SES SNS bounce webhook ingestion', () => {
       error: 'Invalid SNS message signature',
     });
 
+    const staleResult = await handleSesSnsWebhook(JSON.stringify(signed), {
+      allowedTopicArns: ['arn:aws:sns:us-east-1:123456789012:documenso-ses-bounces'],
+      nowMs: Date.parse('2026-12-26T12:00:00.000Z'),
+      fetchCertificate: async () => PUBLIC_KEY_PEM,
+    });
+
+    expect(staleResult).toEqual({
+      ok: false,
+      status: 401,
+      error: 'SNS message timestamp is outside the allowed replay window',
+    });
+
     const wrongTopicResult = await handleSesSnsWebhook(JSON.stringify(signed), {
       allowedTopicArns: ['arn:aws:sns:us-east-1:123456789012:other-topic'],
+      nowMs: testNowMs,
       fetchCertificate: async () => PUBLIC_KEY_PEM,
     });
 

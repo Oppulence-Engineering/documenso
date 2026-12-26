@@ -16,6 +16,7 @@ import { getNextPendingRecipient } from '@documenso/lib/server-only/recipient/ge
 import { getRecipientByToken } from '@documenso/lib/server-only/recipient/get-recipient-by-token';
 import { getRecipientSignatures } from '@documenso/lib/server-only/recipient/get-recipient-signatures';
 import { getRecipientsForAssistant } from '@documenso/lib/server-only/recipient/get-recipients-for-assistant';
+import { findSmsOtpWebhook } from '@documenso/lib/server-only/sms-otp/sms-otp';
 import { getTeamSettings } from '@documenso/lib/server-only/team/get-team-settings';
 import { assertSenderNotDisabled } from '@documenso/lib/server-only/user/assert-user-not-disabled';
 import { getUserByEmail } from '@documenso/lib/server-only/user/get-user-by-email';
@@ -400,6 +401,10 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
 
   if (foundRecipient.envelope.internalVersion === 2) {
     const payloadV2 = await handleV2Loader(loaderArgs);
+    const hasSmsOtpWebhook =
+      !payloadV2.isDocumentAccessValid && payloadV2.requiresAccess2FA
+        ? Boolean(await findSmsOtpWebhook(foundRecipient.envelope.teamId))
+        : false;
     const responseInit =
       !payloadV2.isDocumentAccessValid && payloadV2.requiresAccess2FA
         ? {
@@ -415,6 +420,7 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
         isSenderDisabled: false,
         version: 2,
         payload: payloadV2,
+        hasSmsOtpWebhook,
         branding,
       } as const,
       responseInit,
@@ -422,6 +428,10 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
   }
 
   const payloadV1 = await handleV1Loader(loaderArgs);
+  const hasSmsOtpWebhook =
+    !payloadV1.isDocumentAccessValid && payloadV1.requiresAccess2FA
+      ? Boolean(await findSmsOtpWebhook(foundRecipient.envelope.teamId))
+      : false;
   const responseInit =
     !payloadV1.isDocumentAccessValid && payloadV1.requiresAccess2FA
       ? {
@@ -437,6 +447,7 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
       isSenderDisabled: false,
       version: 1,
       payload: payloadV1,
+      hasSmsOtpWebhook,
       branding,
     } as const,
     responseInit,
@@ -466,12 +477,22 @@ export default function SigningPage() {
   return (
     <>
       <RecipientBranding branding={data.branding} cspNonce={cspNonce} />
-      {data.version === 2 ? <SigningPageV2 data={data.payload} /> : <SigningPageV1 data={data.payload} />}
+      {data.version === 2 ? (
+        <SigningPageV2 data={data.payload} hasSmsOtpWebhook={data.hasSmsOtpWebhook} />
+      ) : (
+        <SigningPageV1 data={data.payload} hasSmsOtpWebhook={data.hasSmsOtpWebhook} />
+      )}
     </>
   );
 }
 
-const SigningPageV1 = ({ data }: { data: Awaited<ReturnType<typeof handleV1Loader>> }) => {
+const SigningPageV1 = ({
+  data,
+  hasSmsOtpWebhook,
+}: {
+  data: Awaited<ReturnType<typeof handleV1Loader>>;
+  hasSmsOtpWebhook: boolean;
+}) => {
   const { sessionData } = useOptionalSession();
 
   const user = sessionData?.user;
@@ -483,6 +504,7 @@ const SigningPageV1 = ({ data }: { data: Awaited<ReturnType<typeof handleV1Loade
           token={data.token}
           email={data.recipientEmail}
           requiredAccessAuth={data.derivedRecipientAccessAuth}
+          hasSmsOtpWebhook={hasSmsOtpWebhook}
         />
       );
     }
@@ -571,7 +593,13 @@ const SigningPageV1 = ({ data }: { data: Awaited<ReturnType<typeof handleV1Loade
   );
 };
 
-const SigningPageV2 = ({ data }: { data: Awaited<ReturnType<typeof handleV2Loader>> }) => {
+const SigningPageV2 = ({
+  data,
+  hasSmsOtpWebhook,
+}: {
+  data: Awaited<ReturnType<typeof handleV2Loader>>;
+  hasSmsOtpWebhook: boolean;
+}) => {
   const { sessionData } = useOptionalSession();
   const user = sessionData?.user;
 
@@ -582,6 +610,7 @@ const SigningPageV2 = ({ data }: { data: Awaited<ReturnType<typeof handleV2Loade
           token={data.token}
           email={data.recipientEmail}
           requiredAccessAuth={data.derivedRecipientAccessAuth}
+          hasSmsOtpWebhook={hasSmsOtpWebhook}
         />
       );
     }

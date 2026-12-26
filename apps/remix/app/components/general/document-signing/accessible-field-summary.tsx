@@ -1,18 +1,22 @@
 import { useCurrentEnvelopeRender } from '@documenso/lib/client-only/providers/envelope-render-provider';
+import { PDF_VIEWER_CONTENT_SELECTOR } from '@documenso/lib/constants/pdf-viewer';
 import { ZFullFieldSchema } from '@documenso/lib/types/field';
 import {
   buildAccessibleFieldLabel,
+  type EnvelopeItemOrderLike,
   formatFieldTypeName,
+  isFieldMetaReadOnly,
   isFieldMetaRequired,
   type OrderableFieldLike,
   sortFieldsInReadingOrder,
 } from '@documenso/lib/utils/accessible-field-order';
+import { parseCheckboxCustomText } from '@documenso/lib/utils/fields';
 import { extractFullInitials } from '@documenso/lib/utils/recipient-formatter';
 import { Button } from '@documenso/ui/primitives/button';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { type Field, FieldType, RecipientRole } from '@prisma/client';
 import { CheckCircle2Icon, CircleIcon, ListChecksIcon, XIcon } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { match } from 'ts-pattern';
 
 import { handleCheckboxFieldClick } from '~/utils/field-signing/checkbox-field';
@@ -28,27 +32,62 @@ import { scrollToSigningField } from '~/utils/scroll-to-signing-field';
 import { useRequiredDocumentSigningAuthContext } from './document-signing-auth-provider';
 import { useRequiredEnvelopeSigningContext } from './envelope-signing-provider';
 
+type ChoiceOptionItem = {
+  index: number;
+  label: string;
+  selected: boolean;
+};
+
 type AccessibleFieldSummaryShellProps<T extends OrderableFieldLike> = {
   fields: T[];
+  envelopeItems?: EnvelopeItemOrderLike[];
+  incompleteFieldIds?: Set<number>;
   remainingRequiredCount: number;
   liveAnnouncement: string;
   validationError: string | null;
-  onActivateField: (field: T) => void | Promise<void>;
+  onActivateField: (field: T, closeDrawer: () => void) => void | Promise<void>;
+  getChoiceOptions?: (field: T) => ChoiceOptionItem[] | null;
+  onToggleChoiceOption?: (field: T, optionIndex: number) => void | Promise<void>;
 };
 
 const AccessibleFieldSummaryShell = <T extends OrderableFieldLike>({
   fields,
+  envelopeItems,
+  incompleteFieldIds,
   remainingRequiredCount,
   liveAnnouncement,
   validationError,
   onActivateField,
+  getChoiceOptions,
+  onToggleChoiceOption,
 }: AccessibleFieldSummaryShellProps<T>) => {
   const { t } = useLingui();
   const [isOpen, setIsOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
   const toggleButtonRef = useRef<HTMLButtonElement>(null);
 
-  const orderedFields = useMemo(() => sortFieldsInReadingOrder(fields), [fields]);
-  const completedCount = useMemo(() => orderedFields.filter((field) => field.inserted).length, [orderedFields]);
+  const orderedFields = useMemo(() => sortFieldsInReadingOrder(fields, envelopeItems), [fields, envelopeItems]);
+  const completedCount = useMemo(
+    () => orderedFields.filter((field) => field.inserted && !incompleteFieldIds?.has(field.id)).length,
+    [orderedFields, incompleteFieldIds],
+  );
+
+  const itemTitleById = useMemo(() => {
+    const map = new Map<string, string>();
+    if (envelopeItems && envelopeItems.length > 1) {
+      for (const item of envelopeItems) {
+        if (item.title) {
+          map.set(item.id, item.title);
+        }
+      }
+    }
+    return map;
+  }, [envelopeItems]);
+
+  const closeDrawer = useCallback(() => {
+    setIsOpen(false);
+    toggleButtonRef.current?.focus();
+  }, []);
 
   useEffect(() => {
     if (!isOpen) {
@@ -56,10 +95,13 @@ const AccessibleFieldSummaryShell = <T extends OrderableFieldLike>({
     }
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key !== 'Escape' || event.defaultPrevented) {
+        return;
+      }
+
+      if (containerRef.current && event.target instanceof Node && containerRef.current.contains(event.target)) {
         event.preventDefault();
-        setIsOpen(false);
-        toggleButtonRef.current?.focus();
+        closeDrawer();
       }
     };
 
@@ -68,11 +110,11 @@ const AccessibleFieldSummaryShell = <T extends OrderableFieldLike>({
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isOpen]);
+  }, [closeDrawer, isOpen]);
 
   return (
-    <div className="relative">
-      {/* Polite ARIA live region for field progress & navigation updates */}
+    <div ref={containerRef} className="relative">
+      {/* Polite ARIA live region for required-field progress updates */}
       <div
         role="status"
         aria-live="polite"
@@ -80,10 +122,15 @@ const AccessibleFieldSummaryShell = <T extends OrderableFieldLike>({
         data-testid="signing-aria-live-polite"
         className="sr-only"
       >
-        {liveAnnouncement ||
-          (remainingRequiredCount === 0
+        {liveAnnouncement
+          ? `${liveAnnouncement} ${
+              remainingRequiredCount === 0
+                ? t`All required fields are completed.`
+                : t`${remainingRequiredCount} required fields remaining.`
+            }`
+          : remainingRequiredCount === 0
             ? t`All required fields are completed.`
-            : t`${remainingRequiredCount} required fields remaining.`)}
+            : t`${remainingRequiredCount} required fields remaining.`}
       </div>
 
       {/* Assertive ARIA live region for validation and signing errors */}
@@ -116,7 +163,7 @@ const AccessibleFieldSummaryShell = <T extends OrderableFieldLike>({
       </Button>
 
       {isOpen && (
-        <aside
+        <section
           id="accessible-field-summary-drawer"
           aria-label={t`Accessible document field summary`}
           data-testid="accessible-field-summary-drawer"
@@ -141,7 +188,7 @@ const AccessibleFieldSummaryShell = <T extends OrderableFieldLike>({
               variant="ghost"
               aria-label={t`Close field summary`}
               className="min-h-11 min-w-11 p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
-              onClick={() => setIsOpen(false)}
+              onClick={closeDrawer}
             >
               <XIcon className="h-4 w-4" aria-hidden="true" />
             </Button>
@@ -161,37 +208,73 @@ const AccessibleFieldSummaryShell = <T extends OrderableFieldLike>({
             <ol className="space-y-2 overflow-y-auto pr-1">
               {orderedFields.map((field, index) => {
                 const required = isFieldMetaRequired(field.fieldMeta, field.type);
-                const accessibleLabel = buildAccessibleFieldLabel(field, index, orderedFields.length);
+                const readOnly = isFieldMetaReadOnly(field.fieldMeta);
+                const isIncompleteGroup = Boolean(incompleteFieldIds?.has(field.id));
+                const documentTitle = field.envelopeItemId ? itemTitleById.get(field.envelopeItemId) : undefined;
+                const choiceOptions = !readOnly && getChoiceOptions ? getChoiceOptions(field) : null;
+                const selectedLabels = choiceOptions
+                  ?.filter((opt) => opt.selected)
+                  .map((opt) => opt.label)
+                  .join(', ');
+                const accessibleLabel = buildAccessibleFieldLabel(field, index, orderedFields.length, {
+                  documentTitle,
+                  isIncompleteGroup,
+                  selectionSummary: selectedLabels ? `Selected: ${selectedLabels}` : undefined,
+                });
+                const isFieldComplete = Boolean(field.inserted && !isIncompleteGroup);
 
                 return (
-                  <li key={field.id}>
+                  <li key={field.id} className="space-y-1">
                     <button
                       type="button"
                       data-testid={`accessible-field-item-${field.id}`}
                       aria-label={accessibleLabel}
-                      onClick={() => void onActivateField(field)}
+                      onClick={() => void onActivateField(field, closeDrawer)}
                       className="flex min-h-11 w-full items-center justify-between gap-2 rounded-lg border border-border bg-background px-3 py-2 text-left text-sm transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
                     >
                       <span className="flex min-w-0 items-center gap-2">
-                        {field.inserted ? (
+                        {isFieldComplete ? (
                           <CheckCircle2Icon className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
                         ) : (
                           <CircleIcon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                         )}
-                        <span className="truncate font-medium text-foreground">{formatFieldTypeName(field.type)}</span>
+                        <span className="truncate font-medium text-foreground">
+                          {formatFieldTypeName(field.type)}
+                          {documentTitle ? ` · ${documentTitle}` : ''}
+                        </span>
                       </span>
 
                       <span className="shrink-0 text-muted-foreground text-xs">
                         <Trans>Page {field.page}</Trans>
-                        {required && !field.inserted ? ' • *' : ''}
+                        {required && !isFieldComplete && !readOnly ? ' • *' : ''}
                       </span>
                     </button>
+
+                    {choiceOptions && choiceOptions.length > 1 && onToggleChoiceOption && (
+                      <div className="flex flex-wrap gap-1.5 pl-4" role="group" aria-label={accessibleLabel}>
+                        {choiceOptions.map((option) => (
+                          <button
+                            key={option.index}
+                            type="button"
+                            aria-pressed={option.selected}
+                            onClick={() => void onToggleChoiceOption(field, option.index)}
+                            className={`min-h-11 rounded-md border px-2.5 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 ${
+                              option.selected
+                                ? 'border-primary bg-primary/10 font-medium text-foreground'
+                                : 'border-border bg-background text-muted-foreground hover:bg-muted/60'
+                            }`}
+                          >
+                            {option.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </li>
                 );
               })}
             </ol>
           )}
-        </aside>
+        </section>
       )}
     </div>
   );
@@ -208,6 +291,7 @@ export const AccessibleFieldSummaryV2 = () => {
     selectedAssistantRecipient,
     selectedAssistantRecipientFields,
     recipientFieldsRemaining,
+    pendingRecipientSigningItems,
     fullName,
     email,
     signature,
@@ -219,6 +303,13 @@ export const AccessibleFieldSummaryV2 = () => {
 
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
+  const announcementTickRef = useRef(0);
+
+  const announcePolite = useCallback((message: string) => {
+    announcementTickRef.current += 1;
+    // Alternate trailing NBSP so repeated identical announcements still trigger screen-reader output.
+    setLiveAnnouncement(announcementTickRef.current % 2 === 0 ? `${message}\u00A0` : message);
+  }, []);
 
   const isAssistant = recipient.role === RecipientRole.ASSISTANT;
   const activeFields = isAssistant ? selectedAssistantRecipientFields : recipientFields;
@@ -226,8 +317,110 @@ export const AccessibleFieldSummaryV2 = () => {
     ? activeFields.filter((field) => !field.inserted && isFieldMetaRequired(field.fieldMeta, field.type)).length
     : recipientFieldsRemaining.length;
 
+  const incompleteFieldIds = useMemo(() => {
+    if (isAssistant) {
+      return new Set<number>();
+    }
+
+    const ids = new Set<number>();
+    for (const item of pendingRecipientSigningItems) {
+      for (const field of item.fields) {
+        ids.add(field.id);
+      }
+    }
+    return ids;
+  }, [isAssistant, pendingRecipientSigningItems]);
+
   const targetFullName = isAssistant ? (selectedAssistantRecipient?.name ?? '') : fullName;
   const targetEmail = isAssistant ? (selectedAssistantRecipient?.email ?? '') : email;
+
+  const getChoiceOptions = useCallback((field: Field): ChoiceOptionItem[] | null => {
+    if (field.type !== FieldType.CHECKBOX && field.type !== FieldType.RADIO) {
+      return null;
+    }
+
+    const parsed = ZFullFieldSchema.safeParse(field);
+    if (!parsed.success) {
+      return null;
+    }
+
+    if (parsed.data.type === FieldType.CHECKBOX) {
+      const values = parsed.data.fieldMeta?.values ?? [{ id: 1, value: 'Option 1', checked: false }];
+      let checkedIndices: number[] = [];
+      try {
+        checkedIndices = parsed.data.customText ? parseCheckboxCustomText(parsed.data.customText) : [];
+      } catch {
+        checkedIndices = [];
+      }
+
+      return values.map((item, idx) => ({
+        index: idx,
+        label: item.value?.trim() || `Option ${idx + 1}`,
+        selected: checkedIndices.includes(idx),
+      }));
+    }
+
+    if (parsed.data.type === FieldType.RADIO) {
+      const values = parsed.data.fieldMeta?.values ?? [{ id: 1, value: 'Option 1', checked: false }];
+      const selectedIdx = parsed.data.inserted && parsed.data.customText !== '' ? Number(parsed.data.customText) : -1;
+
+      return values.map((item, idx) => ({
+        index: idx,
+        label: item.value?.trim() || `Option ${idx + 1}`,
+        selected: idx === selectedIdx,
+      }));
+    }
+
+    return null;
+  }, []);
+
+  const handleToggleChoiceOption = useCallback(
+    async (field: Field, optionIndex: number) => {
+      setValidationError(null);
+      const parsed = ZFullFieldSchema.safeParse(field);
+
+      if (!parsed.success || parsed.data.fieldMeta?.readOnly) {
+        return;
+      }
+
+      try {
+        if (parsed.data.type === FieldType.CHECKBOX) {
+          const payload = handleCheckboxFieldClick({
+            field: parsed.data,
+            clickedCheckboxIndex: optionIndex,
+          });
+          await signField(parsed.data.id, payload);
+          const optLabel = parsed.data.fieldMeta?.values?.[optionIndex]?.value?.trim() || `Option ${optionIndex + 1}`;
+          const isNowChecked = payload.value.includes(optionIndex);
+          announcePolite(
+            isNowChecked
+              ? t`Checked ${optLabel} on page ${parsed.data.page}.`
+              : t`Unchecked ${optLabel} on page ${parsed.data.page}.`,
+          );
+          return;
+        }
+
+        if (parsed.data.type === FieldType.RADIO) {
+          const hasSelectedValue = parsed.data.inserted && parsed.data.customText !== '';
+          const isAlreadySelected = hasSelectedValue && optionIndex === Number(parsed.data.customText);
+          const nextValue = isAlreadySelected ? null : optionIndex;
+          await signField(parsed.data.id, {
+            type: FieldType.RADIO,
+            value: nextValue,
+          });
+          const optLabel = parsed.data.fieldMeta?.values?.[optionIndex]?.value?.trim() || `Option ${optionIndex + 1}`;
+          announcePolite(
+            nextValue === null
+              ? t`Cleared ${optLabel} on page ${parsed.data.page}.`
+              : t`Selected ${optLabel} on page ${parsed.data.page}.`,
+          );
+        }
+      } catch (err) {
+        setValidationError(err instanceof Error ? err.message : t`Unable to update this field. Please try again.`);
+      }
+    },
+    [announcePolite, signField, t],
+  );
 
   const handleActivateField = async (field: Field) => {
     setValidationError(null);
@@ -238,7 +431,7 @@ export const AccessibleFieldSummaryV2 = () => {
       setCurrentEnvelopeItem,
     });
 
-    setLiveAnnouncement(t`Navigated to ${formatFieldTypeName(field.type)} field on page ${field.page}.`);
+    announcePolite(t`Navigated to ${formatFieldTypeName(field.type)} field on page ${field.page}.`);
 
     const parsed = ZFullFieldSchema.safeParse(field);
 
@@ -249,28 +442,22 @@ export const AccessibleFieldSummaryV2 = () => {
     const parsedField = parsed.data;
 
     if (parsedField.fieldMeta?.readOnly) {
-      setLiveAnnouncement(t`${formatFieldTypeName(parsedField.type)} field on page ${parsedField.page} is read-only.`);
+      announcePolite(t`${formatFieldTypeName(parsedField.type)} field on page ${parsedField.page} is read-only.`);
       return;
     }
 
     try {
       const signValue = await match(parsedField)
-        .with({ type: FieldType.SIGNATURE }, async (f) => {
-          const val = await handleSignatureFieldClick({
+        .with({ type: FieldType.SIGNATURE }, async (f) =>
+          handleSignatureFieldClick({
             field: f,
             fullName: targetFullName,
             signature,
             typedSignatureEnabled: envelope.documentMeta.typedSignatureEnabled,
             uploadSignatureEnabled: envelope.documentMeta.uploadSignatureEnabled,
             drawSignatureEnabled: envelope.documentMeta.drawSignatureEnabled,
-          });
-
-          if (val?.value && !isAssistant) {
-            setSignature(val.value);
-          }
-
-          return val;
-        })
+          }),
+        )
         .with({ type: FieldType.INITIALS }, async (f) =>
           handleInitialsFieldClick({
             field: f,
@@ -307,26 +494,23 @@ export const AccessibleFieldSummaryV2 = () => {
           value: !f.inserted,
         }))
         .with({ type: FieldType.CHECKBOX }, async (f) => {
-          const optionCount = Math.max(1, f.fieldMeta?.values?.length ?? 1);
-          const currentChecked = f.customText
-            ? f.customText
-                .split(',')
-                .map((item) => Number(item.trim()))
-                .filter((index) => Number.isInteger(index) && index >= 0 && index < optionCount)
-            : [];
+          const values = f.fieldMeta?.values ?? [{ id: 1, value: 'Option 1', checked: false }];
+          let currentChecked: number[] = [];
+          try {
+            currentChecked = f.customText ? parseCheckboxCustomText(f.customText) : [];
+          } catch {
+            currentChecked = [];
+          }
 
-          if (optionCount === 1) {
+          if (values.length <= 1) {
             return handleCheckboxFieldClick({
               field: f,
               clickedCheckboxIndex: 0,
             });
           }
 
-          const nextUncheckedIndex = Array.from({ length: optionCount }, (_, idx) => idx).find(
-            (idx) => !currentChecked.includes(idx),
-          );
-
-          if (nextUncheckedIndex === undefined) {
+          const nextUncheckedIndex = values.findIndex((_item, idx) => !currentChecked.includes(idx));
+          if (nextUncheckedIndex === -1) {
             return {
               type: FieldType.CHECKBOX,
               value: [],
@@ -376,14 +560,18 @@ export const AccessibleFieldSummaryV2 = () => {
         await executeActionAuthProcedure({
           onReauthFormSubmit: async (authOptions) => {
             await signField(parsedField.id, signValue, authOptions);
+            if (!isAssistant && typeof signValue.value === 'string') {
+              setSignature(signValue.value);
+            }
+            announcePolite(t`Signature field on page ${parsedField.page} updated.`);
           },
           actionTarget: parsedField.type,
         });
-      } else {
-        await signField(parsedField.id, signValue);
+        return;
       }
 
-      setLiveAnnouncement(t`${formatFieldTypeName(parsedField.type)} field on page ${parsedField.page} updated.`);
+      await signField(parsedField.id, signValue);
+      announcePolite(t`${formatFieldTypeName(parsedField.type)} field on page ${parsedField.page} updated.`);
     } catch (err) {
       setValidationError(err instanceof Error ? err.message : t`Unable to update this field. Please try again.`);
     }
@@ -392,11 +580,31 @@ export const AccessibleFieldSummaryV2 = () => {
   return (
     <AccessibleFieldSummaryShell
       fields={activeFields}
+      envelopeItems={envelope.envelopeItems}
+      incompleteFieldIds={incompleteFieldIds}
       remainingRequiredCount={activeRemainingRequiredCount}
       liveAnnouncement={liveAnnouncement}
       validationError={validationError}
       onActivateField={handleActivateField}
+      getChoiceOptions={getChoiceOptions}
+      onToggleChoiceOption={handleToggleChoiceOption}
     />
+  );
+};
+
+const findFocusableV1FieldElement = (fieldId: number): HTMLElement | null => {
+  const direct = document.querySelector<HTMLElement>(`[data-accessible-field-id="${fieldId}"]`);
+  if (direct) {
+    return direct;
+  }
+
+  const root = document.getElementById(`field-${fieldId}`);
+  if (!root) {
+    return null;
+  }
+
+  return root.querySelector<HTMLElement>(
+    '[role="checkbox"], [role="radio"], [role="combobox"], input:not([disabled]), button:not([disabled])',
   );
 };
 
@@ -410,19 +618,54 @@ export const AccessibleFieldSummaryV1 = ({
   const { t } = useLingui();
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
+  const announcementTickRef = useRef(0);
 
-  const handleActivateField = (field: Field) => {
+  const announcePolite = useCallback((message: string) => {
+    announcementTickRef.current += 1;
+    setLiveAnnouncement(announcementTickRef.current % 2 === 0 ? `${message}\u00A0` : message);
+  }, []);
+
+  const handleActivateField = (field: Field, closeDrawer: () => void) => {
     setValidationError(null);
 
-    const fieldElement = document.querySelector<HTMLButtonElement>(`[data-accessible-field-id="${field.id}"]`);
+    if (isFieldMetaReadOnly(field.fieldMeta)) {
+      announcePolite(t`${formatFieldTypeName(field.type)} field on page ${field.page} is read-only.`);
+      return;
+    }
 
-    if (fieldElement) {
-      fieldElement.scrollIntoView({
+    const focusTarget = (element: HTMLElement) => {
+      closeDrawer();
+      element.scrollIntoView({
         behavior: 'smooth',
         block: 'center',
       });
-      fieldElement.focus();
-      setLiveAnnouncement(t`Focused ${formatFieldTypeName(field.type)} field on page ${field.page}.`);
+      element.focus();
+      announcePolite(t`Focused ${formatFieldTypeName(field.type)} field on page ${field.page}.`);
+    };
+
+    const existing = findFocusableV1FieldElement(field.id);
+    if (existing) {
+      focusTarget(existing);
+      return;
+    }
+
+    // Trigger PDF viewer virtualization to scroll the target page into the DOM before focusing.
+    const pdfContent = document.querySelector<HTMLElement>(PDF_VIEWER_CONTENT_SELECTOR);
+    if (pdfContent) {
+      pdfContent.setAttribute('data-scroll-to-page', String(field.page));
+
+      let attempts = 0;
+      const poll = window.setInterval(() => {
+        attempts += 1;
+        const mounted = findFocusableV1FieldElement(field.id);
+        if (mounted) {
+          window.clearInterval(poll);
+          focusTarget(mounted);
+        } else if (attempts >= 15) {
+          window.clearInterval(poll);
+          setValidationError(t`Field on page ${field.page} is still loading.`);
+        }
+      }, 100);
       return;
     }
 

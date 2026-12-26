@@ -2,10 +2,14 @@ import type { I18n, MessageDescriptor } from '@lingui/core';
 import { i18n } from '@lingui/core';
 import type { MacroMessageDescriptor } from '@lingui/core/macro';
 
-import type { I18nLocaleData, SupportedLanguageCodes } from '../constants/i18n';
+import type { I18nLocaleData } from '../constants/i18n';
 import { APP_I18N_OPTIONS } from '../constants/i18n';
 import { env } from './env';
-import { resolveSupportedLanguage, resolveSupportedLanguageOrNull } from './locale-resolver';
+import {
+  resolveLanguageFromAcceptHeader,
+  resolveSupportedLanguage,
+  resolveSupportedLanguageOrNull,
+} from './locale-resolver';
 
 export { resolveSupportedLanguage, resolveSupportedLanguageOrNull };
 
@@ -38,24 +42,12 @@ type ExtractLocaleDataOptions = {
  * Will return the default fallback language if not found.
  */
 export const extractLocaleData = ({ headers }: ExtractLocaleDataOptions): I18nLocaleData => {
-  const headerLocales = (headers.get('accept-language') ?? '').split(',');
-
-  const unknownLanguages = headerLocales
-    .map((locale) => resolveSupportedLanguageOrNull(locale))
-    .filter((value): value is SupportedLanguageCodes => value !== null);
-
-  // Filter out locales that are not valid.
-  const languages = (unknownLanguages ?? []).filter((language) => {
-    try {
-      new Intl.Locale(language);
-      return true;
-    } catch {
-      return false;
-    }
-  });
+  const acceptLanguage = headers.get('accept-language');
+  const headerLocales = (acceptLanguage ?? '').split(',');
+  const resolved = resolveLanguageFromAcceptHeader(acceptLanguage);
 
   return {
-    lang: languages[0] || APP_I18N_OPTIONS.sourceLang,
+    lang: resolved || APP_I18N_OPTIONS.sourceLang,
     locales: headerLocales,
   };
 };

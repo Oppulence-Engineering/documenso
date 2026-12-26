@@ -120,22 +120,24 @@ export const createEnvelopeFields = async ({
   }
 
   const hasPlaceholderFields = fields.some((field) => isPlaceholderPosition(field));
-  const targetedCoordinateItemIds = new Set(
+  const targetedNormalizedItemIds = new Set(
     fields
-      .filter((field) => !isPlaceholderPosition(field))
+      .filter(
+        (field) => !isPlaceholderPosition(field) && (field.coordinateSpace ?? coordinateSpace) === 'normalized_0_1',
+      )
       .map((field) => field.envelopeItemId || firstEnvelopeItem.id),
   );
 
   /*
     Cache of loaded PDF documents keyed by envelope item ID.
-    Used for placeholder resolution/whiteout and page-count bounds checking on coordinate fields.
+    Used for placeholder resolution/whiteout and page-count bounds checking on normalized coordinate fields.
   */
   const pdfCache = new Map<string, PDF>();
   const pageCountCache = new Map<string, number>();
 
   for (const item of envelope.envelopeItems) {
     const needsPdfForPlaceholder = hasPlaceholderFields;
-    const needsPageCount = targetedCoordinateItemIds.has(item.id);
+    const needsPageCount = targetedNormalizedItemIds.has(item.id);
 
     if (!needsPdfForPlaceholder && !needsPageCount) {
       continue;
@@ -275,15 +277,34 @@ export const createEnvelopeFields = async ({
       });
     }
 
-    const normalized = normalizeFieldCoordinates({
-      page: field.page,
-      positionX: field.positionX,
-      positionY: field.positionY,
-      width: field.width,
-      height: field.height,
-      coordinateSpace: field.coordinateSpace ?? coordinateSpace,
-      pageCount: pageCountCache.get(envelopeItemId),
-    });
+    const effectiveCoordinateSpace = field.coordinateSpace ?? coordinateSpace;
+
+    if (effectiveCoordinateSpace === 'normalized_0_1') {
+      const normalized = normalizeFieldCoordinates({
+        page: field.page,
+        positionX: field.positionX,
+        positionY: field.positionY,
+        width: field.width,
+        height: field.height,
+        coordinateSpace: effectiveCoordinateSpace,
+        pageCount: pageCountCache.get(envelopeItemId),
+      });
+
+      return {
+        type: field.type,
+        fieldMeta: field.fieldMeta,
+        recipientId: field.recipientId,
+        envelopeItemId,
+        recipientEmail: recipient.email,
+        page: normalized.page,
+        positionX: normalized.positionX,
+        positionY: normalized.positionY,
+        width: normalized.width,
+        height: normalized.height,
+        groupId,
+        externalId,
+      };
+    }
 
     return {
       type: field.type,
@@ -291,11 +312,11 @@ export const createEnvelopeFields = async ({
       recipientId: field.recipientId,
       envelopeItemId,
       recipientEmail: recipient.email,
-      page: normalized.page,
-      positionX: normalized.positionX,
-      positionY: normalized.positionY,
-      width: normalized.width,
-      height: normalized.height,
+      page: field.page,
+      positionX: field.positionX,
+      positionY: field.positionY,
+      width: field.width,
+      height: field.height,
       groupId,
       externalId,
     };

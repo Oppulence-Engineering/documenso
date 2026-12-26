@@ -21,6 +21,7 @@ import { customAlphabet } from 'nanoid';
 import type { z } from 'zod';
 
 import { apiSignin, WEBAPP_ORIGIN_HEADERS } from '../fixtures/authentication';
+import { acceptEsignConsentIfVisible } from '../fixtures/envelope-signing';
 import { signSignaturePad } from '../fixtures/signature';
 
 // Duped from `packages/lib/utils/teams.ts` due to errors when importing that file.
@@ -384,6 +385,7 @@ test('[DIRECT_TEMPLATES]: V1 direct template link auth access', async ({ page })
 
   await page.getByRole('button', { name: 'Complete' }).click();
 
+  await acceptEsignConsentIfVisible(page);
   await page.getByRole('button', { name: 'Sign' }).click();
   await page.waitForURL(/\/sign/);
   await expect(page.getByRole('heading', { name: 'Document Signed' })).toBeVisible();
@@ -453,6 +455,7 @@ test('[DIRECT_TEMPLATES]: V2 direct template link auth access', async ({ page })
   await page.getByRole('button', { name: 'Complete' }).click();
   await expect(page.getByLabel('Your Email')).not.toBeVisible();
 
+  await acceptEsignConsentIfVisible(page);
   await page.getByRole('button', { name: 'Sign' }).click();
   await page.waitForURL(/\/sign/);
   await expect(page.getByRole('heading', { name: 'Document Signed' })).toBeVisible();
@@ -492,6 +495,7 @@ test('[DIRECT_TEMPLATES]: use direct template link with 1 recipient', async ({ p
   await expect(page.locator(`#field-${directSignatureField.id}`)).toHaveAttribute('data-inserted', 'true');
 
   await page.getByRole('button', { name: 'Complete' }).click();
+  await acceptEsignConsentIfVisible(page);
   await page.getByRole('button', { name: 'Sign' }).click();
   await page.waitForURL(/\/sign/);
   await expect(page.getByRole('heading', { name: 'Document Signed' })).toBeVisible();
@@ -582,6 +586,7 @@ test('[DIRECT_TEMPLATES]: V1 use direct template link with 2 recipients with nex
   await page.getByLabel('Next Recipient Email').fill(newSecondSignerEmail);
   await page.getByLabel('Next Recipient Name').fill(newName);
 
+  await acceptEsignConsentIfVisible(page);
   await page.getByRole('button', { name: 'Sign' }).click();
   await page.waitForURL(/\/sign/);
   await expect(page.getByRole('heading', { name: 'Document Signed' })).toBeVisible();
@@ -710,6 +715,7 @@ test('[DIRECT_TEMPLATES]: V2 use direct template link with 2 recipients with nex
   await page.getByLabel('Next Recipient Email').fill(newSecondSignerEmail);
   await page.getByLabel('Next Recipient Name').fill(newName);
 
+  await acceptEsignConsentIfVisible(page);
   await page.getByRole('button', { name: 'Sign' }).click();
   await page.waitForURL(/\/sign/);
   await expect(page.getByRole('heading', { name: 'Document Signed' })).toBeVisible();
@@ -891,6 +897,7 @@ test('[DIRECT_TEMPLATES]: V1 advanced field values sent by the signing page are 
   await expect(page.locator(`#field-${directSignatureField.id}`)).toHaveAttribute('data-inserted', 'true');
 
   await page.getByRole('button', { name: 'Complete' }).click();
+  await acceptEsignConsentIfVisible(page);
   await page.getByRole('button', { name: 'Sign' }).click();
   await page.waitForURL(/\/sign/);
   await expect(page.getByRole('heading', { name: 'Document Signed' })).toBeVisible();

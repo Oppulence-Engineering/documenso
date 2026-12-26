@@ -21,7 +21,7 @@ import { z } from 'zod';
 import { useRequiredDocumentSigningAuthContext } from './document-signing-auth-provider';
 
 type FormStep = 'method-selection' | 'code-input';
-type TwoFactorMethod = 'email' | 'authenticator' | 'external';
+type TwoFactorMethod = 'email' | 'authenticator' | 'external' | 'sms';
 type ExternalCodeError = 'not-sent' | 'too-many-requests';
 
 const ZAccessAuth2FAFormSchema = z.object({
@@ -63,7 +63,10 @@ export const AccessAuth2FAForm = ({ onSubmit, token, error }: AccessAuth2FAFormP
   const { mutateAsync: requestExternal2FACode, isPending: isRequestingExternal2FACode } =
     trpc.document.accessAuth.requestExternal2FACode.useMutation();
 
-  const isRequestingCode = isRequesting2FAEmail || isRequestingExternal2FACode;
+  const { mutateAsync: requestSmsOtp, isPending: isRequestingSmsOtp } =
+    trpc.document.accessAuth.requestSmsOtp.useMutation();
+
+  const isRequestingCode = isRequesting2FAEmail || isRequestingExternal2FACode || isRequestingSmsOtp;
 
   const form = useForm({
     resolver: zodResolver(ZAccessAuth2FAFormSchema),
@@ -103,6 +106,10 @@ export const AccessAuth2FAForm = ({ onSubmit, token, error }: AccessAuth2FAFormP
       void requestExternalCode();
     }
 
+    if (method === 'sms') {
+      void requestSmsCode();
+    }
+
     setStep('code-input');
   };
 
@@ -115,7 +122,11 @@ export const AccessAuth2FAForm = ({ onSubmit, token, error }: AccessAuth2FAFormP
     const accessAuthOptions: TRecipientAccessAuth =
       selectedMethod === 'external'
         ? { type: 'EXTERNAL_TWO_FACTOR_AUTH', token: data.token }
-        : { type: 'TWO_FACTOR_AUTH', token: data.token, method: selectedMethod };
+        : selectedMethod === 'sms'
+          ? allowsExternal2FA && !allowsTwoFactorAuth
+            ? { type: 'EXTERNAL_TWO_FACTOR_AUTH', token: data.token, method: 'sms' }
+            : { type: 'TWO_FACTOR_AUTH', token: data.token, method: 'sms' }
+          : { type: 'TWO_FACTOR_AUTH', token: data.token, method: selectedMethod };
 
     onSubmit(accessAuthOptions);
   };
@@ -158,6 +169,27 @@ export const AccessAuth2FAForm = ({ onSubmit, token, error }: AccessAuth2FAFormP
       const result = await requestExternal2FACode({
         token,
       });
+
+      setExpiresAt(result.expiresAt);
+      setMillisecondsRemaining(result.expiresAt.valueOf() - Date.now());
+    } catch (err) {
+      const error = AppError.parseError(err);
+
+      setExternalCodeError(error.code === AppErrorCode.TOO_MANY_REQUESTS ? 'too-many-requests' : 'not-sent');
+    }
+  };
+
+  const requestSmsCode = async () => {
+    setExternalCodeError(null);
+
+    try {
+      const result = await requestSmsOtp({
+        token,
+      });
+
+      if (result.channel === 'email_fallback') {
+        setSelectedMethod('email');
+      }
 
       setExpiresAt(result.expiresAt);
       setMillisecondsRemaining(result.expiresAt.valueOf() - Date.now());
@@ -304,6 +336,11 @@ export const AccessAuth2FAForm = ({ onSubmit, token, error }: AccessAuth2FAFormP
                   complete the document.
                 </Trans>
               ))
+              .with('sms', () => (
+                <Trans>
+                  We&apos;ve sent a 6-digit verification code via SMS. Please enter it below to complete the document.
+                </Trans>
+              ))
               .otherwise(() => (
                 <Trans>Please open your authenticator app and enter the 6-digit code for this document.</Trans>
               ))}
@@ -377,13 +414,19 @@ export const AccessAuth2FAForm = ({ onSubmit, token, error }: AccessAuth2FAFormP
                     <Trans>Verify & Complete</Trans>
                   </Button>
 
-                  {(selectedMethod === 'email' || selectedMethod === 'external') && (
+                  {(selectedMethod === 'email' || selectedMethod === 'external' || selectedMethod === 'sms') && (
                     <Button
                       type="button"
                       variant="ghost"
                       size="sm"
                       className="w-full"
-                      onClick={selectedMethod === 'email' ? requestEmailCode : requestExternalCode}
+                      onClick={
+                        selectedMethod === 'email'
+                          ? requestEmailCode
+                          : selectedMethod === 'sms'
+                            ? requestSmsCode
+                            : requestExternalCode
+                      }
                       loading={isRequestingCode}
                     >
                       <Trans>Resend code</Trans>

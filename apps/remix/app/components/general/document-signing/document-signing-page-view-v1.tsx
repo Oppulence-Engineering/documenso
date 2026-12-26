@@ -149,7 +149,20 @@ export const DocumentSigningPageViewV1 = ({
   const selectedSigner = allRecipients?.find((r) => r.id === selectedSignerId);
   const targetSigner = recipient.role === RecipientRole.ASSISTANT && selectedSigner ? selectedSigner : null;
 
+  const visibleFields = useMemo(
+    () =>
+      fields.filter((field) => recipient.role !== RecipientRole.ASSISTANT || field.recipientId === selectedSigner?.id),
+    [fields, recipient.role, selectedSigner?.id],
+  );
+
   const pendingFields = fieldsRequiringValidation.filter((field) => !field.inserted);
+  const visiblePendingFields = useMemo(
+    () =>
+      pendingFields.filter(
+        (field) => recipient.role !== RecipientRole.ASSISTANT || field.recipientId === selectedSigner?.id,
+      ),
+    [pendingFields, recipient.role, selectedSigner?.id],
+  );
   const hasPendingFields = pendingFields.length > 0;
 
   const hasCustomBrandingLogo = branding.brandingEnabled && Boolean(branding.brandingLogo);
@@ -251,7 +264,7 @@ export const DocumentSigningPageViewV1 = ({
           </div>
 
           <div className="flex items-center gap-x-4">
-            <AccessibleFieldSummaryV1 fields={fields} remainingRequiredCount={pendingFields.length} />
+            <AccessibleFieldSummaryV1 fields={visibleFields} remainingRequiredCount={visiblePendingFields.length} />
             <DocumentSigningAttachmentsPopover envelopeId={document.envelopeId} token={recipient.token} />
             <DocumentSigningRejectDialog documentId={document.id} token={recipient.token} />
           </div>
@@ -278,7 +291,6 @@ export const DocumentSigningPageViewV1 = ({
           </div>
 
           <div
-            key={isExpanded ? 'expanded' : 'collapsed'}
             className="group/document-widget fixed bottom-0 left-0 z-50 h-fit max-h-[calc(100dvh-2rem)] w-full flex-shrink-0 px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] md:sticky md:top-4 md:bottom-[unset] md:z-auto md:w-[350px] md:px-0 md:pb-0"
             data-expanded={isExpanded || undefined}
             {...{ [SIGNING_VIEWPORT_OVERLAY_ATTRIBUTE]: '' }}
@@ -324,24 +336,19 @@ export const DocumentSigningPageViewV1 = ({
                       </div>
                     ),
                   )
-                  .with({ isExpanded: true }, () => (
-                    <Button
-                      variant="outline"
-                      className="min-h-11 min-w-11 bg-background p-0 md:hidden dark:bg-foreground"
-                      onClick={() => setIsExpanded(false)}
-                      aria-label="Collapse"
-                    >
-                      <LucideChevronDown className="h-5 w-5 text-muted-foreground dark:text-background" />
-                    </Button>
-                  ))
                   .otherwise(() => (
                     <Button
                       variant="outline"
+                      aria-expanded={isExpanded}
                       className="min-h-11 min-w-11 bg-background p-0 md:hidden dark:bg-foreground"
-                      onClick={() => setIsExpanded(true)}
-                      aria-label="Expand"
+                      onClick={() => setIsExpanded((prev) => !prev)}
+                      aria-label={isExpanded ? 'Collapse' : 'Expand'}
                     >
-                      <LucideChevronUp className="h-5 w-5 text-muted-foreground dark:text-background" />
+                      {isExpanded ? (
+                        <LucideChevronDown className="h-5 w-5 text-muted-foreground dark:text-background" />
+                      ) : (
+                        <LucideChevronUp className="h-5 w-5 text-muted-foreground dark:text-background" />
+                      )}
                     </Button>
                   ))}
               </div>

@@ -15,6 +15,7 @@ import {
 import { DateTime } from 'luxon';
 
 import { apiSignin } from '../fixtures/authentication';
+import { acceptEsignConsentIfVisible } from '../fixtures/envelope-signing';
 import { signSignaturePad } from '../fixtures/signature';
 
 // Can't use the function in server-only/document due to it indirectly using
@@ -379,6 +380,7 @@ test('[DOCUMENT_FLOW]: should be able to approve a document', async ({ page }) =
     }
 
     await page.getByRole('button', { name: role === RecipientRole.SIGNER ? 'Complete' : 'Approve' }).click();
+    await acceptEsignConsentIfVisible(page);
     await page.getByRole('button', { name: role === RecipientRole.SIGNER ? 'Sign' : 'Approve' }).click();
     await page.waitForURL(`${signUrl}/complete`);
   }
@@ -488,6 +490,7 @@ test('[DOCUMENT_FLOW]: should be able to sign a document with custom date', asyn
 
   await page.getByRole('button', { name: 'Complete' }).click();
   await expect(page.getByRole('dialog').getByText('Complete Signing').first()).toBeVisible();
+  await acceptEsignConsentIfVisible(page);
   await page.getByRole('button', { name: 'Sign' }).click();
 
   await page.waitForURL(`/sign/${token}/complete`);
@@ -618,6 +621,7 @@ test('[DOCUMENT_FLOW]: should be able to create and sign a document with 3 recip
     await page.locator(`#field-${recipientField.id}`).getByRole('button').click();
 
     await page.getByRole('button', { name: 'Complete' }).click();
+    await acceptEsignConsentIfVisible(page);
     await page.getByRole('button', { name: 'Sign' }).click();
 
     await page.waitForURL(`/sign/${recipient?.token}/complete`);
@@ -731,6 +735,7 @@ test('[DOCUMENT_FLOW]: should skip CC recipients in sequential signing order', a
   await page.locator(`#field-${firstSignerField.id}`).getByRole('button').click();
 
   await page.getByRole('button', { name: 'Complete' }).click();
+  await acceptEsignConsentIfVisible(page);
   await page.getByRole('button', { name: 'Sign' }).click();
   await page.waitForURL(`/sign/${firstSigner?.token}/complete`);
 
@@ -748,6 +753,7 @@ test('[DOCUMENT_FLOW]: should skip CC recipients in sequential signing order', a
   await page.locator(`#field-${lastSignerField.id}`).getByRole('button').click();
 
   await page.getByRole('button', { name: 'Complete' }).click();
+  await acceptEsignConsentIfVisible(page);
   await page.getByRole('button', { name: 'Sign' }).click();
   await page.waitForURL(`/sign/${lastSigner?.token}/complete`);
 
@@ -818,6 +824,7 @@ test('[DOCUMENT_FLOW]: should skip unsigned CC recipients in sequential signing 
   await page.locator(`#field-${firstSignerField.id}`).getByRole('button').click();
 
   await page.getByRole('button', { name: 'Complete' }).click();
+  await acceptEsignConsentIfVisible(page);
   await page.getByRole('button', { name: 'Sign' }).click();
   await page.waitForURL(`/sign/${firstSigner?.token}/complete`);
 
@@ -835,6 +842,7 @@ test('[DOCUMENT_FLOW]: should skip unsigned CC recipients in sequential signing 
   await page.locator(`#field-${lastSignerField.id}`).getByRole('button').click();
 
   await page.getByRole('button', { name: 'Complete' }).click();
+  await acceptEsignConsentIfVisible(page);
   await page.getByRole('button', { name: 'Sign' }).click();
   await page.waitForURL(`/sign/${lastSigner?.token}/complete`);
 

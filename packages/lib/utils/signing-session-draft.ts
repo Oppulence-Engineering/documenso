@@ -34,6 +34,22 @@ export type PendingOfflineFieldOp = z.infer<typeof ZPendingOfflineFieldOpSchema>
 export type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 /**
+ * Safely returns `window.sessionStorage`, catching `SecurityError` in sandboxed
+ * or third-party-storage-blocked cross-origin iframes.
+ */
+export const getSafeSessionStorage = (): StorageLike | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
+};
+
+/**
  * Builds a deterministic storage key scoped to `(envelopeId, recipientId)`.
  * Never includes signing tokens, OTPs, or credentials in storage keys or values.
  */

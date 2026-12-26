@@ -297,7 +297,7 @@ export const SignaturePadDraw = ({ className, value, onChange, ...props }: Signa
       >
         <button
           type="button"
-          className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full px-3 text-muted-foreground/80 text-xs ring-offset-background hover:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full px-3 text-muted-foreground text-xs ring-offset-background hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           onClick={() => onClearClick()}
         >
           <Trans>Clear Signature</Trans>
@@ -313,7 +313,7 @@ export const SignaturePadDraw = ({ className, value, onChange, ...props }: Signa
           <button
             type="button"
             title={t`Undo`}
-            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full p-2 text-muted-foreground/80 text-xs ring-offset-background hover:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full p-2 text-muted-foreground text-xs ring-offset-background hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             onClick={onUndoClick}
           >
             <Undo2 className="h-4 w-4" />

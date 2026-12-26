@@ -134,5 +134,9 @@ const getAccessAuth2FAMethod = (accessAuthOptions: TRecipientAccessAuth) => {
     return 'authenticator' as const;
   }
 
+  if (accessAuthOptions.method === 'sms') {
+    return 'external' as const;
+  }
+
   return 'email' as const;
 };

@@ -75,7 +75,6 @@ export const resolveRecipientAuthMode = ({
 };
 
 export const buildEsignConsentSummary = ({
-  openedLog,
   completedLog,
 }: {
   openedLog?: Pick<TDocumentAuditLogBaseSchema, 'createdAt' | 'ipAddress' | 'userAgent'> | null;
@@ -90,9 +89,8 @@ export const buildEsignConsentSummary = ({
       })
     | null;
 }): EsignConsentSummary => {
-  const consentLog = completedLog ?? openedLog ?? null;
-
-  if (!consentLog) {
+  // Never infer ESIGN consent from an open/view event; only completed signers have consented.
+  if (!completedLog) {
     return {
       consentedAtIso: null,
       ipAddress: null,
@@ -101,14 +99,14 @@ export const buildEsignConsentSummary = ({
   }
 
   const explicitConsentedAt =
-    completedLog?.data?.esignConsent?.accepted && completedLog.data.esignConsent.consentedAtIso
+    completedLog.data?.esignConsent?.accepted && completedLog.data.esignConsent.consentedAtIso
       ? completedLog.data.esignConsent.consentedAtIso
       : null;
 
   return {
-    consentedAtIso: explicitConsentedAt ?? consentLog.createdAt.toISOString(),
-    ipAddress: consentLog.ipAddress ?? null,
-    userAgent: consentLog.userAgent ?? null,
+    consentedAtIso: explicitConsentedAt ?? completedLog.createdAt.toISOString(),
+    ipAddress: completedLog.ipAddress ?? null,
+    userAgent: completedLog.userAgent ?? null,
   };
 };
 

@@ -6,6 +6,7 @@ import { expect, type Page, test } from '@playwright/test';
 import type { Document, Team } from '@prisma/client';
 
 import { apiSignin } from '../fixtures/authentication';
+import { acceptEsignConsentIfVisible } from '../fixtures/envelope-signing';
 import { signSignaturePad } from '../fixtures/signature';
 
 /**
@@ -209,6 +210,7 @@ test.describe('[DOCUMENT_FLOW]: Duplicate Recipients', () => {
       await page.locator('[data-field-type="SIGNATURE"]:not([data-readonly="true"])').first().click();
 
       await page.getByRole('button', { name: 'Complete' }).click();
+      await acceptEsignConsentIfVisible(page);
       await page.getByRole('button', { name: 'Sign' }).click();
 
       // Verify completion

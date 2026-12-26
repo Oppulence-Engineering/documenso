@@ -1,6 +1,5 @@
 import { AppError, AppErrorCode } from '../../errors/app-error';
 import { env } from '../../utils/env';
-import { fetchWithTimeout } from '../../utils/timeout';
 import { type DetectedField, ZSubmitDetectedFieldsInputSchema } from './envelope/detect-fields/schema';
 
 export type ZdrOpenAiCompatibleConfig = {
@@ -11,6 +10,59 @@ export type ZdrOpenAiCompatibleConfig = {
 
 const DEFAULT_ZDR_MODEL = 'gpt-4o-mini';
 const DEFAULT_ZDR_TIMEOUT_MS = 45_000;
+const MAX_ZDR_RESPONSE_BYTES = 2 * 1024 * 1024;
+
+const readBoundedJsonText = async (response: Response, maxBytes: number): Promise<string> => {
+  const contentLength = Number(response.headers.get('content-length'));
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    await response.body?.cancel();
+    throw new AppError(AppErrorCode.UNKNOWN_ERROR, {
+      message: 'ZDR AI provider response exceeded maximum allowed size',
+      statusCode: 502,
+    });
+  }
+
+  if (!response.body) {
+    const text = await response.text();
+    if (Buffer.byteLength(text, 'utf-8') > maxBytes) {
+      throw new AppError(AppErrorCode.UNKNOWN_ERROR, {
+        message: 'ZDR AI provider response exceeded maximum allowed size',
+        statusCode: 502,
+      });
+    }
+    return text;
+  }
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+
+      if (done) {
+        break;
+      }
+
+      totalBytes += value.byteLength;
+
+      if (totalBytes > maxBytes) {
+        await reader.cancel();
+        throw new AppError(AppErrorCode.UNKNOWN_ERROR, {
+          message: 'ZDR AI provider response exceeded maximum allowed size',
+          statusCode: 502,
+        });
+      }
+
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  return Buffer.concat(chunks).toString('utf-8');
+};
 
 /**
  * Explicit kill switch for `POST /api/ai/detect-fields`.
@@ -146,46 +198,69 @@ export const detectFieldsWithZdrProvider = async ({
     ],
   });
 
-  const response = fetchImpl
-    ? await fetchImpl(endpoint, {
-        method: 'POST',
-        headers,
-        body: requestBody,
-        redirect: 'error',
-      })
-    : await fetchWithTimeout(endpoint, {
-        method: 'POST',
-        headers,
-        body: requestBody,
-        redirect: 'error',
-        timeoutMs,
-      });
+  const controller = new AbortController();
+  const timeoutHandle = setTimeout(() => controller.abort(), timeoutMs);
+  const activeFetch = fetchImpl ?? fetch;
 
-  if (!response.ok) {
-    throw new AppError(AppErrorCode.UNKNOWN_ERROR, {
-      message: `ZDR AI provider returned HTTP ${response.status}`,
-      statusCode: 502,
+  let rawResponseText: string;
+
+  try {
+    const response = await activeFetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: requestBody,
+      redirect: 'error',
+      signal: controller.signal,
     });
+
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new AppError(AppErrorCode.UNKNOWN_ERROR, {
+        message: `ZDR AI provider returned HTTP ${response.status}`,
+        statusCode: 502,
+      });
+    }
+
+    rawResponseText = await readBoundedJsonText(response, MAX_ZDR_RESPONSE_BYTES);
+  } finally {
+    clearTimeout(timeoutHandle);
   }
 
-  const completion = (await response.json()) as {
+  let completion: {
     choices?: Array<{
       message?: {
-        content?: string | null;
+        content?: string | Array<{ type?: string; text?: string }> | null;
       };
     }>;
-  };
+  } | null;
 
-  const rawContent = completion.choices?.[0]?.message?.content;
+  try {
+    completion = JSON.parse(rawResponseText) as typeof completion;
+  } catch {
+    return [];
+  }
+
+  const rawMessageContent = completion?.choices?.[0]?.message?.content;
+  const rawContent = Array.isArray(rawMessageContent)
+    ? rawMessageContent
+        .map((part) => (typeof part?.text === 'string' ? part.text : ''))
+        .join('')
+        .trim()
+    : rawMessageContent;
 
   if (!rawContent) {
     return [];
   }
 
+  const cleanedContent = rawContent
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '');
+
   let parsedJson: unknown;
 
   try {
-    parsedJson = JSON.parse(rawContent);
+    parsedJson = JSON.parse(cleanedContent);
   } catch {
     return [];
   }
@@ -196,5 +271,9 @@ export const detectFieldsWithZdrProvider = async ({
     return [];
   }
 
-  return validated.data.fields ?? [];
+  // Drop inverted or zero-area boxes before persistence so malformed LLM output cannot abort the batch.
+  return (validated.data.fields ?? []).filter((field) => {
+    const [yMin, xMin, yMax, xMax] = field.box2d;
+    return yMax > yMin && xMax > xMin;
+  });
 };

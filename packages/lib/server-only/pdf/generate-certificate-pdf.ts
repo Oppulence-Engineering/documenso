@@ -91,9 +91,9 @@ export const generateCertificatePdf = async (options: GenerateCertificatePdfOpti
         (log) => log.type === 'DOCUMENT_OPENED' && log.data.recipientId === recipientId,
       );
 
-      const documentRecipientCompleted: TDocumentAuditLogBaseSchema | undefined = auditLogs[
-        'DOCUMENT_RECIPIENT_COMPLETED'
-      ].find((log) => log.type === 'DOCUMENT_RECIPIENT_COMPLETED' && log.data.recipientId === recipientId);
+      const documentRecipientCompleted = auditLogs['DOCUMENT_RECIPIENT_COMPLETED'].find(
+        (log) => log.type === 'DOCUMENT_RECIPIENT_COMPLETED' && log.data.recipientId === recipientId,
+      );
 
       const documentRecipientRejected: TDocumentAuditLogBaseSchema | undefined = auditLogs[
         'DOCUMENT_RECIPIENT_REJECTED'

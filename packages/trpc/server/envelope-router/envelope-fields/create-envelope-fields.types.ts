@@ -105,6 +105,11 @@ export const ZCreateEnvelopeFieldsRequestSchema = z
 
       const space = field.coordinateSpace ?? value.coordinateSpace ?? 'percent';
 
+      // Preserve legacy percent-space behaviour; strictly validate normalized [0..1] bounding boxes.
+      if (space !== 'normalized_0_1') {
+        continue;
+      }
+
       try {
         normalizeFieldCoordinates({
           page: field.page,

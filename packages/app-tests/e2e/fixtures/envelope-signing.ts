@@ -109,6 +109,14 @@ export const getCompleteButton = (page: Page) => page.getByRole('button', { name
 
 export const getNextFieldButton = (page: Page) => page.getByRole('button', { name: 'Next Field', exact: true }).first();
 
+export const acceptEsignConsentIfVisible = async (page: Page) => {
+  const consentCheckbox = page.getByTestId('esign-explicit-consent-checkbox');
+
+  if (await consentCheckbox.isVisible()) {
+    await consentCheckbox.check();
+  }
+};
+
 /**
  * Opens the completion dialog and confirms signing.
  *
@@ -124,11 +132,7 @@ export const completeSigning = async (page: Page, recipientDetails?: { name: str
     await page.getByRole('textbox', { name: 'Your Email' }).fill(recipientDetails.email);
   }
 
-  const consentCheckbox = page.getByTestId('esign-consent-checkbox');
-
-  if (await consentCheckbox.isVisible()) {
-    await consentCheckbox.check();
-  }
+  await acceptEsignConsentIfVisible(page);
 
   await page.getByRole('button', { name: 'Sign' }).click();
 };

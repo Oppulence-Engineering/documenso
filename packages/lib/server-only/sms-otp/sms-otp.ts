@@ -68,8 +68,89 @@ export type SmsOtpCounterStore = {
   increment: (key: string, ttlSeconds: number) => Promise<number>;
 };
 
+export type SmsOtpDispatchMarkerStore = {
+  markDispatched: (envelopeId: string, recipientId: number, ttlSeconds: number) => Promise<void>;
+  hasActiveDispatch: (envelopeId: string, recipientId: number) => Promise<boolean>;
+};
+
 export type SmsOtpReplayStore = {
   consumeDigest: (digest: string, expiresAt: Date) => Promise<boolean>;
+};
+
+const inMemoryDispatchMarkers = new Map<string, number>();
+const MAX_IN_MEMORY_DISPATCH_MARKERS = 10_000;
+
+const createDispatchMarkerStore = (redis: Redis | null): SmsOtpDispatchMarkerStore => {
+  const prefix = env('NEXT_PRIVATE_REDIS_PREFIX')?.trim() || 'documenso';
+
+  return {
+    markDispatched: async (envelopeId: string, recipientId: number, ttlSeconds: number): Promise<void> => {
+      const markerKey = `${envelopeId}:${recipientId}`;
+
+      if (redis) {
+        try {
+          await redis.set(`${prefix}:sms-otp:active:${markerKey}`, '1', 'EX', ttlSeconds);
+          return;
+        } catch (err) {
+          logger.error({
+            msg: 'Failed to store SMS OTP dispatch marker in Redis',
+            err,
+          });
+          throw new AppError(AppErrorCode.UNKNOWN_ERROR, {
+            message: 'Service temporarily unavailable',
+            statusCode: 503,
+          });
+        }
+      }
+
+      const nowMs = Date.now();
+      for (const [k, exp] of inMemoryDispatchMarkers.entries()) {
+        if (exp <= nowMs) {
+          inMemoryDispatchMarkers.delete(k);
+        }
+      }
+
+      if (inMemoryDispatchMarkers.size >= MAX_IN_MEMORY_DISPATCH_MARKERS) {
+        const oldestKey = inMemoryDispatchMarkers.keys().next().value;
+        if (oldestKey) {
+          inMemoryDispatchMarkers.delete(oldestKey);
+        }
+      }
+
+      inMemoryDispatchMarkers.set(markerKey, nowMs + ttlSeconds * 1000);
+    },
+    hasActiveDispatch: async (envelopeId: string, recipientId: number): Promise<boolean> => {
+      const markerKey = `${envelopeId}:${recipientId}`;
+
+      if (redis) {
+        try {
+          const exists = await redis.exists(`${prefix}:sms-otp:active:${markerKey}`);
+          return exists === 1;
+        } catch (err) {
+          logger.error({
+            msg: 'Failed to read SMS OTP dispatch marker from Redis',
+            err,
+          });
+          throw new AppError(AppErrorCode.UNKNOWN_ERROR, {
+            message: 'Service temporarily unavailable',
+            statusCode: 503,
+          });
+        }
+      }
+
+      const expiresAt = inMemoryDispatchMarkers.get(markerKey);
+      if (!expiresAt) {
+        return false;
+      }
+
+      if (expiresAt <= Date.now()) {
+        inMemoryDispatchMarkers.delete(markerKey);
+        return false;
+      }
+
+      return true;
+    },
+  };
 };
 
 const createRedisCounterStore = (redis: Redis): SmsOtpCounterStore => {
@@ -200,7 +281,20 @@ export const enforceSmsOtpDispatchRateLimit = async ({
   const store = counterStore ?? (redisClient ? createRedisCounterStore(redisClient) : null);
 
   if (store) {
-    const ipCount = await store.increment(`dispatch:ip:${ipAddress}`, SMS_OTP_DISPATCH_WINDOW_SECONDS);
+    let ipCount: number;
+
+    try {
+      ipCount = await store.increment(`dispatch:ip:${ipAddress}`, SMS_OTP_DISPATCH_WINDOW_SECONDS);
+    } catch (err) {
+      logger.error({
+        msg: 'SMS OTP dispatch rate-limit store error',
+        err,
+      });
+      throw new AppError(AppErrorCode.UNKNOWN_ERROR, {
+        message: 'Service temporarily unavailable',
+        statusCode: 503,
+      });
+    }
 
     if (ipCount > SMS_OTP_MAX_IP_DISPATCHES_PER_WINDOW) {
       throw new AppError(AppErrorCode.TOO_MANY_REQUESTS, {
@@ -210,7 +304,20 @@ export const enforceSmsOtpDispatchRateLimit = async ({
     }
 
     if (recipientId !== undefined) {
-      const count = await store.increment(`dispatch:recipient:${recipientId}`, SMS_OTP_DISPATCH_WINDOW_SECONDS);
+      let count: number;
+
+      try {
+        count = await store.increment(`dispatch:recipient:${recipientId}`, SMS_OTP_DISPATCH_WINDOW_SECONDS);
+      } catch (err) {
+        logger.error({
+          msg: 'SMS OTP dispatch rate-limit store error',
+          err,
+        });
+        throw new AppError(AppErrorCode.UNKNOWN_ERROR, {
+          message: 'Service temporarily unavailable',
+          statusCode: 503,
+        });
+      }
 
       if (count > SMS_OTP_MAX_DISPATCHES_PER_WINDOW) {
         throw new AppError(AppErrorCode.TOO_MANY_REQUESTS, {
@@ -244,18 +351,24 @@ export const enforceSmsOtpVerifyRateLimit = async ({
   const store = counterStore ?? (redisClient ? createRedisCounterStore(redisClient) : null);
 
   if (store) {
-    const ipCount = await store.increment(`verify:ip:${ipAddress}`, SMS_OTP_VERIFY_WINDOW_SECONDS);
+    let ipCount: number;
+    let count: number;
 
-    if (ipCount > SMS_OTP_MAX_IP_VERIFY_ATTEMPTS) {
-      throw new AppError(AppErrorCode.TOO_MANY_REQUESTS, {
-        message: 'Too many failed verification attempts. Please request a new code later.',
-        statusCode: 429,
+    try {
+      ipCount = await store.increment(`verify:ip:${ipAddress}`, SMS_OTP_VERIFY_WINDOW_SECONDS);
+      count = await store.increment(`verify:recipient:${recipientId}`, SMS_OTP_VERIFY_WINDOW_SECONDS);
+    } catch (err) {
+      logger.error({
+        msg: 'SMS OTP verification rate-limit store error',
+        err,
+      });
+      throw new AppError(AppErrorCode.UNKNOWN_ERROR, {
+        message: 'Service temporarily unavailable',
+        statusCode: 503,
       });
     }
 
-    const count = await store.increment(`verify:recipient:${recipientId}`, SMS_OTP_VERIFY_WINDOW_SECONDS);
-
-    if (count > SMS_OTP_MAX_VERIFY_ATTEMPTS) {
+    if (ipCount > SMS_OTP_MAX_IP_VERIFY_ATTEMPTS || count > SMS_OTP_MAX_VERIFY_ATTEMPTS) {
       throw new AppError(AppErrorCode.TOO_MANY_REQUESTS, {
         message: 'Too many failed verification attempts. Please request a new code later.',
         statusCode: 429,
@@ -285,6 +398,9 @@ export const verifySmsOtpCode = async ({
   now = Date.now(),
   encryptionKey,
   counterStore,
+  skipRateLimit = false,
+  requireActiveDispatch = true,
+  dispatchMarkerStore,
   replayStore = prismaReplayStore,
 }: {
   envelopeId: string;
@@ -294,13 +410,27 @@ export const verifySmsOtpCode = async ({
   now?: number;
   encryptionKey?: string;
   counterStore?: SmsOtpCounterStore;
+  skipRateLimit?: boolean;
+  requireActiveDispatch?: boolean;
+  dispatchMarkerStore?: SmsOtpDispatchMarkerStore;
   replayStore?: SmsOtpReplayStore;
 }): Promise<boolean> => {
-  await enforceSmsOtpVerifyRateLimit({
-    recipientId,
-    ipAddress,
-    counterStore,
-  });
+  if (!skipRateLimit) {
+    await enforceSmsOtpVerifyRateLimit({
+      recipientId,
+      ipAddress,
+      counterStore,
+    });
+  }
+
+  if (requireActiveDispatch) {
+    const markerStore = dispatchMarkerStore ?? createDispatchMarkerStore(getOptionalRedisClient());
+    const hasActive = await markerStore.hasActiveDispatch(envelopeId, recipientId);
+
+    if (!hasActive) {
+      return false;
+    }
+  }
 
   const normalizedCode = code.trim();
 
@@ -419,6 +549,7 @@ export type DispatchSmsOtpOptions = {
   now?: number;
   encryptionKey?: string;
   counterStore?: SmsOtpCounterStore;
+  dispatchMarkerStore?: SmsOtpDispatchMarkerStore;
   sendSync?: (options: {
     webhook: SmsOtpWebhookTarget;
     data: {
@@ -460,6 +591,7 @@ export const dispatchSmsOtp = async ({
   now = Date.now(),
   encryptionKey,
   counterStore,
+  dispatchMarkerStore,
   sendSync,
   sendEmailFallback,
   writeAuditLog,
@@ -548,6 +680,9 @@ export const dispatchSmsOtp = async ({
       statusCode: 502,
     });
   }
+
+  const markerStore = dispatchMarkerStore ?? createDispatchMarkerStore(getOptionalRedisClient());
+  await markerStore.markDispatched(envelopeId, recipientId, Math.ceil(SMS_OTP_TTL_MS / 1000));
 
   if (writeAuditLog) {
     await writeAuditLog({
@@ -659,9 +794,16 @@ export const requestRecipientSmsOtp = async ({
   const webhook = await findSmsOtpWebhook(envelope.teamId);
 
   if (!webhook) {
+    logger.warn({
+      msg: 'SMS OTP requested for team without configured otp.dispatch webhook',
+      teamId: envelope.teamId,
+      envelopeId: envelope.id,
+      recipientId: recipient.id,
+    });
+
     throw new AppError(AppErrorCode.EXTERNAL_2FA_DELIVERY_FAILED, {
-      message: 'No SMS OTP webhook subscriber is configured for this team',
-      statusCode: 400,
+      message: 'The verification code could not be sent',
+      statusCode: 502,
     });
   }
 

@@ -68,6 +68,22 @@ export const DocumentSigningPageViewV2 = () => {
 
   const { t } = useLingui();
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const expandSidebarButtonRef = useRef<HTMLButtonElement>(null);
+  const collapseSidebarButtonRef = useRef<HTMLButtonElement>(null);
+
+  const handleExpandSidebar = () => {
+    setIsSidebarCollapsed(false);
+    window.requestAnimationFrame(() => {
+      collapseSidebarButtonRef.current?.focus();
+    });
+  };
+
+  const handleCollapseSidebar = () => {
+    setIsSidebarCollapsed(true);
+    window.requestAnimationFrame(() => {
+      expandSidebarButtonRef.current?.focus();
+    });
+  };
 
   /**
    * The fields still to be filled in for the current recipient or selected assistant
@@ -103,10 +119,12 @@ export const DocumentSigningPageViewV2 = () => {
           {isSidebarCollapsed && (
             <div className="flex justify-center pt-4">
               <Button
+                ref={expandSidebarButtonRef}
                 variant="ghost"
-                className="h-7 w-7 p-0"
+                className="min-h-11 min-w-11 p-0"
+                aria-expanded={false}
                 aria-label={t`Expand sidebar`}
-                onClick={() => setIsSidebarCollapsed(false)}
+                onClick={handleExpandSidebar}
               >
                 <PanelLeftOpenIcon className="h-4 w-4" />
               </Button>
@@ -133,10 +151,12 @@ export const DocumentSigningPageViewV2 = () => {
                   </span>
 
                   <Button
+                    ref={collapseSidebarButtonRef}
                     variant="ghost"
-                    className="h-7 w-7 p-0"
+                    className="min-h-11 min-w-11 p-0"
+                    aria-expanded={!isSidebarCollapsed}
                     aria-label={t`Collapse sidebar`}
-                    onClick={() => setIsSidebarCollapsed(true)}
+                    onClick={handleCollapseSidebar}
                   >
                     <PanelLeftCloseIcon className="h-4 w-4" />
                   </Button>

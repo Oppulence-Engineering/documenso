@@ -19,12 +19,15 @@ const execFileAsync = promisify(execFile);
 const SAFE_ASSET_NAME = /^[a-zA-Z0-9._-]+$/;
 const RESERVED_ASSET_NAMES = new Set(['main.typ', 'output.pdf']);
 const DEFAULT_MAX_OUTPUT_PDF_BYTES = 50 * 1024 * 1024;
+const MAX_TYPST_ASSETS = 50;
+const RASTER_ASSET_EXT = /\.(?:png|jpe?g|gif|webp)$/i;
 
-// Reject Typst directives that attempt filesystem traversal or outbound/host package imports.
+// Reject Typst directives that attempt filesystem traversal, dynamic eval/wasm plugins, or external packages.
 const TYPST_DISALLOWED_PATTERNS = [
   /(?:#|\b)(?:read|include|import|image|csv|json|toml|yaml|xml|bytes)\s*\([^)]*(?:\.\.|\/etc\/|\/proc\/|\/sys\/|file:\/\/|@preview\/|@local\/)/i,
   /(?:#|\b)(?:include|import)\s+["'][^"']*(?:\.\.|\/etc\/|\/proc\/|\/sys\/|file:\/\/|@preview\/|@local\/)/i,
   /["']@(?:preview|local)\/[^"']+["']/i,
+  /(?:#|\b)(?:eval|plugin)\s*\(/i,
 ];
 
 export type TypstCompileExecutor = (options: {
@@ -34,6 +37,7 @@ export type TypstCompileExecutor = (options: {
   rootDir: string;
   timeoutMs: number;
   maxOutputBytes: number;
+  maxPages: number;
 }) => Promise<Buffer>;
 
 export type CompileTypstToPdfOptions = {
@@ -57,18 +61,42 @@ const defaultTypstExecutor: TypstCompileExecutor = async ({
   rootDir,
   timeoutMs,
   maxOutputBytes,
+  maxPages,
 }) => {
-  // Isolate environment so Typst cannot read host secrets or $XDG_DATA_HOME local packages.
-  await execFileAsync(binaryPath, ['compile', '--root', rootDir, inputPath, outputPath], {
-    timeout: timeoutMs,
-    maxBuffer: 4 * 1024 * 1024,
-    env: {
-      PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
-      HOME: rootDir,
-      XDG_CACHE_HOME: rootDir,
-      XDG_DATA_HOME: rootDir,
+  // Isolate environment, disable system fonts & package registries, cap serialized pages, and force SIGKILL on timeout.
+  await execFileAsync(
+    binaryPath,
+    [
+      'compile',
+      '--root',
+      rootDir,
+      '--ignore-system-fonts',
+      '--package-path',
+      '/dev/null',
+      '--package-cache-path',
+      '/dev/null',
+      '--pages',
+      `1-${maxPages + 1}`,
+      inputPath,
+      outputPath,
+    ],
+    {
+      timeout: timeoutMs,
+      killSignal: 'SIGKILL',
+      maxBuffer: 4 * 1024 * 1024,
+      env: {
+        PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
+        HOME: rootDir,
+        XDG_CACHE_HOME: rootDir,
+        XDG_DATA_HOME: rootDir,
+        HTTP_PROXY: 'http://127.0.0.1:0',
+        HTTPS_PROXY: 'http://127.0.0.1:0',
+        http_proxy: 'http://127.0.0.1:0',
+        https_proxy: 'http://127.0.0.1:0',
+        NO_PROXY: '',
+      },
     },
-  });
+  );
 
   const fileStat = await stat(outputPath);
 
@@ -112,6 +140,14 @@ export const compileTypstToPdf = async ({
   let totalBytes = sourceBuffer.byteLength;
   const typstSourcesToScan: string[] = [source];
 
+  if (assets.length > MAX_TYPST_ASSETS) {
+    throw new AppError('CONVERSION_INVALID_ASSET', {
+      message: `Too many Typst assets (${assets.length} > ${MAX_TYPST_ASSETS})`,
+      userMessage: 'Too many embedded assets in template compilation payload.',
+      statusCode: 422,
+    });
+  }
+
   for (const asset of assets) {
     const lowerName = asset.filename.toLowerCase();
 
@@ -131,7 +167,7 @@ export const compileTypstToPdf = async ({
     const buf = typeof asset.content === 'string' ? Buffer.from(asset.content, 'utf-8') : asset.content;
     totalBytes += buf.byteLength;
 
-    if (lowerName.endsWith('.typ') || typeof asset.content === 'string') {
+    if (!RASTER_ASSET_EXT.test(lowerName) || typeof asset.content === 'string') {
       typstSourcesToScan.push(buf.toString('utf-8'));
     }
   }
@@ -169,6 +205,7 @@ export const compileTypstToPdf = async ({
       rootDir: workDir,
       timeoutMs,
       maxOutputBytes,
+      maxPages,
     });
 
     if (pdfBuffer.byteLength > maxOutputBytes) {

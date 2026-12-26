@@ -89,7 +89,9 @@ export const formatPublicSealVerification = (
   }
 
   const proof = parsed.data;
-  const signerCount = record.envelope.recipients.filter((recipient) => recipient.role !== RecipientRole.CC).length;
+  const signerCount = record.envelope.recipients.filter(
+    (recipient) => recipient.role === RecipientRole.SIGNER || recipient.role === RecipientRole.APPROVER,
+  ).length;
 
   return {
     verified: true,

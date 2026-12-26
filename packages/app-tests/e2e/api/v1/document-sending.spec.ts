@@ -14,7 +14,7 @@ import { seedBlankDocument, seedPendingDocumentWithFullFields } from '@documenso
 import { seedUser } from '@documenso/prisma/seed/users';
 import { expect, test } from '@playwright/test';
 import { nanoid } from 'nanoid';
-
+import { acceptEsignConsentIfVisible } from '../../fixtures/envelope-signing';
 import { signSignaturePad } from '../../fixtures/signature';
 
 test.describe('Document API', () => {
@@ -614,6 +614,7 @@ test.describe('Document API', () => {
       await page.locator(`#field-${signerField.id}`).getByRole('button').click();
 
       await page.getByRole('button', { name: 'Complete' }).click();
+      await acceptEsignConsentIfVisible(page);
       await page.getByRole('button', { name: 'Sign' }).click();
       await page.waitForURL(`/sign/${signer.token}/complete`);
     }

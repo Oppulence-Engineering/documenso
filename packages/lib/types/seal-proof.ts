@@ -21,6 +21,10 @@ export const ZEnvelopeSealProofArchiveSchema = z.object({
   bucket: z.string(),
   prefix: z.string(),
   archivedAt: z.string(),
+  postSealSha256: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
   objectLockMode: z.enum(['GOVERNANCE', 'COMPLIANCE']).nullable(),
   retainUntilDate: z.string().nullable(),
   objects: z.array(ZEnvelopeSealProofArchiveObjectSchema),

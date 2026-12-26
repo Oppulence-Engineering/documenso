@@ -10,7 +10,7 @@ import {
   SendStatus,
   SigningStatus,
 } from '@prisma/client';
-
+import { acceptEsignConsentIfVisible } from '../fixtures/envelope-signing';
 import { signDirectSignaturePad, signSignaturePad } from '../fixtures/signature';
 
 test('[NEXT_RECIPIENT_DICTATION]: should allow updating next recipient when dictation is enabled', async ({ page }) => {
@@ -75,6 +75,7 @@ test('[NEXT_RECIPIENT_DICTATION]: should allow updating next recipient when dict
   await dialog.getByLabel('Email').fill('new.recipient@example.com');
 
   // Submit and verify completion
+  await acceptEsignConsentIfVisible(page);
   await page.getByRole('button', { name: 'Sign' }).click();
   await page.waitForURL(`${signUrl}/complete`);
 
@@ -159,6 +160,7 @@ test('[NEXT_RECIPIENT_DICTATION]: should not show dictation UI when disabled', a
   await expect(page.getByRole('button', { name: 'Update Recipient' })).not.toBeVisible();
 
   // Submit and verify completion
+  await acceptEsignConsentIfVisible(page);
   await page.getByRole('button', { name: 'Sign' }).click();
   await page.waitForURL(`${signUrl}/complete`);
 
@@ -243,6 +245,7 @@ test('[NEXT_RECIPIENT_DICTATION]: should work with parallel signing flow', async
     await expect(page.getByRole('button', { name: 'Update Recipient' })).not.toBeVisible();
 
     // Submit and verify completion
+    await acceptEsignConsentIfVisible(page);
     await page.getByRole('button', { name: 'Sign' }).click();
     await page.waitForURL(`${signUrl}/complete`);
   }
@@ -311,6 +314,7 @@ test('[NEXT_RECIPIENT_DICTATION]: should allow assistant to dictate next signer'
 
     if (field.type === FieldType.SIGNATURE) {
       await signDirectSignaturePad(page);
+      await acceptEsignConsentIfVisible(page);
       await page.getByRole('button', { name: 'Sign', exact: true }).click();
     }
 
@@ -462,6 +466,7 @@ test('[NEXT_RECIPIENT_DICTATION]: should skip CC recipient when dictating next s
   await expect(dialog.getByLabel('Email')).toHaveValue(secondSigner.email);
 
   // Submit and verify completion
+  await acceptEsignConsentIfVisible(page);
   await page.getByRole('button', { name: 'Sign' }).click();
   await page.waitForURL(`${signUrl}/complete`);
 
@@ -577,6 +582,7 @@ test('[NEXT_RECIPIENT_DICTATION]: should not offer dictation when CC recipient i
     }
 
     // Submit and verify completion
+    await acceptEsignConsentIfVisible(page);
     await page.getByRole('button', { name: 'Sign' }).click();
     await page.waitForURL(`${signUrl}/complete`);
   }

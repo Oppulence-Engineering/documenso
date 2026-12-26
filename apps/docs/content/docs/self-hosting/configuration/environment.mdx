@@ -114,7 +114,7 @@ Documenso supports multiple email transports for sending notifications.
 
 | Variable                      | Description                                                           | Default     |
 | ----------------------------- | --------------------------------------------------------------------- | ----------- |
-| `NEXT_PRIVATE_SMTP_TRANSPORT` | Email transport: `smtp-auth`, `smtp-api`, `resend`, or `mailchannels` | `smtp-auth` |
+| `NEXT_PRIVATE_SMTP_TRANSPORT` | Email transport: `smtp-auth`, `smtp-api`, `resend`, `mailchannels`, or `sesv2` | `smtp-auth` |
 
 ### SMTP Authentication (smtp-auth)
 
@@ -206,7 +206,7 @@ Documenso requires a certificate to digitally sign documents.
 
 | Variable                         | Description                                       | Default |
 | -------------------------------- | ------------------------------------------------- | ------- |
-| `NEXT_PRIVATE_SIGNING_TRANSPORT` | Signing backend: `local`, `gcloud-hsm`, or `csc`  | `local` |
+| `NEXT_PRIVATE_SIGNING_TRANSPORT` | Signing backend: `local` or `gcloud-hsm`          | `local` |
 
 ### Local Signing
 
@@ -232,23 +232,14 @@ Documenso requires a certificate to digitally sign documents.
 
 Commercial CSC QES adapters are excluded from this pure AGPL-3.0 fork. For production deployments, configure Google Cloud HSM (`NEXT_PRIVATE_SIGNING_TRANSPORT=gcloud-hsm`) with your AATL certificate chain and RFC 3161 TSA failover URLs (`NEXT_PRIVATE_SIGNING_TIMESTAMP_AUTHORITY`). See `SIGNING.md` for the full setup and rotation runbook.
 
-#### Derived Public Variables
-
-The following client-visible variable is **derived automatically** from the private transport at server startup. Do not set it manually — any value set in the environment is overwritten on boot.
-
-| Variable                              | Derived from                                       | Value                                             |
-| ------------------------------------- | -------------------------------------------------- | ------------------------------------------------- |
-| `NEXT_PUBLIC_SIGNING_TRANSPORT_IS_CSC` | `NEXT_PRIVATE_SIGNING_TRANSPORT === 'csc'`        | `'true'` when CSC mode is active, else `'false'` |
-
-The authoring UI uses this flag to gate features that AES/QES envelopes cannot support (parallel signing, assistant role, dictate next signer). Deriving it from the private transport prevents the client-side flag from drifting from the real server-side configuration.
-
 ### Signature Options
 
-| Variable                                    | Description                                                 | Default    |
-| ------------------------------------------- | ----------------------------------------------------------- | ---------- |
-| `NEXT_PRIVATE_SIGNING_TIMESTAMP_AUTHORITY`  | Comma-separated timestamp authority URLs for LTV signatures (RFC 3161 TSA failover chain). Optional for `local` / `gcloud-hsm` (signatures omit the timestamp when unset). See [Timestamp Server](/docs/self-hosting/configuration/signing-certificate/timestamp-server). |            |
-| `NEXT_PUBLIC_SIGNING_CONTACT_INFO`          | Contact info embedded in PDF signatures                     | Webapp URL |
-| `NEXT_PRIVATE_USE_LEGACY_SIGNING_SUBFILTER` | Use `adbe.pkcs7.detached` instead of `ETSI.CAdES.detached`  | `false`    |
+| Variable                                    | Description                                                                                                                                                                                             | Default    |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
+| `NEXT_PRIVATE_SIGNING_TIMESTAMP_AUTHORITY`  | Comma-separated RFC 3161 timestamp authority failover URLs for LTV signatures. **Required (fail-closed) in `NODE_ENV=production`** unless `NEXT_PRIVATE_SIGNING_ALLOW_NO_TSA="true"` is explicitly set. See [Timestamp Server](/docs/self-hosting/configuration/signing-certificate/timestamp-server). |            |
+| `NEXT_PRIVATE_SIGNING_ALLOW_NO_TSA`         | Set to `true` only for air-gapped or non-production CI environments running without an RFC 3161 TSA                                                                                                    | `false`    |
+| `NEXT_PUBLIC_SIGNING_CONTACT_INFO`          | Contact info embedded in PDF signatures                                                                                                                                                                 | Webapp URL |
+| `NEXT_PRIVATE_USE_LEGACY_SIGNING_SUBFILTER` | Use `adbe.pkcs7.detached` instead of `ETSI.CAdES.detached`                                                                                                                                              | `false`    |
 
 For detailed certificate setup, see [Signing Certificate](/docs/self-hosting/configuration/signing-certificate).
 
@@ -271,7 +262,6 @@ For detailed certificate setup, see [Signing Certificate](/docs/self-hosting/con
 | `NEXT_PUBLIC_DISABLE_OIDC_SIGNIN`            | Hide the OIDC signin button                                                         | `false` |
 | `NEXT_PUBLIC_DISABLE_OIDC_AUTO_REDIRECT`     | Disable the automatic `/signin` redirect when OIDC is the only enabled transport    | `false` |
 | `NEXT_PUBLIC_POSTHOG_KEY`             | PostHog API key for analytics and feature flags                                     |         |
-| `NEXT_PUBLIC_FEATURE_BILLING_ENABLED` | Enable billing features                                                             | `false` |
 
 ### Signup Restrictions
 
@@ -461,8 +451,9 @@ NEXT_PRIVATE_SMTP_PASSWORD="your-smtp-password"
 NEXT_PRIVATE_SMTP_FROM_NAME="Documenso"
 NEXT_PRIVATE_SMTP_FROM_ADDRESS="noreply@example.com"
 
-# Signing (certificate must be configured)
+# Signing (certificate + RFC 3161 TSA must be configured in production)
 NEXT_PRIVATE_SIGNING_PASSPHRASE="your-certificate-password"
+NEXT_PRIVATE_SIGNING_TIMESTAMP_AUTHORITY="https://timestamp.digicert.com,https://freetsa.org/tsr"
 
 # Signup restrictions (optional)
 # NEXT_PUBLIC_DISABLE_SIGNUP="true"

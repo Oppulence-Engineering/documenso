@@ -128,7 +128,7 @@ spec:
               mountPath: /tmp
 
         - name: gotenberg
-          image: gotenberg/gotenberg:8-libreoffice
+          image: gotenberg/gotenberg:8
           imagePullPolicy: IfNotPresent
           args:
             - gotenberg
@@ -138,7 +138,10 @@ spec:
             - --libreoffice-auto-start
             - --libreoffice-start-timeout=120s
             - --libreoffice-max-queue-size=10
-            - --api-timeout=30s
+            - --chromium-disable-javascript
+            - --chromium-allow-list=^file:///tmp/
+            - --chromium-max-queue-size=10
+            - --api-timeout=45s
             - --pdfengines-disable-routes
             - --webhook-disable
             - --log-level=warn

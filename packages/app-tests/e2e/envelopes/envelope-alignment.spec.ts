@@ -24,6 +24,7 @@ import type { TDistributeEnvelopeRequest } from '../../../trpc/server/envelope-r
 import { ALIGNMENT_TEST_FIELDS } from '../../constants/field-alignment-pdf';
 import { FIELD_META_TEST_FIELDS } from '../../constants/field-meta-pdf';
 import { apiSignin } from '../fixtures/authentication';
+import { acceptEsignConsentIfVisible } from '../fixtures/envelope-signing';
 
 const WEBAPP_BASE_URL = NEXT_PUBLIC_WEBAPP_URL();
 const baseUrl = `${WEBAPP_BASE_URL}/api/v2`;
@@ -282,6 +283,7 @@ test('field placement visual regression', async ({ page, request }, testInfo) =>
   await expect(page.getByRole('heading', { name: 'Sign Document' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Complete' }).click();
+  await acceptEsignConsentIfVisible(page);
   await page.getByRole('button', { name: 'Sign' }).click();
   await page.waitForURL(`${signUrl}/complete`);
 
@@ -422,6 +424,7 @@ test.skip('download envelope images', async ({ page, request }) => {
   await expect(page.getByRole('heading', { name: 'Sign Document' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Complete' }).click();
+  await acceptEsignConsentIfVisible(page);
   await page.getByRole('button', { name: 'Sign' }).click();
   await page.waitForURL(`${signUrl}/complete`);
 

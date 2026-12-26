@@ -14,10 +14,54 @@ const SNS_CERT_CACHE_MAX_SIZE = 32;
 const SNS_CERT_CACHE_TTL_MS = 60 * 60 * 1000;
 const SNS_CERT_MAX_BYTES = 64 * 1024;
 const SNS_CERT_FETCH_TIMEOUT_MS = 5_000;
+const SNS_MAX_MESSAGE_AGE_MS = 15 * 60 * 1000;
+const SNS_MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
+const SNS_MESSAGE_DEDUP_MAX_SIZE = 10_000;
 const BOUNCE_WEBHOOK_TIMEOUT_MS = 10_000;
 const MAX_POSTGRES_INT4 = 2_147_483_647;
 
+const SNS_TOPIC_ARN_REGEX =
+  /^arn:(aws|aws-cn|aws-us-gov):sns:([a-z]{2}(?:-gov)?-[a-z]+-\d+):\d{12}:[A-Za-z0-9_-]{1,256}$/;
+
 const snsCertCache = new Map<string, { pem: string; expiresAtMs: number }>();
+const snsSeenMessageIds = new Map<string, number>();
+
+const parseExpectedSnsHostFromTopicArn = (topicArn: string): string | null => {
+  const match = SNS_TOPIC_ARN_REGEX.exec(topicArn);
+
+  if (!match) {
+    return null;
+  }
+
+  const [, partition, region] = match;
+  const suffix = partition === 'aws-cn' ? 'amazonaws.com.cn' : 'amazonaws.com';
+
+  return `sns.${region.toLowerCase()}.${suffix}`;
+};
+
+const markSnsMessageIdSeen = (messageId: string, nowMs: number): boolean => {
+  // Prune expired entries lazily.
+  for (const [id, expiresAt] of snsSeenMessageIds.entries()) {
+    if (expiresAt <= nowMs) {
+      snsSeenMessageIds.delete(id);
+    }
+  }
+
+  if (snsSeenMessageIds.has(messageId)) {
+    return false;
+  }
+
+  if (snsSeenMessageIds.size >= SNS_MESSAGE_DEDUP_MAX_SIZE) {
+    const oldestKey = snsSeenMessageIds.keys().next().value;
+    if (oldestKey) {
+      snsSeenMessageIds.delete(oldestKey);
+    }
+  }
+
+  snsSeenMessageIds.set(messageId, nowMs + SNS_MAX_MESSAGE_AGE_MS + SNS_MAX_FUTURE_SKEW_MS);
+
+  return true;
+};
 
 const ZSnsEnvelopeSchema = z.object({
   Type: z.enum(['Notification', 'SubscriptionConfirmation', 'UnsubscribeConfirmation']),
@@ -87,7 +131,7 @@ export type EnvelopeEmailBouncedEventData = TWebhookV2EventData[typeof WEBHOOK_V
  * Validates that an AWS SNS `SigningCertURL` or `SubscribeURL` points exclusively
  * to an official AWS SNS HTTPS endpoint, preventing SSRF and forged certificates.
  */
-export const isValidAwsSnsUrl = (rawUrl: string, requirePemSuffix: boolean): boolean => {
+export const isValidAwsSnsUrl = (rawUrl: string, requirePemSuffix: boolean, expectedHost?: string): boolean => {
   let parsed: URL;
 
   try {
@@ -104,7 +148,14 @@ export const isValidAwsSnsUrl = (rawUrl: string, requirePemSuffix: boolean): boo
     return false;
   }
 
-  if (!/^sns\.[a-z0-9-]+\.amazonaws\.com(?:\.cn)?$/i.test(parsed.hostname)) {
+  const host = parsed.hostname.toLowerCase();
+
+  // Strictly match official AWS SNS regional endpoints (never S3 bucket hosts like sns.s3.amazonaws.com).
+  if (!/^sns\.[a-z]{2}(?:-gov)?-[a-z]+-\d+\.amazonaws\.com(?:\.cn)?$/i.test(host)) {
+    return false;
+  }
+
+  if (expectedHost && host !== expectedHost.toLowerCase()) {
     return false;
   }
 
@@ -115,6 +166,25 @@ export const isValidAwsSnsUrl = (rawUrl: string, requirePemSuffix: boolean): boo
   }
 
   return true;
+};
+
+const isValidSnsSubscribeUrl = (envelope: SnsEnvelope, expectedHost: string): boolean => {
+  if (!envelope.SubscribeURL || !envelope.Token) {
+    return false;
+  }
+
+  if (!isValidAwsSnsUrl(envelope.SubscribeURL, false, expectedHost)) {
+    return false;
+  }
+
+  const parsed = new URL(envelope.SubscribeURL);
+
+  return (
+    parsed.pathname === '/' &&
+    parsed.searchParams.get('Action') === 'ConfirmSubscription' &&
+    parsed.searchParams.get('TopicArn') === envelope.TopicArn &&
+    parsed.searchParams.get('Token') === envelope.Token
+  );
 };
 
 /**
@@ -323,7 +393,7 @@ const readBoundedText = async (response: Response, maxBytes: number): Promise<st
   return Buffer.concat(chunks).toString('utf-8');
 };
 
-const assertValidX509Certificate = (pem: string, nowMs: number = Date.now()): void => {
+const assertValidX509Certificate = (pem: string, nowMs: number = Date.now()): number => {
   const cert = new X509Certificate(pem);
   const validFromMs = Date.parse(cert.validFrom);
   const validToMs = Date.parse(cert.validTo);
@@ -331,9 +401,23 @@ const assertValidX509Certificate = (pem: string, nowMs: number = Date.now()): vo
   if (Number.isNaN(validFromMs) || Number.isNaN(validToMs) || nowMs < validFromMs || nowMs > validToMs) {
     throw new Error('SNS signing certificate is expired or not yet valid');
   }
+
+  if (!/(?:^|\n)CN=sns\.amazonaws\.com(?:\n|$)/.test(cert.subject)) {
+    throw new Error('SNS signing certificate subject does not match CN=sns.amazonaws.com');
+  }
+
+  if (cert.issuer === cert.subject || cert.verify(cert.publicKey)) {
+    throw new Error('Self-signed SNS signing certificates are not allowed');
+  }
+
+  if (cert.publicKey.asymmetricKeyType !== 'rsa') {
+    throw new Error('SNS signing certificate must use an RSA public key');
+  }
+
+  return validToMs;
 };
 
-const fetchSnsSigningCertificate = async (certUrl: string): Promise<string> => {
+const fetchSnsSigningCertificate = async (certUrl: string, expectedHost?: string): Promise<string> => {
   const nowMs = Date.now();
   const cached = snsCertCache.get(certUrl);
 
@@ -345,7 +429,7 @@ const fetchSnsSigningCertificate = async (certUrl: string): Promise<string> => {
     snsCertCache.delete(certUrl);
   }
 
-  if (!isValidAwsSnsUrl(certUrl, true)) {
+  if (!isValidAwsSnsUrl(certUrl, true, expectedHost)) {
     throw new Error('Invalid AWS SNS SigningCertURL');
   }
 
@@ -365,7 +449,7 @@ const fetchSnsSigningCertificate = async (certUrl: string): Promise<string> => {
     }
 
     const pem = await readBoundedText(response, SNS_CERT_MAX_BYTES);
-    assertValidX509Certificate(pem, nowMs);
+    const validToMs = assertValidX509Certificate(pem, nowMs);
 
     if (snsCertCache.size >= SNS_CERT_CACHE_MAX_SIZE) {
       const oldestKey = snsCertCache.keys().next().value;
@@ -376,7 +460,7 @@ const fetchSnsSigningCertificate = async (certUrl: string): Promise<string> => {
 
     snsCertCache.set(certUrl, {
       pem,
-      expiresAtMs: nowMs + SNS_CERT_CACHE_TTL_MS,
+      expiresAtMs: Math.min(nowMs + SNS_CERT_CACHE_TTL_MS, validToMs),
     });
 
     return pem;
@@ -452,6 +536,8 @@ const findBounceWebhookReceivers = async (
 
 export type HandleSesSnsWebhookOptions = {
   allowedTopicArns?: string[];
+  nowMs?: number;
+  dedupMessageId?: (messageId: string, nowMs: number) => Promise<boolean> | boolean;
   fetchCertificate?: (certUrl: string) => Promise<string>;
   confirmSubscription?: (subscribeUrl: string) => Promise<void>;
   findReceivers?: (teamId: number | null) => Promise<{
@@ -536,7 +622,32 @@ export const handleSesSnsWebhook = async (
     };
   }
 
-  if (!isValidAwsSnsUrl(envelope.SigningCertURL, true)) {
+  const expectedSnsHost = parseExpectedSnsHostFromTopicArn(envelope.TopicArn);
+
+  if (!expectedSnsHost) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Invalid SNS TopicArn format',
+    };
+  }
+
+  const nowMs = options.nowMs ?? Date.now();
+  const messageTimestampMs = Date.parse(envelope.Timestamp);
+
+  if (
+    Number.isNaN(messageTimestampMs) ||
+    nowMs - messageTimestampMs > SNS_MAX_MESSAGE_AGE_MS ||
+    messageTimestampMs - nowMs > SNS_MAX_FUTURE_SKEW_MS
+  ) {
+    return {
+      ok: false,
+      status: 401,
+      error: 'SNS message timestamp is outside the allowed replay window',
+    };
+  }
+
+  if (!isValidAwsSnsUrl(envelope.SigningCertURL, true, expectedSnsHost)) {
     return {
       ok: false,
       status: 401,
@@ -547,8 +658,9 @@ export const handleSesSnsWebhook = async (
   let pemCertificate: string;
 
   try {
-    const fetchCert = options.fetchCertificate ?? fetchSnsSigningCertificate;
-    pemCertificate = await fetchCert(envelope.SigningCertURL);
+    pemCertificate = options.fetchCertificate
+      ? await options.fetchCertificate(envelope.SigningCertURL)
+      : await fetchSnsSigningCertificate(envelope.SigningCertURL, expectedSnsHost);
   } catch {
     return {
       ok: false,
@@ -565,8 +677,21 @@ export const handleSesSnsWebhook = async (
     };
   }
 
+  const isFreshMessage = options.dedupMessageId
+    ? await options.dedupMessageId(envelope.MessageId, nowMs)
+    : markSnsMessageIdSeen(envelope.MessageId, nowMs);
+
+  if (!isFreshMessage) {
+    return {
+      ok: true,
+      action: 'ignored',
+      dispatchedCount: 0,
+      failedCount: 0,
+    };
+  }
+
   if (envelope.Type === 'SubscriptionConfirmation') {
-    if (!envelope.SubscribeURL || !isValidAwsSnsUrl(envelope.SubscribeURL, false)) {
+    if (!isValidSnsSubscribeUrl(envelope, expectedSnsHost)) {
       return {
         ok: false,
         status: 400,
@@ -583,12 +708,14 @@ export const handleSesSnsWebhook = async (
           timeoutMs: SNS_CERT_FETCH_TIMEOUT_MS,
         });
 
+        await response.body?.cancel();
+
         if (!response.ok) {
           throw new Error(`SNS subscription confirmation failed (${response.status})`);
         }
       });
 
-    await confirm(envelope.SubscribeURL);
+    await confirm(envelope.SubscribeURL!);
 
     return {
       ok: true,
@@ -640,22 +767,27 @@ export const handleSesSnsWebhook = async (
       organisationId,
     };
 
-    for (const receiver of receivers) {
-      const result = await sendBounceEvent({
-        webhook: receiver,
-        data: enrichedEvent,
-        timeoutMs: BOUNCE_WEBHOOK_TIMEOUT_MS,
-      });
+    const settled = await Promise.allSettled(
+      receivers.map(async (receiver) => ({
+        receiver,
+        result: await sendBounceEvent({
+          webhook: receiver,
+          data: enrichedEvent,
+          timeoutMs: BOUNCE_WEBHOOK_TIMEOUT_MS,
+        }),
+      })),
+    );
 
-      if (result.success) {
+    for (const outcome of settled) {
+      if (outcome.status === 'fulfilled' && outcome.value.result.success) {
         dispatchedCount += 1;
       } else {
         failedCount += 1;
         logger.warn({
           msg: 'Failed to forward SES bounce webhook',
-          webhookId: receiver.id,
+          webhookId: outcome.status === 'fulfilled' ? outcome.value.receiver.id : 'unknown',
           envelopeId: enrichedEvent.envelopeId,
-          responseCode: result.responseCode,
+          responseCode: outcome.status === 'fulfilled' ? outcome.value.result.responseCode : null,
         });
       }
     }

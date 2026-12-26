@@ -20,32 +20,31 @@ export const loader = async () => {
 
   let overallStatus: CheckStatus = 'ok';
 
-  try {
-    await prisma.$queryRaw`SELECT 1`;
-  } catch {
+  const [dbResult, certResult, conversionHealth] = await Promise.all([
+    prisma.$queryRaw`SELECT 1`.then(() => ({ ok: true as const })).catch(() => ({ ok: false as const })),
+    getCertificateStatus()
+      .then((certStatus) => ({ ok: true as const, isAvailable: certStatus.isAvailable }))
+      .catch(() => ({ ok: false as const, isAvailable: false })),
+    checkGotenbergHealth(),
+  ]);
+
+  if (!dbResult.ok) {
     checks.database = { status: 'error' };
     overallStatus = 'error';
   }
 
-  try {
-    const certStatus = await getCertificateStatus();
-
-    if (certStatus.isAvailable) {
-      checks.certificate = { status: 'ok' };
-    } else {
-      checks.certificate = { status: 'warning' };
-
-      if (overallStatus === 'ok') {
-        overallStatus = 'warning';
-      }
-    }
-  } catch {
+  if (!certResult.ok) {
     checks.certificate = { status: 'error' };
     overallStatus = 'error';
+  } else if (!certResult.isAvailable) {
+    checks.certificate = { status: 'warning' };
+
+    if (overallStatus === 'ok') {
+      overallStatus = 'warning';
+    }
   }
 
   // Gotenberg is optional/non-fatal: report its readiness accurately without leaking internal error strings.
-  const conversionHealth = await checkGotenbergHealth();
   checks.conversion = {
     status: conversionHealth.status,
     ...(conversionHealth.latencyMs !== undefined ? { latencyMs: conversionHealth.latencyMs } : {}),

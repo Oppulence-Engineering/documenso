@@ -9,6 +9,7 @@ import { expect, test } from '@playwright/test';
 import { DocumentStatus, FieldType } from '@prisma/client';
 
 import { apiSignin } from '../fixtures/authentication';
+import { acceptEsignConsentIfVisible } from '../fixtures/envelope-signing';
 import { signSignaturePad } from '../fixtures/signature';
 
 test.describe('Signing Certificate Tests', () => {
@@ -59,6 +60,7 @@ test.describe('Signing Certificate Tests', () => {
 
     await page.waitForTimeout(1000);
 
+    await acceptEsignConsentIfVisible(page);
     await page.getByRole('button', { name: 'Sign' }).click({ force: true });
     await page.waitForURL(`/sign/${recipient.token}/complete`);
 
@@ -162,6 +164,7 @@ test.describe('Signing Certificate Tests', () => {
     }
 
     await page.getByRole('button', { name: 'Complete' }).click();
+    await acceptEsignConsentIfVisible(page);
     await page.getByRole('button', { name: 'Sign' }).click();
     await page.waitForURL(`/sign/${recipient.token}/complete`);
 
@@ -265,6 +268,7 @@ test.describe('Signing Certificate Tests', () => {
     }
 
     await page.getByRole('button', { name: 'Complete' }).click();
+    await acceptEsignConsentIfVisible(page);
     await page.getByRole('button', { name: 'Sign' }).click();
     await page.waitForURL(`/sign/${recipient.token}/complete`);
 

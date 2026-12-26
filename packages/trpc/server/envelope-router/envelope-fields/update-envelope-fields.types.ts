@@ -41,9 +41,9 @@ const ZUpdateFieldBaseSchema = ZFieldAndMetaSchema.and(
 //   ZUpdateFieldBaseSchema.and(ZPlaceholderPositionSchema),
 // ]);
 
-const ZUpdateFieldSchema = ZUpdateFieldBaseSchema.and(ZCoordinatePositionSchema.partial()).superRefine(
-  refineFieldGroupIdAllowedForType,
-);
+const ZUpdateFieldSchema = ZUpdateFieldBaseSchema.and(
+  ZCoordinatePositionSchema.omit({ coordinateSpace: true }).partial(),
+).superRefine(refineFieldGroupIdAllowedForType);
 
 export const ZUpdateEnvelopeFieldsRequestSchema = z.object({
   envelopeId: z.string(),

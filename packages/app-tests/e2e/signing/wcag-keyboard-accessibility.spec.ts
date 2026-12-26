@@ -1,16 +1,20 @@
 import AxeBuilder from '@axe-core/playwright';
-import { prisma } from '@documenso/prisma';
 import { seedPendingDocumentWithFullFields } from '@documenso/prisma/seed/documents';
+import { seedUser } from '@documenso/prisma/seed/users';
 import { expect, test } from '@playwright/test';
 
 test.describe('WCAG 2.1 AA keyboard field traversal, ARIA live regions & axe-core audit', () => {
   test('reports zero serious or critical WCAG 2.1 AA axe-core violations and supports keyboard-only field traversal on /sign/:token', async ({
     page,
   }) => {
-    const owner = await prisma.user.findFirstOrThrow();
+    const { user, team } = await seedUser();
     const { recipients } = await seedPendingDocumentWithFullFields({
-      owner,
+      owner: user,
+      teamId: team.id,
       recipients: ['wcag-keyboard@example.com'],
+      updateDocumentOptions: {
+        internalVersion: 2,
+      },
     });
 
     await page.goto(`/sign/${recipients[0].token}`);

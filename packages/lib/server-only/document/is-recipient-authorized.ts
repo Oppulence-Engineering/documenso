@@ -13,6 +13,7 @@ import { validateTwoFactorTokenFromEmail } from '../2fa/email/validate-2fa-token
 import { verifyTwoFactorAuthenticationToken } from '../2fa/verify-2fa-token';
 import { verifyPassword } from '../2fa/verify-password';
 import { External2FA } from '../external-2fa/external-2fa';
+import { verifySmsOtpCode } from '../sms-otp/sms-otp';
 
 type IsRecipientAuthorizedOptions = {
   // !: Probably find a better name than 'ACCESS_2FA' if requirements change.
@@ -177,6 +178,15 @@ export const isRecipientAuthorized = async ({
         return hasVerifiedAccess2FASession;
       }
 
+      if (type === 'ACCESS_2FA' && method === 'sms') {
+        return await verifySmsOtpCode({
+          envelopeId: recipient.envelopeId,
+          recipientId: recipient.id,
+          code: token,
+          skipRateLimit: true,
+        });
+      }
+
       if (type === 'ACCESS_2FA' && method === 'email') {
         return await validateTwoFactorTokenFromEmail({
           envelopeId: recipient.envelopeId,
@@ -216,9 +226,18 @@ export const isRecipientAuthorized = async ({
         window: 10, // 5 minutes worth of tokens
       });
     })
-    .with({ type: DocumentAuth.EXTERNAL_TWO_FACTOR_AUTH }, async ({ token }) => {
+    .with({ type: DocumentAuth.EXTERNAL_TWO_FACTOR_AUTH }, async ({ token, method }) => {
       if (type === 'ACCESS') {
         return hasVerifiedAccess2FASession;
+      }
+
+      if (type === 'ACCESS_2FA' && method === 'sms') {
+        return await verifySmsOtpCode({
+          envelopeId: recipient.envelopeId,
+          recipientId: recipient.id,
+          code: token,
+          skipRateLimit: true,
+        });
       }
 
       return await External2FA.validateCode({

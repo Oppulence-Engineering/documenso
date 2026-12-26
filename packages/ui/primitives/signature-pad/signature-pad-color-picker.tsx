@@ -1,5 +1,5 @@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@documenso/ui/primitives/select';
-import { Trans } from '@lingui/react/macro';
+import { Trans, useLingui } from '@lingui/react/macro';
 
 import { cn } from '../../lib/utils';
 
@@ -14,10 +14,12 @@ export const SignaturePadColorPicker = ({
   setSelectedColor,
   className,
 }: SignaturePadColorPickerProps) => {
+  const { t } = useLingui();
+
   return (
     <div className={cn('absolute top-2 right-2 text-foreground filter', className)}>
       <Select defaultValue={selectedColor} onValueChange={(value) => setSelectedColor(value)}>
-        <SelectTrigger className="min-h-11 w-auto min-w-11 border-none px-2">
+        <SelectTrigger aria-label={t`Signature color`} className="min-h-11 w-auto min-w-11 border-none px-2">
           <SelectValue placeholder="" />
         </SelectTrigger>
 

@@ -14,9 +14,23 @@ import {
   maskSmsDestination,
   SMS_OTP_TTL_MS,
   type SmsOtpCounterStore,
+  type SmsOtpDispatchMarkerStore,
   type SmsOtpReplayStore,
   verifySmsOtpCode,
 } from './sms-otp';
+
+const createInMemoryDispatchMarkerStore = (): SmsOtpDispatchMarkerStore => {
+  const active = new Set<string>();
+
+  return {
+    markDispatched: async (envelopeId: string, recipientId: number) => {
+      active.add(`${envelopeId}:${recipientId}`);
+    },
+    hasActiveDispatch: async (envelopeId: string, recipientId: number) => {
+      return active.has(`${envelopeId}:${recipientId}`);
+    },
+  };
+};
 
 const TEST_ENCRYPTION_KEY = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 
@@ -103,6 +117,7 @@ describe('Pluggable SMS OTP delivery webhook & rate limiting', () => {
       ipAddress: '203.0.113.10',
       encryptionKey: TEST_ENCRYPTION_KEY,
       counterStore,
+      dispatchMarkerStore: createInMemoryDispatchMarkerStore(),
       sendSync: async ({ webhook, data }) => {
         dispatchedCode = data.code;
         const eventId = 'evt_sms_otp_1';
@@ -158,6 +173,8 @@ describe('Pluggable SMS OTP delivery webhook & rate limiting', () => {
       secret: generateWebhookSecret(),
     };
 
+    const dispatchMarkerStore = createInMemoryDispatchMarkerStore();
+
     for (let attempt = 1; attempt <= 3; attempt += 1) {
       await dispatchSmsOtp({
         envelopeId: 'env_sms_2',
@@ -170,6 +187,7 @@ describe('Pluggable SMS OTP delivery webhook & rate limiting', () => {
         ipAddress: '203.0.113.11',
         encryptionKey: TEST_ENCRYPTION_KEY,
         counterStore,
+        dispatchMarkerStore,
         sendSync: async () => ({
           eventId: `evt_${attempt}`,
           success: true,
@@ -190,6 +208,7 @@ describe('Pluggable SMS OTP delivery webhook & rate limiting', () => {
         ipAddress: '203.0.113.11',
         encryptionKey: TEST_ENCRYPTION_KEY,
         counterStore,
+        dispatchMarkerStore,
         sendSync: async () => ({
           eventId: 'evt_4',
           success: true,
@@ -214,6 +233,28 @@ describe('Pluggable SMS OTP delivery webhook & rate limiting', () => {
     const wrongCode = code === '000000' ? '999999' : '000000';
     const bruteForceStore = createInMemoryCounterStore();
     const replayStore = createInMemoryReplayStore();
+    const activeDispatches = new Set<string>(['env_sms_bf:202']);
+    const dispatchMarkerStore = {
+      markDispatched: async (envelopeId: string, recipientId: number) => {
+        activeDispatches.add(`${envelopeId}:${recipientId}`);
+      },
+      hasActiveDispatch: async (envelopeId: string, recipientId: number) => {
+        return activeDispatches.has(`${envelopeId}:${recipientId}`);
+      },
+    };
+
+    // Must reject verification if no SMS OTP was actively dispatched for this recipient.
+    const undispatchedAttempt = await verifySmsOtpCode({
+      envelopeId: 'env_sms_bf',
+      recipientId: 999,
+      code,
+      now,
+      encryptionKey: TEST_ENCRYPTION_KEY,
+      counterStore: createInMemoryCounterStore(),
+      dispatchMarkerStore,
+      replayStore: createInMemoryReplayStore(),
+    });
+    expect(undispatchedAttempt).toBe(false);
 
     for (let attempt = 1; attempt <= 5; attempt += 1) {
       const ok = await verifySmsOtpCode({
@@ -223,6 +264,7 @@ describe('Pluggable SMS OTP delivery webhook & rate limiting', () => {
         now,
         encryptionKey: TEST_ENCRYPTION_KEY,
         counterStore: bruteForceStore,
+        dispatchMarkerStore,
         replayStore,
       });
       expect(ok).toBe(false);
@@ -237,6 +279,7 @@ describe('Pluggable SMS OTP delivery webhook & rate limiting', () => {
         now,
         encryptionKey: TEST_ENCRYPTION_KEY,
         counterStore: bruteForceStore,
+        dispatchMarkerStore,
         replayStore,
       }),
     ).rejects.toMatchObject({
@@ -255,6 +298,7 @@ describe('Pluggable SMS OTP delivery webhook & rate limiting', () => {
       now: now + 60_000,
       encryptionKey: TEST_ENCRYPTION_KEY,
       counterStore: freshCounter,
+      dispatchMarkerStore,
       replayStore: freshReplay,
     });
     expect(firstUse).toBe(true);
@@ -266,6 +310,7 @@ describe('Pluggable SMS OTP delivery webhook & rate limiting', () => {
       now: now + 61_000,
       encryptionKey: TEST_ENCRYPTION_KEY,
       counterStore: freshCounter,
+      dispatchMarkerStore,
       replayStore: freshReplay,
     });
     expect(replayAttempt).toBe(false);
@@ -277,6 +322,7 @@ describe('Pluggable SMS OTP delivery webhook & rate limiting', () => {
       now: now + SMS_OTP_TTL_MS + 60_000,
       encryptionKey: TEST_ENCRYPTION_KEY,
       counterStore: createInMemoryCounterStore(),
+      dispatchMarkerStore,
       replayStore: createInMemoryReplayStore(),
     });
     expect(expiredAttempt).toBe(false);

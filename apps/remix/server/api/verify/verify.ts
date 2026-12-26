@@ -20,7 +20,7 @@ export const verifyRoute = new Hono<HonoEnv>().get('/verify/:sha256', publicVeri
     );
   }
 
-  c.header('Cache-Control', 'public, max-age=60');
+  c.header('Cache-Control', result.verified ? 'public, max-age=60' : 'no-store');
 
   return c.json(result, 200);
 });

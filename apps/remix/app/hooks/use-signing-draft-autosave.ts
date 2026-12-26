@@ -1,6 +1,7 @@
 import {
   clearSigningSessionDraft,
   enqueueOfflineFieldOp,
+  getSafeSessionStorage,
   loadSigningSessionDraft,
   type PendingOfflineFieldOp,
   saveSigningSessionDraft,
@@ -39,15 +40,25 @@ export const useSigningDraftAutosave = ({
   const [restoredKey, setRestoredKey] = useState<string | null>(null);
   const onRestoreIdentityRef = useRef(onRestoreIdentity);
   onRestoreIdentityRef.current = onRestoreIdentity;
+  const onReplayOfflineOpRef = useRef(onReplayOfflineOp);
+  onReplayOfflineOpRef.current = onReplayOfflineOp;
+  const pendingOpsRef = useRef(pendingOps);
+  pendingOpsRef.current = pendingOps;
+  const isFlushingRef = useRef(false);
+  const isClearedRef = useRef(false);
 
   const currentKey = `${envelopeId}:${recipientId}`;
 
   useEffect(() => {
-    if (typeof window === 'undefined') {
+    isClearedRef.current = false;
+    const storage = getSafeSessionStorage();
+
+    if (!storage) {
+      setRestoredKey(currentKey);
       return;
     }
 
-    const saved = loadSigningSessionDraft(window.sessionStorage, envelopeId, recipientId);
+    const saved = loadSigningSessionDraft(storage, envelopeId, recipientId);
 
     if (saved) {
       if (saved.fullName || saved.email) {
@@ -66,11 +77,16 @@ export const useSigningDraftAutosave = ({
   }, [currentKey, envelopeId, recipientId]);
 
   useEffect(() => {
-    if (typeof window === 'undefined' || restoredKey !== currentKey) {
+    if (restoredKey !== currentKey || isClearedRef.current) {
       return;
     }
 
-    saveSigningSessionDraft(window.sessionStorage, {
+    const storage = getSafeSessionStorage();
+    if (!storage) {
+      return;
+    }
+
+    saveSigningSessionDraft(storage, {
       envelopeId,
       recipientId,
       fullName: fullName || undefined,
@@ -81,29 +97,47 @@ export const useSigningDraftAutosave = ({
   }, [currentKey, envelopeId, recipientId, fullName, email, pendingOps, restoredKey]);
 
   const flushPendingOps = useCallback(async () => {
-    if (!onReplayOfflineOp || pendingOps.length === 0) {
+    const replay = onReplayOfflineOpRef.current;
+
+    if (!replay || isFlushingRef.current || pendingOpsRef.current.length === 0) {
       return;
     }
 
-    const remaining: PendingOfflineFieldOp[] = [];
+    isFlushingRef.current = true;
 
-    for (const op of pendingOps) {
-      try {
-        await onReplayOfflineOp(op);
-      } catch {
-        remaining.push(op);
+    try {
+      const snapshot = [...pendingOpsRef.current];
+      const succeededKeys = new Set<string>();
+
+      for (const op of snapshot) {
+        try {
+          await replay(op);
+          succeededKeys.add(`${op.fieldId}:${op.queuedAtIso}`);
+        } catch {
+          // Keep failed op queued for the next reconnect attempt.
+        }
       }
-    }
 
-    setPendingOps(remaining);
+      if (succeededKeys.size > 0) {
+        setPendingOps((prev) => prev.filter((op) => !succeededKeys.has(`${op.fieldId}:${op.queuedAtIso}`)));
+      }
 
-    if (remaining.length === 0) {
-      toast({
-        title: t`Connection restored`,
-        description: t`Your saved signing progress has been synced.`,
-      });
+      if (succeededKeys.size === snapshot.length) {
+        toast({
+          title: t`Connection restored`,
+          description: t`Your saved signing progress has been synced.`,
+        });
+      }
+    } finally {
+      isFlushingRef.current = false;
     }
-  }, [onReplayOfflineOp, pendingOps, t, toast]);
+  }, [t, toast]);
+
+  useEffect(() => {
+    if (restoredKey === currentKey && pendingOps.length > 0 && typeof navigator !== 'undefined' && navigator.onLine) {
+      void flushPendingOps();
+    }
+  }, [currentKey, flushPendingOps, pendingOps.length, restoredKey]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -118,7 +152,7 @@ export const useSigningDraftAutosave = ({
       setIsOffline(true);
       toast({
         title: t`You are offline`,
-        description: t`Your signing progress is preserved locally and will sync when you reconnect.`,
+        description: t`Draft identity details are preserved locally. Reconnect to save fields and complete signing.`,
       });
     };
 
@@ -137,6 +171,7 @@ export const useSigningDraftAutosave = ({
   }, [flushPendingOps, t, toast]);
 
   const queueOfflineOp = useCallback((fieldId: number, value: unknown) => {
+    isClearedRef.current = false;
     setPendingOps((prev) =>
       enqueueOfflineFieldOp(prev, {
         fieldId,
@@ -147,11 +182,8 @@ export const useSigningDraftAutosave = ({
   }, []);
 
   const clearDraft = useCallback(() => {
-    if (typeof window === 'undefined') {
-      return;
-    }
-
-    clearSigningSessionDraft(window.sessionStorage, envelopeId, recipientId);
+    isClearedRef.current = true;
+    clearSigningSessionDraft(getSafeSessionStorage(), envelopeId, recipientId);
     setPendingOps([]);
   }, [envelopeId, recipientId]);
 

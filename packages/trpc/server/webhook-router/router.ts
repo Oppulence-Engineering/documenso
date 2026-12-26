@@ -43,6 +43,12 @@ import {
 } from './schema';
 import { testExternal2FAEndpointRoute } from './test-external-2fa-endpoint';
 import { updateExternal2FAEndpointRoute } from './update-external-2fa-endpoint';
+import {
+  createV2WebhookSubscriptionRoute,
+  deleteV2WebhookSubscriptionRoute,
+  findV2WebhookSubscriptionsRoute,
+  updateV2WebhookSubscriptionRoute,
+} from './v2-subscriptions';
 
 export const webhookRouter = router({
   calls: {
@@ -56,6 +62,13 @@ export const webhookRouter = router({
     update: updateExternal2FAEndpointRoute,
     delete: deleteExternal2FAEndpointRoute,
     test: testExternal2FAEndpointRoute,
+  },
+
+  v2Subscriptions: {
+    find: findV2WebhookSubscriptionsRoute,
+    create: createV2WebhookSubscriptionRoute,
+    update: updateV2WebhookSubscriptionRoute,
+    delete: deleteV2WebhookSubscriptionRoute,
   },
 
   organisation: {

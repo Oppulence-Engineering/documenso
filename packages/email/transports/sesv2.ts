@@ -63,27 +63,106 @@ type FormattedAddress = {
   formatted: string;
 };
 
+const formatDisplayName = (name: string | undefined): string => {
+  const stripped = name?.replace(/[\r\n]+/g, ' ').trim();
+
+  if (!stripped) {
+    return '';
+  }
+
+  if (/[^\x20-\x7E]/.test(stripped)) {
+    return `=?UTF-8?B?${Buffer.from(stripped, 'utf-8').toString('base64')}?=`;
+  }
+
+  const escaped = stripped.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  return `"${escaped}"`;
+};
+
+const splitAddressHeader = (raw: string): string[] => {
+  const parts: string[] = [];
+  let current = '';
+  let inQuotes = false;
+  let inAngle = false;
+  let escaped = false;
+
+  for (const ch of raw) {
+    if (escaped) {
+      current += ch;
+      escaped = false;
+      continue;
+    }
+
+    if (ch === '\\' && inQuotes) {
+      current += ch;
+      escaped = true;
+      continue;
+    }
+
+    if (ch === '"') {
+      inQuotes = !inQuotes;
+      current += ch;
+      continue;
+    }
+
+    if (!inQuotes && ch === '<') {
+      inAngle = true;
+      current += ch;
+      continue;
+    }
+
+    if (!inQuotes && ch === '>') {
+      inAngle = false;
+      current += ch;
+      continue;
+    }
+
+    if (ch === ',' && !inQuotes && !inAngle) {
+      const trimmed = current.trim();
+      if (trimmed) {
+        parts.push(trimmed);
+      }
+      current = '';
+      continue;
+    }
+
+    current += ch;
+  }
+
+  const trimmed = current.trim();
+  if (trimmed) {
+    parts.push(trimmed);
+  }
+
+  return parts;
+};
+
 const formatAddressList = (address: NodeMailerAddress): FormattedAddress[] => {
   if (!address) {
     return [];
   }
 
   if (typeof address === 'string') {
-    const trimmed = address.trim();
+    const entries = splitAddressHeader(address);
 
-    if (!trimmed) {
-      return [];
-    }
+    return entries.map((entry) => {
+      const angleMatch = /^(.*)<([^>]+)>$/.exec(entry);
 
-    const angleMatch = /<([^>]+)>/.exec(trimmed);
-    const rawEmail = angleMatch?.[1]?.trim() || trimmed;
+      if (angleMatch) {
+        const rawDisplay = angleMatch[1].trim().replace(/^"(.*)"$/, '$1');
+        const rawEmail = angleMatch[2].trim();
+        const encodedName = formatDisplayName(rawDisplay);
 
-    return [
-      {
-        rawEmail,
-        formatted: trimmed,
-      },
-    ];
+        return {
+          rawEmail,
+          formatted: encodedName ? `${encodedName} <${rawEmail}>` : rawEmail,
+        };
+      }
+
+      return {
+        rawEmail: entry,
+        formatted: entry,
+      };
+    });
   }
 
   if (Array.isArray(address)) {
@@ -99,18 +178,18 @@ const formatAddressList = (address: NodeMailerAddress): FormattedAddress[] => {
   }
 
   const cleanEmail = address.address.trim();
-  const cleanName = address.name?.replace(/[\r\n"]/g, '').trim();
+  const encodedName = formatDisplayName(address.name);
 
   return [
     {
       rawEmail: cleanEmail,
-      formatted: cleanName ? `"${cleanName}" <${cleanEmail}>` : cleanEmail,
+      formatted: encodedName ? `${encodedName} <${cleanEmail}>` : cleanEmail,
     },
   ];
 };
 
 const sanitizeTagValue = (value: string): string => {
-  return value.replace(/[^A-Za-z0-9_.\-@]/g, '_').slice(0, 256);
+  return value.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 256);
 };
 
 const buildSesv2MessageHeaders = (headers: MailMessage['data']['headers']): MessageHeader[] => {
@@ -252,6 +331,7 @@ export const buildSesv2SendEmailCommandInput = (
       return {
         RawContent: rawContent,
         FileName: attachment.filename || `attachment-${index + 1}`,
+        ContentTransferEncoding: 'BASE64',
         ...(attachment.contentType ? { ContentType: attachment.contentType } : {}),
         ...(attachment.contentDisposition === 'inline' || attachment.contentDisposition === 'attachment'
           ? {
@@ -327,7 +407,7 @@ export const buildSesv2SendEmailCommandInput = (
   return {
     input,
     fromEmail: from.rawEmail,
-    toEmails: toList.map((item) => item.rawEmail),
+    toEmails: [...toList, ...ccList, ...bccList].map((item) => item.rawEmail),
     strippedAttachmentsCount,
   };
 };

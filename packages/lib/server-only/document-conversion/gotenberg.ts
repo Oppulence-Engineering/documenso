@@ -55,12 +55,44 @@ const CONVERSION_FAILED_USER_MESSAGE =
 const MAX_ERROR_BODY_CHARS = 500;
 const MAX_ERROR_BODY_BYTES = 16 * 1024;
 const DEFAULT_MAX_OUTPUT_PDF_BYTES = 50 * 1024 * 1024;
-const HEALTH_PROBE_TIMEOUT_MS = 3_000;
+const HEALTH_PROBE_TIMEOUT_MS = 1_500;
 const HEALTH_CACHE_TTL_MS = 5_000;
+const MAX_HTML_ASSETS = 50;
 const SAFE_ASSET_FILENAME = /^[a-zA-Z0-9._-]+$/;
-const SCANNABLE_ASSET_EXTENSIONS = /\.(?:css|svg|html|htm|xhtml|xml|js|mjs|cjs)$/i;
+const RESERVED_HTML_ASSET_NAMES = new Set(['index.html', 'header.html', 'footer.html']);
+const RASTER_IMAGE_EXTENSION = /\.(?:png|jpe?g|gif|webp)$/i;
 
 let cachedHealthStatus: { baseUrl: string; expiresAtMs: number; value: GotenbergHealthStatus } | null = null;
+let inFlightHealthCheck: { baseUrl: string; promise: Promise<GotenbergHealthStatus> } | null = null;
+
+const hasMatchingRasterMagicBytes = (filename: string, buf: Buffer): boolean => {
+  const lower = filename.toLowerCase();
+
+  if (lower.endsWith('.png')) {
+    return buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+  }
+
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) {
+    return buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  }
+
+  if (lower.endsWith('.gif')) {
+    return (
+      buf.length >= 6 &&
+      (buf.subarray(0, 6).toString('ascii') === 'GIF87a' || buf.subarray(0, 6).toString('ascii') === 'GIF89a')
+    );
+  }
+
+  if (lower.endsWith('.webp')) {
+    return (
+      buf.length >= 12 &&
+      buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buf.subarray(8, 12).toString('ascii') === 'WEBP'
+    );
+  }
+
+  return false;
+};
 
 const buildAuthHeaders = (): Record<string, string> => {
   const auth = DOCUMENT_CONVERSION_AUTH();
@@ -183,7 +215,11 @@ const postGotenbergForm = async ({
 
       const truncatedBody = body.length > MAX_ERROR_BODY_CHARS ? `${body.slice(0, MAX_ERROR_BODY_CHARS)}...` : body;
 
-      if (response.status === 504 || response.status === 408) {
+      if (
+        response.status === 504 ||
+        response.status === 408 ||
+        (response.status === 503 && /deadline\s+exceeded|timed?\s*out/i.test(truncatedBody))
+      ) {
         throw new AppError('CONVERSION_TIMEOUT', {
           message: `Conversion service timed out (${response.status}): ${truncatedBody}`,
           userMessage: UNAVAILABLE_USER_MESSAGE,
@@ -191,10 +227,18 @@ const postGotenbergForm = async ({
         });
       }
 
+      if (response.status === 429 || response.status === 401 || response.status === 403 || response.status >= 500) {
+        throw new AppError('CONVERSION_SERVICE_UNAVAILABLE', {
+          message: `Conversion service returned ${response.status}: ${truncatedBody}`,
+          userMessage: UNAVAILABLE_USER_MESSAGE,
+          statusCode: 503,
+        });
+      }
+
       throw new AppError('CONVERSION_FAILED', {
         message: `Conversion service returned ${response.status}: ${truncatedBody}`,
         userMessage: CONVERSION_FAILED_USER_MESSAGE,
-        statusCode: response.status >= 400 && response.status < 500 ? 422 : 503,
+        statusCode: 422,
       });
     }
 
@@ -236,7 +280,7 @@ const postGotenbergForm = async ({
  */
 export const convertDocxToPdfViaGotenberg = async ({
   buffer,
-  filename,
+  filename: _filename,
   pdfa = DOCUMENT_CONVERSION_PDFA_FORMAT(),
   maxBytes = DOCUMENT_CONVERSION_MAX_BYTES(),
   maxOutputBytes = DEFAULT_MAX_OUTPUT_PDF_BYTES,
@@ -246,12 +290,25 @@ export const convertDocxToPdfViaGotenberg = async ({
 }: ConvertDocxToPdfViaGotenbergOptions): Promise<Buffer> => {
   assertConversionPayloadSize(buffer.byteLength, maxBytes);
 
+  // Verify ZIP local-file-header magic bytes (`PK\x03\x04`) and always dispatch with a fixed `.docx`
+  // filename so untrusted user extensions cannot trigger non-DOCX LibreOffice import filters.
+  const isZipHeader =
+    buffer.byteLength >= 4 && buffer[0] === 0x50 && buffer[1] === 0x4b && buffer[2] === 0x03 && buffer[3] === 0x04;
+
+  if (!isZipHeader) {
+    throw new AppError('CONVERSION_INVALID_DOCX', {
+      message: 'Input buffer does not have a valid DOCX ZIP header',
+      userMessage: CONVERSION_FAILED_USER_MESSAGE,
+      statusCode: 422,
+    });
+  }
+
   const formData = new FormData();
   const blob = new Blob([buffer], {
     type: DOCUMENT_CONVERSION_MIME_TYPE_DOCX,
   });
 
-  formData.append('files', blob, filename);
+  formData.append('files', blob, 'document.docx');
   formData.append('exportFormFields', 'false');
 
   if (pdfa) {
@@ -287,6 +344,14 @@ export const convertHtmlToPdfViaGotenberg = async ({
   let totalBytes = htmlBuffer.byteLength;
   const textAssetsToScan: string[] = [];
 
+  if (assets.length > MAX_HTML_ASSETS) {
+    throw new AppError('CONVERSION_INVALID_ASSET', {
+      message: `Too many HTML conversion assets (${assets.length} > ${MAX_HTML_ASSETS})`,
+      userMessage: 'Too many embedded assets in document conversion payload.',
+      statusCode: 422,
+    });
+  }
+
   for (const asset of assets) {
     const lowerName = asset.filename.toLowerCase();
 
@@ -294,7 +359,7 @@ export const convertHtmlToPdfViaGotenberg = async ({
       !SAFE_ASSET_FILENAME.test(asset.filename) ||
       asset.filename === '.' ||
       asset.filename === '..' ||
-      lowerName === 'index.html'
+      RESERVED_HTML_ASSET_NAMES.has(lowerName)
     ) {
       throw new AppError('CONVERSION_INVALID_ASSET', {
         message: `Invalid HTML conversion asset filename: ${asset.filename}`,
@@ -306,10 +371,12 @@ export const convertHtmlToPdfViaGotenberg = async ({
     const assetBuf = typeof asset.content === 'string' ? Buffer.from(asset.content, 'utf-8') : asset.content;
     totalBytes += assetBuf.byteLength;
 
-    const lowerMime = asset.mimeType?.toLowerCase() ?? '';
-    const isRasterImage = lowerMime.startsWith('image/') && !lowerMime.includes('svg');
+    const isVerifiedRasterImage =
+      Buffer.isBuffer(asset.content) &&
+      RASTER_IMAGE_EXTENSION.test(asset.filename) &&
+      hasMatchingRasterMagicBytes(asset.filename, assetBuf);
 
-    if (typeof asset.content === 'string' || !isRasterImage || SCANNABLE_ASSET_EXTENSIONS.test(asset.filename)) {
+    if (!isVerifiedRasterImage) {
       textAssetsToScan.push(assetBuf.toString('utf-8'));
     }
   }
@@ -384,54 +451,77 @@ export const checkGotenbergHealth = async ({
     return cachedHealthStatus.value;
   }
 
-  const startedAt = nowMs;
-  const controller = new AbortController();
-  const timeoutHandle = setTimeout(() => controller.abort(), timeoutMs);
+  if (!bypassCache && fetchImpl === fetch && inFlightHealthCheck && inFlightHealthCheck.baseUrl === baseUrl) {
+    return inFlightHealthCheck.promise;
+  }
 
-  let result: GotenbergHealthStatus;
+  const runProbe = async (): Promise<GotenbergHealthStatus> => {
+    const startedAt = nowMs;
+    const controller = new AbortController();
+    const timeoutHandle = setTimeout(() => controller.abort(), timeoutMs);
 
-  try {
-    const healthEndpoint = new URL('/health', baseUrl).toString();
-    const response = await fetchImpl(healthEndpoint, {
-      method: 'GET',
-      headers: buildAuthHeaders(),
-      redirect: 'error',
-      signal: controller.signal,
-    });
+    let result: GotenbergHealthStatus;
 
-    await response.body?.cancel();
+    try {
+      const healthEndpoint = new URL('/health', baseUrl).toString();
+      const response = await fetchImpl(healthEndpoint, {
+        method: 'GET',
+        headers: buildAuthHeaders(),
+        redirect: 'error',
+        signal: controller.signal,
+      });
 
-    const latencyMs = Date.now() - startedAt;
+      await response.body?.cancel();
 
-    if (!response.ok) {
+      const latencyMs = Date.now() - startedAt;
+
+      if (!response.ok) {
+        result = {
+          status: 'degraded',
+          latencyMs,
+          detail: `HTTP ${response.status}`,
+        };
+      } else {
+        result = {
+          status: 'ok',
+          latencyMs,
+        };
+      }
+    } catch (err) {
       result = {
         status: 'degraded',
-        latencyMs,
-        detail: `HTTP ${response.status}`,
+        latencyMs: Date.now() - startedAt,
+        detail: err instanceof Error ? err.message : String(err),
       };
-    } else {
-      result = {
-        status: 'ok',
-        latencyMs,
+    } finally {
+      clearTimeout(timeoutHandle);
+    }
+
+    if (fetchImpl === fetch) {
+      cachedHealthStatus = {
+        baseUrl,
+        expiresAtMs: Date.now() + HEALTH_CACHE_TTL_MS,
+        value: result,
       };
     }
-  } catch (err) {
-    result = {
-      status: 'degraded',
-      latencyMs: Date.now() - startedAt,
-      detail: err instanceof Error ? err.message : String(err),
-    };
-  } finally {
-    clearTimeout(timeoutHandle);
+
+    return result;
+  };
+
+  if (fetchImpl !== fetch || bypassCache) {
+    return runProbe();
   }
 
-  if (fetchImpl === fetch) {
-    cachedHealthStatus = {
-      baseUrl,
-      expiresAtMs: Date.now() + HEALTH_CACHE_TTL_MS,
-      value: result,
-    };
-  }
+  const promise = runProbe().finally(() => {
+    if (inFlightHealthCheck?.promise === promise) {
+      inFlightHealthCheck = null;
+    }
+  });
 
-  return result;
+  inFlightHealthCheck = {
+    baseUrl,
+    promise,
+  };
+
+  return promise;
 };

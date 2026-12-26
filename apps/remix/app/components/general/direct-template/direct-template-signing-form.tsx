@@ -41,7 +41,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { match } from 'ts-pattern';
 
 import { DocumentSigningCheckboxField } from '~/components/general/document-signing/document-signing-checkbox-field';
-import { DocumentSigningCompleteDialog } from '~/components/general/document-signing/document-signing-complete-dialog';
+import {
+  DocumentSigningCompleteDialog,
+  type EsignConsentPayload,
+} from '~/components/general/document-signing/document-signing-complete-dialog';
 import { DocumentSigningDateField } from '~/components/general/document-signing/document-signing-date-field';
 import { DocumentSigningDropdownField } from '~/components/general/document-signing/document-signing-dropdown-field';
 import { DocumentSigningEmailField } from '~/components/general/document-signing/document-signing-email-field';
@@ -60,7 +63,11 @@ export type DirectTemplateSigningFormProps = {
   directRecipient: Pick<Recipient, 'authOptions' | 'email' | 'role' | 'name' | 'token' | 'id'>;
   directRecipientFields: Field[];
   template: Omit<TTemplate, 'user'>;
-  onSubmit: (_data: DirectTemplateLocalField[], _nextSigner?: { name: string; email: string }) => Promise<void>;
+  onSubmit: (
+    _data: DirectTemplateLocalField[],
+    _nextSigner?: { name: string; email: string },
+    _esignConsent?: EsignConsentPayload,
+  ) => Promise<void>;
 };
 
 export type DirectTemplateLocalField = Field & {
@@ -149,7 +156,7 @@ export const DirectTemplateSigningForm = ({
     validateFieldsInserted(fieldsRequiringValidation);
   };
 
-  const handleSubmit = async (nextSigner?: { name: string; email: string }) => {
+  const handleSubmit = async (nextSigner?: { name: string; email: string }, esignConsent?: EsignConsentPayload) => {
     setValidateUninsertedFields(true);
 
     const isFieldsValid = validateFieldsInserted(fieldsRequiringValidation);
@@ -161,7 +168,7 @@ export const DirectTemplateSigningForm = ({
     setIsSubmitting(true);
 
     try {
-      await onSubmit(localFields, nextSigner);
+      await onSubmit(localFields, nextSigner, esignConsent);
     } catch {
       setIsSubmitting(false);
     }
@@ -417,7 +424,9 @@ export const DirectTemplateSigningForm = ({
 
           <DocumentSigningCompleteDialog
             isSubmitting={isSubmitting}
-            onSignatureComplete={async (nextSigner) => handleSubmit(nextSigner)}
+            onSignatureComplete={async (nextSigner, _accessAuthOptions, _directRecipient, esignConsent) =>
+              handleSubmit(nextSigner, esignConsent)
+            }
             documentTitle={template.title}
             isComplete={!fieldsContainUnsignedRequiredField(localFields)}
             fieldsValidated={fieldsValidated}

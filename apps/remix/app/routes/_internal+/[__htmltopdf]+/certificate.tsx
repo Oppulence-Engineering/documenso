@@ -337,16 +337,35 @@ export default function SigningCertificate({ loaderData }: Route.ComponentProps)
                             </span>
                           </p>
                         ) : (
-                          <p className="text-muted-foreground text-sm print:text-xs">
-                            <span className="font-medium">{_(msg`Signed`)}:</span>{' '}
-                            <span className="inline-block">
-                              {logs.DOCUMENT_RECIPIENT_COMPLETED[0]
-                                ? DateTime.fromJSDate(logs.DOCUMENT_RECIPIENT_COMPLETED[0].createdAt)
-                                    .setLocale(APP_I18N_OPTIONS.defaultLocale)
-                                    .toFormat('yyyy-MM-dd hh:mm:ss a (ZZZZ)')
-                                : _(msg`Unknown`)}
-                            </span>
-                          </p>
+                          <>
+                            <p className="text-muted-foreground text-sm print:text-xs">
+                              <span className="font-medium">{_(msg`Signed`)}:</span>{' '}
+                              <span className="inline-block">
+                                {logs.DOCUMENT_RECIPIENT_COMPLETED[0]
+                                  ? DateTime.fromJSDate(logs.DOCUMENT_RECIPIENT_COMPLETED[0].createdAt)
+                                      .setLocale(APP_I18N_OPTIONS.defaultLocale)
+                                      .toFormat('yyyy-MM-dd hh:mm:ss a (ZZZZ)')
+                                  : _(msg`Unknown`)}
+                              </span>
+                            </p>
+
+                            {logs.DOCUMENT_RECIPIENT_COMPLETED[0] && (
+                              <p className="text-muted-foreground text-sm print:text-xs">
+                                <span className="font-medium">{_(msg`ESIGN Consent`)}:</span>{' '}
+                                <span className="inline-block">
+                                  {(
+                                    logs.DOCUMENT_RECIPIENT_COMPLETED[0].data as {
+                                      esignConsent?: { consentedAtIso?: string };
+                                    } | null
+                                  )?.esignConsent?.consentedAtIso ??
+                                    logs.DOCUMENT_RECIPIENT_COMPLETED[0].createdAt.toISOString()}
+                                  {logs.DOCUMENT_RECIPIENT_COMPLETED[0].ipAddress
+                                    ? ` (${logs.DOCUMENT_RECIPIENT_COMPLETED[0].ipAddress})`
+                                    : ''}
+                                </span>
+                              </p>
+                            )}
+                          </>
                         )}
 
                         <p className="text-muted-foreground text-sm print:text-xs">
