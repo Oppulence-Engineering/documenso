@@ -180,8 +180,12 @@ declare namespace NodeJS {
     NEXT_PUBLIC_IMPRINT_URL?: string;
 
     /**
-     * Google Vertex AI environment variables
+     * AI field detection (Vertex AI & configurable ZDR OpenAI-compatible provider)
      */
+    NEXT_PRIVATE_AI_DETECT_FIELDS_ENABLED?: string;
+    NEXT_PRIVATE_AI_OPENAI_COMPATIBLE_BASE_URL?: string;
+    NEXT_PRIVATE_AI_OPENAI_COMPATIBLE_API_KEY?: string;
+    NEXT_PRIVATE_AI_OPENAI_COMPATIBLE_MODEL?: string;
     GOOGLE_VERTEX_PROJECT_ID?: string;
     GOOGLE_VERTEX_LOCATION?: string;
     GOOGLE_VERTEX_API_KEY?: string;

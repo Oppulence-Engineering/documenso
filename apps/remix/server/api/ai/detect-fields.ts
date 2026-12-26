@@ -1,5 +1,5 @@
 import { getSession } from '@documenso/auth/server/lib/utils/get-session';
-import { IS_AI_FEATURES_CONFIGURED } from '@documenso/lib/constants/app';
+import { IS_AI_DETECT_FIELDS_ENABLED, IS_AI_FEATURES_CONFIGURED } from '@documenso/lib/constants/app';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { detectFieldsFromEnvelope } from '@documenso/lib/server-only/ai/envelope/detect-fields';
 import { getTeamById } from '@documenso/lib/server-only/team/get-team';
@@ -19,6 +19,13 @@ export const detectFieldsRoute = new Hono<HonoEnv>().post(
     const logger = c.get('logger');
 
     try {
+      if (!IS_AI_DETECT_FIELDS_ENABLED()) {
+        throw new AppError(AppErrorCode.UNAUTHORIZED, {
+          message: 'AI field detection is disabled on this instance',
+          statusCode: 403,
+        });
+      }
+
       const { envelopeId, teamId, context } = c.req.valid('json');
 
       const session = await getSession(c);

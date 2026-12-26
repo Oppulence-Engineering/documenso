@@ -11,6 +11,11 @@ import { getEnvelopeById } from '../../../envelope/get-envelope-by-id';
 import { createEnvelopeRecipients } from '../../../recipient/create-envelope-recipients';
 import { vertex } from '../../google';
 import { pdfToImages } from '../../pdf-to-images';
+import {
+  detectFieldsWithZdrProvider,
+  isAiDetectFieldsEnabled,
+  resolveZdrOpenAiCompatibleConfig,
+} from '../../zdr-provider';
 import { buildRecipientContextMessage, normalizeDetectedField, resolveRecipientFromKey } from './helpers';
 import { SYSTEM_PROMPT } from './prompt';
 import { ZSubmitDetectedFieldsInputSchema } from './schema';
@@ -237,8 +242,28 @@ type DetectFieldsFromPageOptions = {
 };
 
 const detectFieldsFromPage = async ({ image, pageNumber, recipients, context }: DetectFieldsFromPageOptions) => {
+  if (!isAiDetectFieldsEnabled()) {
+    throw new AppError(AppErrorCode.UNAUTHORIZED, {
+      message: 'AI field detection is disabled on this instance',
+      statusCode: 403,
+    });
+  }
+
   // Resize to 1000x1000 for consistent coordinate mapping
   const resizedImage = await resizeImageToGeminiImage({ image });
+
+  const zdrConfig = resolveZdrOpenAiCompatibleConfig();
+
+  if (zdrConfig) {
+    return await detectFieldsWithZdrProvider({
+      config: zdrConfig,
+      systemPrompt: SYSTEM_PROMPT,
+      recipientContextMessage: buildRecipientContextMessage(recipients),
+      extraContext: context,
+      pageNumber,
+      imageBuffer: resizedImage,
+    });
+  }
 
   // Build messages array
   const messages: Parameters<typeof generateObject>[0]['messages'] = [

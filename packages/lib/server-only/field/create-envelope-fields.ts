@@ -10,6 +10,7 @@ import { EnvelopeType } from '@prisma/client';
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
 import type { EnvelopeIdOptions } from '../../utils/envelope';
+import { normalizeFieldCoordinates, type TFieldCoordinateSpace } from '../../utils/field-coordinates';
 import { assertFieldGroupAllowedForType, assertFieldGroupsValid } from '../../utils/field-groups';
 import { mapFieldToLegacyField } from '../../utils/fields';
 import { canRecipientFieldsBeModified } from '../../utils/recipients';
@@ -25,6 +26,7 @@ type CoordinatePosition = {
   positionY: number;
   width: number;
   height: number;
+  coordinateSpace?: TFieldCoordinateSpace;
 };
 
 type PlaceholderPosition = {
@@ -57,6 +59,7 @@ export interface CreateEnvelopeFieldsOptions {
   userId: number;
   teamId: number;
   id: EnvelopeIdOptions;
+  coordinateSpace?: TFieldCoordinateSpace;
 
   fields: CreateEnvelopeFieldInput[];
   requestMetadata: ApiRequestMetadata;
@@ -70,6 +73,7 @@ export const createEnvelopeFields = async ({
   userId,
   teamId,
   id,
+  coordinateSpace = 'percent',
   fields,
   requestMetadata,
 }: CreateEnvelopeFieldsOptions) => {
@@ -252,17 +256,26 @@ export const createEnvelopeFields = async ({
       });
     }
 
+    const normalized = normalizeFieldCoordinates({
+      page: field.page,
+      positionX: field.positionX,
+      positionY: field.positionY,
+      width: field.width,
+      height: field.height,
+      coordinateSpace: field.coordinateSpace ?? coordinateSpace,
+    });
+
     return {
       type: field.type,
       fieldMeta: field.fieldMeta,
       recipientId: field.recipientId,
       envelopeItemId,
       recipientEmail: recipient.email,
-      page: field.page,
-      positionX: field.positionX,
-      positionY: field.positionY,
-      width: field.width,
-      height: field.height,
+      page: normalized.page,
+      positionX: normalized.positionX,
+      positionY: normalized.positionY,
+      width: normalized.width,
+      height: normalized.height,
       groupId,
       externalId,
     };

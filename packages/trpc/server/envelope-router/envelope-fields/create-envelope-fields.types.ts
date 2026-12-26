@@ -10,6 +10,7 @@ import {
   ZFieldSchema,
 } from '@documenso/lib/types/field';
 import { ZEnvelopeFieldAndMetaSchema } from '@documenso/lib/types/field-meta';
+import { normalizeFieldCoordinates, ZFieldCoordinateSpaceSchema } from '@documenso/lib/utils/field-coordinates';
 import { z } from 'zod';
 
 import type { TrpcRouteMeta } from '../../trpc';
@@ -39,7 +40,7 @@ const ZCreateFieldBaseSchema = ZEnvelopeFieldAndMetaSchema.and(
 );
 
 /**
- * Position a field using explicit percentage-based coordinates.
+ * Position a field using explicit percentage (`[0..100]`) or normalized (`[0..1]`) coordinates.
  */
 export const ZCoordinatePositionSchema = z.object({
   page: ZFieldPageNumberSchema,
@@ -47,6 +48,9 @@ export const ZCoordinatePositionSchema = z.object({
   positionY: ZClampedFieldPositionYSchema,
   width: ZClampedFieldWidthSchema,
   height: ZClampedFieldHeightSchema,
+  coordinateSpace: ZFieldCoordinateSpaceSchema.optional().describe(
+    'Coordinate space for positionX, positionY, width, and height. Defaults to "percent" ([0..100]); use "normalized_0_1" for [0..1] bounding boxes.',
+  ),
 });
 
 /**
@@ -83,10 +87,42 @@ const ZCreateFieldSchema = z
   ])
   .superRefine(refineFieldGroupIdAllowedForType);
 
-export const ZCreateEnvelopeFieldsRequestSchema = z.object({
-  envelopeId: z.string(),
-  data: ZCreateFieldSchema.array(),
-});
+export const ZCreateEnvelopeFieldsRequestSchema = z
+  .object({
+    envelopeId: z.string(),
+    coordinateSpace: ZFieldCoordinateSpaceSchema.optional().describe(
+      'Default coordinate space for coordinate-positioned fields in this batch ("percent" [0..100] or "normalized_0_1" [0..1]).',
+    ),
+    data: ZCreateFieldSchema.array(),
+  })
+  .superRefine((value, ctx) => {
+    for (let index = 0; index < value.data.length; index += 1) {
+      const field = value.data[index];
+
+      if ('placeholder' in field) {
+        continue;
+      }
+
+      const space = field.coordinateSpace ?? value.coordinateSpace ?? 'percent';
+
+      try {
+        normalizeFieldCoordinates({
+          page: field.page,
+          positionX: field.positionX,
+          positionY: field.positionY,
+          width: field.width,
+          height: field.height,
+          coordinateSpace: space,
+        });
+      } catch (err) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['data', index],
+          message: err instanceof Error ? err.message : 'Invalid field coordinates',
+        });
+      }
+    }
+  });
 
 export const ZCreateEnvelopeFieldsResponseSchema = z.object({
   data: z.array(ZFieldSchema),
