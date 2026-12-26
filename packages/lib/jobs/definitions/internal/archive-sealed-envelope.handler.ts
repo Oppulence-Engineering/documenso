@@ -148,17 +148,7 @@ export const run = async ({ payload }: { payload: TArchiveSealedEnvelopeJobDefin
       postSealSha256: parsedProof.postSealSha256,
     });
 
-    await jobs.triggerJob({
-      name: 'internal.archive-sealed-envelope',
-      payload: {
-        envelopeId: envelope.id,
-      },
-    });
-
-    return {
-      archived: false,
-      skipped: true,
-    };
+    throw new Error(`Sealed PDF digest mismatch during archival for envelope ${envelope.id}`);
   }
 
   let completionCertPdf: Buffer | null = null;

@@ -210,18 +210,32 @@ describe('Gotenberg 8 PDF conversion hardening & Typst adapter', () => {
 
     const samplePdf = await createPdfBufferWithPages(1);
     const compiled = await compileTypstToPdf({
-      source: '= Plugin Architecture\nServices shall include "Exhibit A" and mention the browser plugin.',
+      source: [
+        '= Plugin Architecture',
+        'Install the plugin (optional) to continue.',
+        'Includes (plugin support) out of the box.',
+        'Supports themes, plugin extensions, and exports.',
+        'Services shall include "Exhibit A" and mention the browser plugin.',
+        'The fees cover hosting; include all applicable taxes.',
+      ].join('\n'),
       enabledOverride: true,
       executor: async () => samplePdf,
     });
     expect(compiled.subarray(0, 5).toString('ascii')).toBe('%PDF-');
 
-    // Block Typst eval/plugin aliasing (including std.*), dynamic #include, .wasm assets, and fake-raster .png payloads.
+    // Block Typst eval/plugin/std aliasing, reflection, multiline #let, code blocks, dynamic #include, and concatenation.
     for (const maliciousSource of [
       '#let p = plugin\n#let mod = p("x.wasm")',
       '#let e = std.eval\n#e("1+1")',
       '#let p = std.plugin\n#let m = p(bytes((0, 97, 115, 109)))',
+      '#{ let e = eval\n e("1+1") }',
+      '#let d = (a: eval)\n#d.a("1+1")',
+      '#let f = () => eval\n#f()("1+1")',
+      '#let e\n= eval\n#e("1+1")',
+      '#let fn = dictionary(std).at("ev" + "al")\n#fn("1+1")',
       '#let f = "evil" + ".gif"\n#include f',
+      '#{ let x = 1\n include "evil.gif" }',
+      '#include "a.typ" + ".gif"',
     ]) {
       await expect(
         compileTypstToPdf({
@@ -258,10 +272,22 @@ describe('Gotenberg 8 PDF conversion hardening & Typst adapter', () => {
     });
   });
 
-  it('allows legitimate HTML query params/data attributes/mailto/escaped tags while blocking advanced SSRF and polyglot bypasses', async () => {
+  it('allows legitimate HTML query params/prose/Cloudinary srcset/escaped tags while blocking advanced SSRF and polyglot bypasses', async () => {
     expect(() =>
       assertHtmlNoSsrfReferences(
-        '<html><body><a href="https://example.com/doc?only=1&onboarding=true">View</a><a href="mailto:legal@example.com">Email</a><a href="tel:+15551234567">Call</a><div data-action="sign document" data-onboarding="true">Status: online=true. Do not use &lt;script&gt; tags. See https://example.com/terms&nbsp;today.</div><img srcset="data:image/png;base64,iVBORw0KGgo= 1x, ./logo.png 2x" /></body></html>',
+        [
+          '<html><body>',
+          '<a href="https://example.com/doc?only=1&onboarding=true">View</a>',
+          '<a href="mailto:legal@example.com">Email</a>',
+          '<a href="tel:+15551234567">Call</a>',
+          '<div data-action="sign document" data-onboarding="true" data-info="data=1,000">',
+          'Status: online=true. Do not use &lt;script&gt; tags. See https://example.com/terms&nbsp;today.',
+          '</div>',
+          '<p>Set action="Review &amp; Approve" before signing. Total data = 1,000 records. See data:summary for details.</p>',
+          '<img srcset="data:image/png;base64,iVBORw0KGgo= 1x, ./logo.png 2x" />',
+          '<img srcset="https://res.cloudinary.com/demo/image/upload/w_400,c_fill,q_auto:best/sample.jpg 1x, https://res.cloudinary.com/demo/image/upload/w_800,c_fill,q_auto:best/sample.jpg 2x" />',
+          '</body></html>',
+        ].join(''),
       ),
     ).not.toThrow();
 
@@ -274,10 +300,19 @@ describe('Gotenberg 8 PDF conversion hardening & Typst adapter', () => {
       '<style>body{background:image-set("a)b" 1x, "//169.254.169.254/" 2x)}</style>',
       '<div>/*</div><style>body{background:url("http://169.254.169.254/latest/")}</style><div>*/</div>',
       '<style>body{content:"/*";background:url("http://169.254.169.254/latest/");--x:"*/";}</style>',
+      '<style>body{background:url(/*c*/ "//169.254.169.254/latest/meta-data/")}',
+      '<style>.a\\/\\*{} body{background:url(/*c*/ "//169.254.169.254/latest/meta-data/")}</style>',
+      '<style>a{content:"\\"/*"} body{background:url(/*c*/ "//169.254.169.254/latest/meta-data/")}</style>',
+      '<style>@import"//169.254.169.254/latest/meta-data/";</style>',
+      '<style>@import"/etc/passwd";</style>',
       '<div style="background:url&lpar;\'//169.254.169.254/latest/\'&rpar;"></div>',
       '<img alt=">" src="missing.png" onerror="window[\'loc\']=\'x\'">',
+      '<img alt=a" src=x onerror=fetch(atob("aHR0cDovLzE2OS4yNTQuMTY5LjI1NC8="))>',
+      '<img a=x" onerror=fetch(atob("aHR0cDovLzE2OS4yNTQuMTY5LjI1NC8=")) b=y">',
       '<img src="x"onerror="alert(1)">',
       '<meta name=">" http-equiv="refresh" content=0;url=//169.254.169.254/>',
+      '<meta a=x" http-equiv=refresh content="0;url=https://attacker.example/redir">',
+      '<style a=x">body{background:url(/*c*/ "//169.254.169.254/latest/meta-data/")}</style>',
       '<svg><animate attributeName="href" values="/etc/passwd"/></svg>',
       '<img/onerror=alert(1)>',
     ];
@@ -296,9 +331,14 @@ describe('Gotenberg 8 PDF conversion hardening & Typst adapter', () => {
     for (const polyglotHtml of [
       '<html><head><link rel="stylesheet" href="evil.gif"></head><body>hi</body></html>',
       '<html><head><link title=">" rel="stylesheet" href="evil.gif"></head><body>hi</body></html>',
+      '<html><head><link a=x" rel=stylesheet href=evil.gif></head><body>hi</body></html>',
+      '<html><head><link rel="stylesheet" title="href=safe.css " href="evil.gif"></head><body>hi</body></html>',
       '<html><head><link rel="style&#115;heet" href="evil.gi&#102;"></head><body>hi</body></html>',
       '<html><head><style>@import url(evil.gif);</style></head><body>hi</body></html>',
+      '<html><head><style>@import"evil.gif";</style></head><body>hi</body></html>',
       '<html><head><style>@import "evil.gi\\66";</style></head><body>hi</body></html>',
+      '<div>/*</div><style>@import/*c*/"evil.gif";',
+      '<style>.a\\/\\*{} @import/*c*/"evil.gif";</style>',
     ]) {
       await expect(
         convertHtmlToPdfViaGotenberg({

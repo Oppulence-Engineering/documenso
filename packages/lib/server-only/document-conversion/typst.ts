@@ -83,31 +83,518 @@ const isWasmBinary = (buf: Buffer): boolean => {
   return buf.length >= 4 && buf[0] === 0x00 && buf[1] === 0x61 && buf[2] === 0x73 && buf[3] === 0x6d;
 };
 
-// Reject Typst directives that attempt filesystem traversal, dynamic eval/wasm plugins (including aliases/std.*), or external packages.
-// Typst identifiers are lowercase and case-sensitive; scoping to code/directive syntax avoids false positives on prose/headings.
-const TYPST_DISALLOWED_PATTERNS = [
-  /(?:#|\b)(?:read|include|import|image|csv|json|toml|yaml|xml|bytes)\s*\([^)]*(?:\.\.|\/etc\/|\/proc\/|\/sys\/|file:\/\/|@preview\/|@local\/)/i,
-  /(?:#|[;{]\s*)(?:include|import)\s+["'][^"']*(?:\.\.|\/etc\/|\/proc\/|\/sys\/|file:\/\/|@preview\/|@local\/)/,
-  /["']@(?:preview|local)\/[^"']+["']/,
-  /#\s*(?:eval|plugin)\b/,
-  /\b(?:eval|plugin)\s*\(/,
-  /(?:\.|::)\s*(?:eval|plugin)\b/,
-  /#let\b[^;\n]*=\s*(?:eval|plugin)\b/,
-  /(?:[(,[{;])\s*(?:eval|plugin)\b/,
-  /\b(?:eval|plugin)\s*\.\s*[a-zA-Z_]/,
-];
+type TypstCodeToken =
+  | { kind: 'ident'; value: string }
+  | { kind: 'string'; value: string }
+  | { kind: 'punct'; value: string }
+  | { kind: 'newline' };
 
-const hasNonTypIncludeOrImport = (source: string): boolean => {
-  // In Typst, include/import execute after `#` in markup mode or after `{`/`;` inside code blocks.
-  // Require a static quoted `.typ` filename literal to prevent dynamic `#include f` of raster polyglots.
-  const directiveRegex = /(?:#|[;{]\s*)(?:include|import)\b(?:\s*\(\s*|\s+)([^\n;]+)/g;
+const TYPST_FORBIDDEN_CODE_IDENTS = new Set(['eval', 'plugin', 'std']);
+const TYPST_STATEMENT_KEYWORDS = new Set([
+  'let',
+  'set',
+  'show',
+  'import',
+  'include',
+  'if',
+  'for',
+  'while',
+  'return',
+  'context',
+]);
+const TYPST_DISALLOWED_PATH_PATTERN = /(?:\.\.|\/etc\/|\/proc\/|\/sys\/|file:\/\/|@(?:preview|local)\/)/i;
 
-  for (const match of source.matchAll(directiveRegex)) {
-    const rest = match[1]?.trim() ?? '';
-    const literalMatch = /^["']([^"']+)["']/.exec(rest);
+const skipTypstBlockComment = (src: string, start: number): number => {
+  let i = start + 2;
+  let depth = 1;
 
-    if (!literalMatch || !literalMatch[1].trim().toLowerCase().endsWith('.typ')) {
-      return true;
+  while (i < src.length && depth > 0) {
+    if (src[i] === '/' && src[i + 1] === '*') {
+      depth += 1;
+      i += 2;
+    } else if (src[i] === '*' && src[i + 1] === '/') {
+      depth -= 1;
+      i += 2;
+    } else {
+      i += 1;
+    }
+  }
+
+  return i;
+};
+
+const readTypstString = (src: string, start: number): { value: string; next: number } => {
+  let i = start + 1;
+  let value = '';
+
+  while (i < src.length) {
+    const ch = src[i];
+    if (ch === '\\' && i + 1 < src.length) {
+      value += src[i + 1];
+      i += 2;
+      continue;
+    }
+    if (ch === '"') {
+      return { value, next: i + 1 };
+    }
+    value += ch;
+    i += 1;
+  }
+
+  return { value, next: i };
+};
+
+const isTypstIdentStart = (ch: string | undefined): boolean => Boolean(ch && /[a-zA-Z_]/.test(ch));
+const isTypstIdentPart = (ch: string | undefined): boolean => Boolean(ch && /[a-zA-Z0-9_-]/.test(ch));
+
+/**
+ * Lexes all Typst code-mode regions (`#{...}`, `#(...)`, `#let`, `#include`, `#import`, `#ident`, etc.)
+ * while skipping markup prose, comments, and raw backtick blocks.
+ */
+const extractTypstCodeTokenStreams = (src: string): TypstCodeToken[][] => {
+  const streams: TypstCodeToken[][] = [];
+
+  const scanMarkup = (start: number, stopOnCloseBracket: boolean): number => {
+    let i = start;
+    let bracketDepth = 0;
+
+    while (i < src.length) {
+      const ch = src[i];
+
+      if (ch === '\\' && i + 1 < src.length) {
+        i += 2;
+        continue;
+      }
+
+      if (ch === '/' && src[i + 1] === '/') {
+        const nl = src.indexOf('\n', i + 2);
+        i = nl === -1 ? src.length : nl + 1;
+        continue;
+      }
+
+      if (ch === '/' && src[i + 1] === '*') {
+        i = skipTypstBlockComment(src, i);
+        continue;
+      }
+
+      if (ch === '`') {
+        let ticks = 0;
+        while (i + ticks < src.length && src[i + ticks] === '`') {
+          ticks += 1;
+        }
+        const closeMarker = '`'.repeat(ticks);
+        const endIdx = src.indexOf(closeMarker, i + ticks);
+        i = endIdx === -1 ? src.length : endIdx + ticks;
+        continue;
+      }
+
+      if (stopOnCloseBracket) {
+        if (ch === '[') {
+          bracketDepth += 1;
+          i += 1;
+          continue;
+        }
+        if (ch === ']') {
+          if (bracketDepth === 0) {
+            return i + 1;
+          }
+          bracketDepth -= 1;
+          i += 1;
+          continue;
+        }
+      }
+
+      if (ch === '#') {
+        i = scanHashCodeEntry(i + 1);
+        continue;
+      }
+
+      i += 1;
+    }
+
+    return i;
+  };
+
+  const scanBalancedCode = (start: number, closeChar: '}' | ')', tokens: TypstCodeToken[]): number => {
+    let i = start;
+    let parenDepth = closeChar === ')' ? 1 : 0;
+    let braceDepth = closeChar === '}' ? 1 : 0;
+
+    while (i < src.length && (parenDepth > 0 || braceDepth > 0)) {
+      const ch = src[i];
+
+      if (ch === '/' && src[i + 1] === '/') {
+        const nl = src.indexOf('\n', i + 2);
+        i = nl === -1 ? src.length : nl + 1;
+        tokens.push({ kind: 'newline' });
+        continue;
+      }
+
+      if (ch === '/' && src[i + 1] === '*') {
+        i = skipTypstBlockComment(src, i);
+        continue;
+      }
+
+      if (ch === '\n') {
+        tokens.push({ kind: 'newline' });
+        i += 1;
+        continue;
+      }
+
+      if (ch === ' ' || ch === '\t' || ch === '\r') {
+        i += 1;
+        continue;
+      }
+
+      if (ch === '"') {
+        const { value, next } = readTypstString(src, i);
+        tokens.push({ kind: 'string', value });
+        i = next;
+        continue;
+      }
+
+      if (ch === '[') {
+        tokens.push({ kind: 'punct', value: '[' });
+        i = scanMarkup(i + 1, true);
+        tokens.push({ kind: 'punct', value: ']' });
+        continue;
+      }
+
+      if (ch === '(') {
+        parenDepth += 1;
+        tokens.push({ kind: 'punct', value: '(' });
+        i += 1;
+        continue;
+      }
+
+      if (ch === ')') {
+        parenDepth -= 1;
+        tokens.push({ kind: 'punct', value: ')' });
+        i += 1;
+        continue;
+      }
+
+      if (ch === '{') {
+        braceDepth += 1;
+        tokens.push({ kind: 'punct', value: '{' });
+        i += 1;
+        continue;
+      }
+
+      if (ch === '}') {
+        braceDepth -= 1;
+        tokens.push({ kind: 'punct', value: '}' });
+        i += 1;
+        continue;
+      }
+
+      if (isTypstIdentStart(ch)) {
+        const identStart = i;
+        while (i < src.length && isTypstIdentPart(src[i])) {
+          i += 1;
+        }
+        tokens.push({ kind: 'ident', value: src.slice(identStart, i) });
+        continue;
+      }
+
+      tokens.push({ kind: 'punct', value: ch });
+      i += 1;
+    }
+
+    return i;
+  };
+
+  const peekNextNonSpaceChar = (from: number): string | undefined => {
+    let j = from;
+    while (j < src.length) {
+      if (src[j] === ' ' || src[j] === '\t' || src[j] === '\r' || src[j] === '\n') {
+        j += 1;
+        continue;
+      }
+      if (src[j] === '/' && src[j + 1] === '/') {
+        const nl = src.indexOf('\n', j + 2);
+        j = nl === -1 ? src.length : nl + 1;
+        continue;
+      }
+      if (src[j] === '/' && src[j + 1] === '*') {
+        j = skipTypstBlockComment(src, j);
+        continue;
+      }
+      return src[j];
+    }
+    return undefined;
+  };
+
+  const scanHashCodeEntry = (start: number): number => {
+    if (start >= src.length) {
+      return start;
+    }
+
+    const first = src[start];
+
+    if (first === '{' || first === '(') {
+      const tokens: TypstCodeToken[] = [];
+      let i = scanBalancedCode(start + 1, first === '{' ? '}' : ')', tokens);
+      // Capture trailing calls/indexing on `#(expr)(...)` or `#(expr).foo`.
+      while (i < src.length && (src[i] === '(' || src[i] === '[' || src[i] === '.')) {
+        if (src[i] === '(') {
+          tokens.push({ kind: 'punct', value: '(' });
+          i = scanBalancedCode(i + 1, ')', tokens);
+        } else if (src[i] === '[') {
+          tokens.push({ kind: 'punct', value: '[' });
+          i = scanMarkup(i + 1, true);
+          tokens.push({ kind: 'punct', value: ']' });
+        } else {
+          tokens.push({ kind: 'punct', value: '.' });
+          i += 1;
+          const idStart = i;
+          while (i < src.length && isTypstIdentPart(src[i])) {
+            i += 1;
+          }
+          if (i > idStart) {
+            tokens.push({ kind: 'ident', value: src.slice(idStart, i) });
+          }
+        }
+      }
+      streams.push(tokens);
+      return i;
+    }
+
+    if (!isTypstIdentStart(first)) {
+      return start;
+    }
+
+    const tokens: TypstCodeToken[] = [];
+    let i = start;
+    const kwStart = i;
+    while (i < src.length && isTypstIdentPart(src[i])) {
+      i += 1;
+    }
+    const firstIdent = src.slice(kwStart, i);
+    tokens.push({ kind: 'ident', value: firstIdent });
+
+    const isStatement = TYPST_STATEMENT_KEYWORDS.has(firstIdent);
+    let parenDepth = 0;
+    let braceDepth = 0;
+
+    if (!isStatement) {
+      // Inline `#ident.prop(args)[body]` expression in markup mode.
+      while (i < src.length) {
+        if (src[i] === '.') {
+          tokens.push({ kind: 'punct', value: '.' });
+          i += 1;
+          const idStart = i;
+          while (i < src.length && isTypstIdentPart(src[i])) {
+            i += 1;
+          }
+          if (i > idStart) {
+            tokens.push({ kind: 'ident', value: src.slice(idStart, i) });
+          }
+        } else if (src[i] === '(') {
+          tokens.push({ kind: 'punct', value: '(' });
+          i = scanBalancedCode(i + 1, ')', tokens);
+        } else if (src[i] === '[') {
+          tokens.push({ kind: 'punct', value: '[' });
+          i = scanMarkup(i + 1, true);
+          tokens.push({ kind: 'punct', value: ']' });
+        } else {
+          break;
+        }
+      }
+      streams.push(tokens);
+      return i;
+    }
+
+    // Statement mode (`#let`, `#include`, `#import`, `#show`, `#set`, etc.).
+    while (i < src.length) {
+      const ch = src[i];
+
+      if (ch === '/' && src[i + 1] === '/') {
+        const nl = src.indexOf('\n', i + 2);
+        i = nl === -1 ? src.length : nl;
+        continue;
+      }
+
+      if (ch === '/' && src[i + 1] === '*') {
+        i = skipTypstBlockComment(src, i);
+        continue;
+      }
+
+      if (ch === ';' && parenDepth === 0 && braceDepth === 0) {
+        i += 1;
+        break;
+      }
+
+      if (ch === '\n' && parenDepth === 0 && braceDepth === 0) {
+        const nextChar = peekNextNonSpaceChar(i + 1);
+        const lastTok = tokens[tokens.length - 1];
+        const continuesExpression =
+          nextChar === '=' ||
+          nextChar === '.' ||
+          nextChar === '+' ||
+          nextChar === ':' ||
+          (lastTok?.kind === 'punct' &&
+            (lastTok.value === '=' || lastTok.value === '>' || lastTok.value === '+' || lastTok.value === ':'));
+
+        if (!continuesExpression) {
+          i += 1;
+          break;
+        }
+        i += 1;
+        continue;
+      }
+
+      if (ch === ' ' || ch === '\t' || ch === '\r') {
+        i += 1;
+        continue;
+      }
+
+      if (ch === '"') {
+        const { value, next } = readTypstString(src, i);
+        tokens.push({ kind: 'string', value });
+        i = next;
+        continue;
+      }
+
+      if (ch === '[') {
+        tokens.push({ kind: 'punct', value: '[' });
+        i = scanMarkup(i + 1, true);
+        tokens.push({ kind: 'punct', value: ']' });
+        continue;
+      }
+
+      if (ch === '(') {
+        parenDepth += 1;
+        tokens.push({ kind: 'punct', value: '(' });
+        i += 1;
+        continue;
+      }
+
+      if (ch === ')') {
+        if (parenDepth === 0) {
+          break;
+        }
+        parenDepth -= 1;
+        tokens.push({ kind: 'punct', value: ')' });
+        i += 1;
+        continue;
+      }
+
+      if (ch === '{') {
+        braceDepth += 1;
+        tokens.push({ kind: 'punct', value: '{' });
+        i += 1;
+        continue;
+      }
+
+      if (ch === '}') {
+        if (braceDepth === 0) {
+          break;
+        }
+        braceDepth -= 1;
+        tokens.push({ kind: 'punct', value: '}' });
+        i += 1;
+        continue;
+      }
+
+      if (isTypstIdentStart(ch)) {
+        const idStart = i;
+        while (i < src.length && isTypstIdentPart(src[i])) {
+          i += 1;
+        }
+        tokens.push({ kind: 'ident', value: src.slice(idStart, i) });
+        continue;
+      }
+
+      tokens.push({ kind: 'punct', value: ch });
+      i += 1;
+    }
+
+    streams.push(tokens);
+    return i;
+  };
+
+  scanMarkup(0, false);
+
+  return streams;
+};
+
+const isStatementTerminatorToken = (token: TypstCodeToken | undefined): boolean => {
+  if (!token || token.kind === 'newline') {
+    return true;
+  }
+
+  return token.kind === 'punct' && (token.value === ';' || token.value === '}' || token.value === ')');
+};
+
+const hasDisallowedTypstCode = (source: string): boolean => {
+  const streams = extractTypstCodeTokenStreams(source);
+
+  for (const tokens of streams) {
+    for (let idx = 0; idx < tokens.length; idx += 1) {
+      const tok = tokens[idx];
+
+      if (tok.kind === 'string' && TYPST_DISALLOWED_PATH_PATTERN.test(tok.value)) {
+        return true;
+      }
+
+      if (tok.kind === 'ident' && TYPST_FORBIDDEN_CODE_IDENTS.has(tok.value)) {
+        return true;
+      }
+
+      if (tok.kind === 'ident' && (tok.value === 'include' || tok.value === 'import')) {
+        let argIdx = idx + 1;
+        while (tokens[argIdx]?.kind === 'newline') {
+          argIdx += 1;
+        }
+
+        let wrappedInParens = false;
+        if (tokens[argIdx]?.kind === 'punct' && tokens[argIdx].value === '(') {
+          wrappedInParens = true;
+          argIdx += 1;
+          while (tokens[argIdx]?.kind === 'newline') {
+            argIdx += 1;
+          }
+        }
+
+        const pathTok = tokens[argIdx];
+        if (
+          !pathTok ||
+          pathTok.kind !== 'string' ||
+          !pathTok.value.trim().toLowerCase().endsWith('.typ') ||
+          TYPST_DISALLOWED_PATH_PATTERN.test(pathTok.value)
+        ) {
+          return true;
+        }
+
+        let afterIdx = argIdx + 1;
+        if (wrappedInParens) {
+          while (tokens[afterIdx]?.kind === 'newline') {
+            afterIdx += 1;
+          }
+          if (!(tokens[afterIdx]?.kind === 'punct' && tokens[afterIdx].value === ')')) {
+            return true;
+          }
+          afterIdx += 1;
+        }
+
+        const nextTok = tokens[afterIdx];
+
+        if (tok.value === 'include') {
+          if (!isStatementTerminatorToken(nextTok)) {
+            return true;
+          }
+        } else {
+          const isValidImportContinuation =
+            isStatementTerminatorToken(nextTok) ||
+            (nextTok?.kind === 'punct' && nextTok.value === ':') ||
+            (nextTok?.kind === 'ident' && nextTok.value === 'as');
+
+          if (!isValidImportContinuation) {
+            return true;
+          }
+        }
+      }
     }
   }
 
@@ -278,10 +765,7 @@ export const compileTypstToPdf = async ({
   assertConversionPayloadSize(totalBytes, maxBytes);
 
   for (const candidateSource of typstSourcesToScan) {
-    if (
-      TYPST_DISALLOWED_PATTERNS.some((pattern) => pattern.test(candidateSource)) ||
-      hasNonTypIncludeOrImport(candidateSource)
-    ) {
+    if (hasDisallowedTypstCode(candidateSource)) {
       throw new AppError('CONVERSION_SSRF_BLOCKED', {
         message: 'Typst source contains disallowed filesystem path traversal or external package import',
         userMessage: 'Template references a disallowed file path or external package.',

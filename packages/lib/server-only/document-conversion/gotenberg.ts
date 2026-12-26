@@ -14,8 +14,9 @@ import {
   assertConversionPayloadSize,
   assertHtmlNoSsrfReferences,
   assertValidConvertedPdf,
-  decodeHtmlAndCssEscapes,
-  stripCssComments,
+  decodeHtmlEntities,
+  extractNormalizedCssSurfaces,
+  parseHtmlOpeningTagsAndStyles,
 } from './guards';
 
 type ConvertDocxToPdfViaGotenbergOptions = {
@@ -414,41 +415,43 @@ export const convertHtmlToPdfViaGotenberg = async ({
   assertHtmlNoSsrfReferences(html, textAssetsToScan);
 
   // Prevent raster-magic polyglot assets (e.g. GIF89a{} body{background:url(...)}) from being parsed as CSS.
-  const linkTagRegex = /<\s*link\b((?:\s|\/)(?:"[^"]*"|'[^']*'|[^>"'])*)>/gi;
-  for (const tagMatch of html.matchAll(linkTagRegex)) {
-    const rawAttrs = tagMatch[1] ?? '';
-    const decodedAttrs = decodeHtmlAndCssEscapes(rawAttrs);
-
-    if (!/(?:^|[\s/"'])rel\s*=\s*["']?[^"'>]*stylesheet\b/i.test(decodedAttrs)) {
+  const parsedHtml = parseHtmlOpeningTagsAndStyles(html);
+  for (const tag of parsedHtml.tags) {
+    if (tag.tagName !== 'link') {
       continue;
     }
 
-    const hrefMatch = /(?:^|[\s/"'])href\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i.exec(decodedAttrs);
-    const href = (hrefMatch?.[1] ?? hrefMatch?.[2] ?? hrefMatch?.[3] ?? '').split(/[?#]/)[0];
+    const isStylesheet = tag.attributes.some(
+      (attr) => attr.name === 'rel' && /\bstylesheet\b/i.test(decodeHtmlEntities(attr.value)),
+    );
 
-    if (href && RASTER_IMAGE_EXTENSION.test(href)) {
-      throw new AppError('CONVERSION_SSRF_BLOCKED', {
-        message: `Blocked stylesheet reference to raster asset: ${href}`,
-        userMessage: 'Stylesheets must reference valid CSS resources.',
-        statusCode: 422,
-      });
+    if (!isStylesheet) {
+      continue;
+    }
+
+    for (const attr of tag.attributes) {
+      if (attr.name !== 'href') {
+        continue;
+      }
+
+      const href = decodeHtmlEntities(attr.value).trim().split(/[?#]/)[0];
+
+      if (href && RASTER_IMAGE_EXTENSION.test(href)) {
+        throw new AppError('CONVERSION_SSRF_BLOCKED', {
+          message: `Blocked stylesheet reference to raster asset: ${href}`,
+          userMessage: 'Stylesheets must reference valid CSS resources.',
+          statusCode: 422,
+        });
+      }
     }
   }
 
-  const cssImportRegex = /@import\s+(?:url\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s]+))\s*\)|"([^"]+)"|'([^']+)')/gi;
+  const cssImportRegex = /@import(?:\s+url\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s]+))\s*\)|\s*"([^"]+)"|\s*'([^']+)')/gi;
   for (const textSource of [html, ...textAssetsToScan]) {
-    const decodedSource = decodeHtmlAndCssEscapes(textSource);
-    const views = [decodedSource, stripCssComments(decodedSource)];
+    const surfaces = extractNormalizedCssSurfaces(textSource, textSource === html ? parsedHtml : undefined);
 
-    for (const styleBlock of textSource.matchAll(
-      /<\s*style\b(?:"[^"]*"|'[^']*'|[^>"'])*>([\s\S]*?)<\s*\/\s*style\s*>/gi,
-    )) {
-      const decodedBlock = decodeHtmlAndCssEscapes(styleBlock[1] ?? '');
-      views.push(decodedBlock, stripCssComments(decodedBlock));
-    }
-
-    for (const view of views) {
-      for (const imp of view.matchAll(cssImportRegex)) {
+    for (const surface of surfaces) {
+      for (const imp of surface.matchAll(cssImportRegex)) {
         const target = (imp[1] ?? imp[2] ?? imp[3] ?? imp[4] ?? imp[5] ?? '').split(/[?#]/)[0];
 
         if (target && RASTER_IMAGE_EXTENSION.test(target)) {
