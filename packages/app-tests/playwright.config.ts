@@ -95,11 +95,21 @@ export default defineConfig({
       },
       workers: 1, // Must run serially since they share a license file
     },
-    // Run UI Tests (excluding license tests which have their own project)
+    // Wave 0 adversarial security & AGPL compliance drills
+    {
+      name: 'security-drills',
+      testMatch: /e2e\/security-drills\/.*\.spec\.ts/,
+      use: {
+        ...devices['Desktop Chrome'],
+        viewport: { width: 1920, height: 1200 },
+      },
+      workers: 1,
+    },
+    // Run UI Tests (excluding license and security-drills tests which have their own projects)
     {
       name: 'ui',
       testMatch: /e2e\/(?!api\/).*\.spec\.ts/,
-      testIgnore: /e2e\/license\/.*\.spec\.ts/,
+      testIgnore: [/e2e\/license\/.*\.spec\.ts/, /e2e\/security-drills\/.*\.spec\.ts/],
       use: {
         ...devices['Desktop Chrome'],
         viewport: { width: 1920, height: 1200 },

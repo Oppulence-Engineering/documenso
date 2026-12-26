@@ -38,6 +38,59 @@ jobs:
       - name: Run AGPL boundary guard self-tests
         run: node --test scripts/__tests__/check-agpl-boundary.test.mjs
 
+  security_drills:
+    name: Wave 0 Security & AGPL Verification Drills
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - uses: ./.github/actions/node-install
+
+      - name: Install poppler-utils (pdfsig) for PAdES tamper drill
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
+
+      - name: Copy env
+        run: cp .env.example .env
+
+      - name: Drill 1 — AGPL-3.0 boundary & source disclosure checks
+        run: |
+          node scripts/check-agpl-boundary.mjs
+          node --test scripts/__tests__/check-agpl-boundary.test.mjs
+          npx vitest run packages/lib/constants/app.test.ts
+
+      - name: Drill 2 — Cross-org scope guard, tenant object keys & embed CSP allowlist
+        run: |
+          npx vitest run \
+            packages/lib/server-only/public-api/check-input-against-scope.test.ts \
+            packages/lib/universal/upload/tenant-key.test.ts \
+            packages/lib/utils/embed-origins.test.ts
+
+      - name: Drill 3 — Standard Webhooks V2 tamper, skew & replay verification
+        run: |
+          npx vitest run \
+            packages/lib/server-only/webhooks/v2/sign-webhook-request.test.ts \
+            packages/lib/server-only/webhooks/execute-webhook-call.test.ts
+
+      - name: Drill 4 — Pre-view OTP session token & SafeLinks confidentiality verification
+        run: npx vitest run packages/lib/server-only/document/recipient-access-otp-session.test.ts
+
+      - name: Drill 5 — Centralized audit log PII zero-leak & certificate metadata verification
+        run: |
+          npx vitest run \
+            packages/lib/utils/redact-audit-field.test.ts \
+            packages/lib/utils/sanitize-audit-log-payload.test.ts \
+            packages/lib/server-only/pdf/certificate-metadata.test.ts \
+            packages/lib/server-only/public-api/idempotency.test.ts
+
+      - name: Drill 6 — PAdES-B-LTA signing, cert expiry alerts & pdfsig 1-byte tamper detection
+        run: |
+          npx vitest run \
+            packages/signing/signing.test.ts \
+            packages/lib/server-only/cert/cert-status.test.ts \
+            packages/lib/server-only/cert/cert-expiry-alert.test.ts
+
   build_app:
     name: Build App
     runs-on: ubuntu-latest
