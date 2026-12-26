@@ -1,5 +1,6 @@
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import type { RequestMetadata } from '@documenso/lib/universal/extract-request-metadata';
+import { createUserSecurityAuditLogData } from '@documenso/lib/utils/user-security-audit-logs';
 import { prisma } from '@documenso/prisma';
 import { sha256 } from '@oslojs/crypto/sha2';
 import { encodeBase32LowerCaseNoPadding, encodeHexLowerCase } from '@oslojs/encoding';
@@ -65,12 +66,12 @@ export const createSession = async (
   });
 
   await tx.userSecurityAuditLog.create({
-    data: {
+    data: createUserSecurityAuditLogData({
       userId,
       ipAddress: metadata.ipAddress,
       userAgent: metadata.userAgent,
       type: UserSecurityAuditLogType.SIGN_IN,
-    },
+    }),
   });
 
   return session;
@@ -163,12 +164,14 @@ export const invalidateSessions = async ({
     }
 
     await tx.userSecurityAuditLog.createMany({
-      data: sessionIds.map(() => ({
-        userId,
-        ipAddress: metadata.ipAddress,
-        userAgent: metadata.userAgent,
-        type: isRevoke ? UserSecurityAuditLogType.SESSION_REVOKED : UserSecurityAuditLogType.SIGN_OUT,
-      })),
+      data: sessionIds.map(() =>
+        createUserSecurityAuditLogData({
+          userId,
+          ipAddress: metadata.ipAddress,
+          userAgent: metadata.userAgent,
+          type: isRevoke ? UserSecurityAuditLogType.SESSION_REVOKED : UserSecurityAuditLogType.SIGN_OUT,
+        }),
+      ),
     });
   });
 };

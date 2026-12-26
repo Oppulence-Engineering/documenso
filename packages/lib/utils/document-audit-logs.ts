@@ -23,6 +23,7 @@ import {
 import { ZRecipientAuthOptionsSchema } from '../types/document-auth';
 import type { TEnvelopeContentMeta } from '../types/envelope-content-meta';
 import type { ApiRequestMetadata, RequestMetadata } from '../universal/extract-request-metadata';
+import { sanitizeAuditLogPayload, sanitizeUserAgent } from './sanitize-audit-log-payload';
 
 type CreateDocumentAuditLogDataOptions<T = TDocumentAuditLog['type']> = {
   envelopeId: string;
@@ -60,11 +61,12 @@ export const createDocumentAuditLogData = <T extends TDocumentAuditLog['type']>(
   }
 
   const ipAddress = metadata?.requestMetadata.ipAddress ?? requestMetadata?.ipAddress ?? null;
-  const userAgent = metadata?.requestMetadata.userAgent ?? requestMetadata?.userAgent ?? null;
+  const userAgent = sanitizeUserAgent(metadata?.requestMetadata.userAgent ?? requestMetadata?.userAgent ?? null);
+  const sanitizedData = sanitizeAuditLogPayload(type, data);
 
   return {
     type,
-    data,
+    data: sanitizedData,
     envelopeId,
     userId,
     email,

@@ -2,6 +2,7 @@ import { prisma } from '@documenso/prisma';
 import { UserSecurityAuditLogType } from '@prisma/client';
 
 import type { RequestMetadata } from '../../universal/extract-request-metadata';
+import { createUserSecurityAuditLogData } from '../../utils/user-security-audit-logs';
 
 export interface UpdateAuthenticatorsOptions {
   userId: number;
@@ -35,12 +36,12 @@ export const updatePasskey = async ({ userId, passkeyId, name, requestMetadata }
     });
 
     await tx.userSecurityAuditLog.create({
-      data: {
+      data: createUserSecurityAuditLogData({
         userId,
         type: UserSecurityAuditLogType.PASSKEY_UPDATED,
         userAgent: requestMetadata?.userAgent,
         ipAddress: requestMetadata?.ipAddress,
-      },
+      }),
     });
   });
 };

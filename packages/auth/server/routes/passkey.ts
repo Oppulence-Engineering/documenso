@@ -6,6 +6,7 @@ import { legacyServiceAccountEmail } from '@documenso/lib/server-only/user/servi
 import type { TAuthenticationResponseJSONSchema } from '@documenso/lib/types/webauthn';
 import { ZAuthenticationResponseJSONSchema } from '@documenso/lib/types/webauthn';
 import { getAuthenticatorOptions } from '@documenso/lib/utils/authenticator';
+import { createUserSecurityAuditLogData } from '@documenso/lib/utils/user-security-audit-logs';
 import { prisma } from '@documenso/prisma';
 import { sValidator } from '@hono/standard-validator';
 import { UserSecurityAuditLogType } from '@prisma/client';
@@ -113,12 +114,12 @@ export const passkeyRoute = new Hono<HonoAuthContext>()
 
     if (!verification?.verified) {
       await prisma.userSecurityAuditLog.create({
-        data: {
+        data: createUserSecurityAuditLogData({
           userId: user.id,
           ipAddress: requestMetadata.ipAddress,
           userAgent: requestMetadata.userAgent,
           type: UserSecurityAuditLogType.SIGN_IN_PASSKEY_FAIL,
-        },
+        }),
       });
 
       throw new AppError(AppErrorCode.INVALID_REQUEST);
