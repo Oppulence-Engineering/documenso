@@ -4,6 +4,7 @@ import pMap from 'p-map';
 import { AppError, AppErrorCode } from '../../errors/app-error';
 import { DataContentType } from '../../types/data-content-meta';
 import { CONTENT_TYPE_DATA_CONTENT_TYPE, type EnvelopeContentType } from '../../types/envelope-content-meta';
+import type { TenantKeyScope } from '../../universal/upload/tenant-key';
 import { createDataContentImage } from '../data-content/create-data-content-image';
 
 export type CreateEnvelopeContentImagesOptions = {
@@ -14,6 +15,7 @@ export type CreateEnvelopeContentImagesOptions = {
     imageIndex?: number;
   }[];
   images: File[];
+  tenant?: TenantKeyScope;
 };
 
 /**
@@ -21,7 +23,7 @@ export type CreateEnvelopeContentImagesOptions = {
  * `uploadEnvelopeContentImage`, e.g. the embedded editor which only saves when
  * the envelope is created or updated.
  */
-export const createEnvelopeContentImages = async ({ contents, images }: CreateEnvelopeContentImagesOptions) => {
+export const createEnvelopeContentImages = async ({ contents, images, tenant }: CreateEnvelopeContentImagesOptions) => {
   const imageIndexes = new Set<number>();
 
   for (const content of contents) {
@@ -46,7 +48,7 @@ export const createEnvelopeContentImages = async ({ contents, images }: CreateEn
 
   const dataContents = await pMap(
     imageIndexes,
-    async (imageIndex) => [imageIndex, await createDataContentImage({ file: images[imageIndex] })] as const,
+    async (imageIndex) => [imageIndex, await createDataContentImage({ file: images[imageIndex], tenant })] as const,
     // Normalizing an image is CPU heavy, so only a couple run at once.
     { concurrency: 2 },
   );

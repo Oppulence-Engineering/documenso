@@ -1,6 +1,7 @@
 import { tsRestHonoApp } from '@documenso/api/hono';
 import { auth } from '@documenso/auth/server';
 import { rejectEmbedSessionMiddleware } from '@documenso/auth/server/lib/session/embed-session-restrictions';
+import { getAgplSourceLinkHeader } from '@documenso/lib/constants/app';
 import { jobsClient } from '@documenso/lib/jobs/client';
 import { migrateBrandingLogoDimensions } from '@documenso/lib/server-only/branding/migrate-branding-logo-dimensions';
 import { createRateLimitMiddleware } from '@documenso/lib/server-only/rate-limit/rate-limit-middleware';
@@ -29,8 +30,10 @@ import { filesRoute } from './api/files/files';
 import { bodyLimitMiddleware } from './body-limit-middleware';
 import { type AppContext, appContext } from './context';
 import { csrfMiddleware } from './csrf-middleware';
+import { resolveEmbedSigningFrameAncestors } from './embed-csp';
+import { idempotencyMiddleware } from './idempotency-middleware';
 import { appMiddleware } from './middleware';
-import { securityHeadersMiddleware } from './security-headers';
+import { FRAME_ANCESTORS_OVERRIDE_KEY, securityHeadersMiddleware } from './security-headers';
 import { openApiTrpcServerHandler } from './trpc/hono-trpc-open-api';
 import { reactRouterTrpcServer } from './trpc/hono-trpc-remix';
 
@@ -44,6 +47,7 @@ export interface HonoEnv {
     context: AppContext;
     logger: Logger;
     cspNonce: string;
+    frameAncestorsOverride?: string | null;
   };
 }
 
@@ -74,6 +78,20 @@ app.use(appContext);
  * carries the header.
  */
 app.use(securityHeadersMiddleware);
+for (const signingPattern of ['/embed/*', '/sign/*', '/d/*']) {
+  app.use(signingPattern, async (c, next) => {
+    try {
+      const frameAncestors = await resolveEmbedSigningFrameAncestors(c.req.path, c.req.raw);
+      if (frameAncestors) {
+        c.set(FRAME_ANCESTORS_OVERRIDE_KEY, frameAncestors);
+      }
+    } catch {
+      // Fail closed on lookup error with a valid CSP frame-ancestors directive.
+      c.set(FRAME_ANCESTORS_OVERRIDE_KEY, "frame-ancestors 'none'");
+    }
+    await next();
+  });
+}
 
 /**
  * RR7 app middleware.
@@ -113,13 +131,33 @@ app.use('/api/ai/*', csrfMiddleware);
 // embedded signing still falls through to its presign token.
 app.use('/api/ai/*', rejectEmbedSessionMiddleware);
 
-// Apply cors and rate limits to API routes.
+// Emit AGPL-3.0 Section 13 source link header on API v2 responses.
+const agplSourceLinkHeaderMiddleware = async (
+  c: Parameters<Parameters<typeof app.use>[1]>[0],
+  next: () => Promise<void>,
+) => {
+  await next();
+
+  const sourceLink = getAgplSourceLinkHeader();
+  const existing = c.res.headers.get('Link');
+
+  if (!existing || !existing.includes('rel="source"')) {
+    c.res.headers.append('Link', sourceLink);
+  }
+};
+
+// Apply cors, AGPL source header, and rate limits to API routes.
 app.use(`/api/v1/*`, cors());
+app.use('/api/v1/*', agplSourceLinkHeaderMiddleware);
 app.use('/api/v1/*', apiV1RateLimitMiddleware);
 app.use(`/api/v2/*`, cors());
+app.use('/api/v2/*', agplSourceLinkHeaderMiddleware);
 app.use('/api/v2/*', apiV2RateLimitMiddleware);
+app.use('/api/v2/*', idempotencyMiddleware);
 app.use(`/api/v2-beta/*`, cors());
+app.use('/api/v2-beta/*', agplSourceLinkHeaderMiddleware);
 app.use('/api/v2-beta/*', apiV2RateLimitMiddleware);
+app.use('/api/v2-beta/*', idempotencyMiddleware);
 
 // Auth server.
 app.route('/api/auth', auth);
@@ -166,5 +204,9 @@ jobsClient.startCron();
 void migrateDeletedAccountServiceAccount();
 void migrateLegacyServiceAccount();
 void migrateBrandingLogoDimensions().catch((err) => console.error('Branding logo dimension migration failed', err));
+
+export const closeBackgroundJobs = async () => {
+  await jobsClient.close();
+};
 
 export default app;

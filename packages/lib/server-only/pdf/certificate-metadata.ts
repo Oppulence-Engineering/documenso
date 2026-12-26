@@ -1,0 +1,127 @@
+import { NEXT_PUBLIC_WEBAPP_URL } from '../../constants/app';
+import type { TDocumentAuditLogBaseSchema } from '../../types/document-audit-logs';
+import { ZEnvelopeSealProofSchema } from '../../types/seal-proof';
+
+export type CertificateAuthMode =
+  | 'NONE'
+  | 'ACCOUNT'
+  | 'EMAIL_OTP'
+  | 'SMS_OTP'
+  | 'PASSKEY'
+  | 'PASSWORD'
+  | 'EXTERNAL_IDV';
+
+export type EsignConsentSummary = {
+  consentedAtIso: string | null;
+  ipAddress: string | null;
+  userAgent: string | null;
+};
+
+export type CertificateIntegrityMetadata = {
+  envelopeId: string;
+  completedAtIso: string | null;
+  preSealDocumentSha256: string | null;
+  verifyUrl: string;
+  postSealVerificationNote: string;
+};
+
+export const POST_SEAL_VERIFICATION_NOTE =
+  "Post-seal cryptographic verification is checked against the sealed PDF's PAdES-B-LTA signature and detached proof JSON.";
+
+export const buildCertificateVerifyUrl = (envelopeId: string, webappUrl = NEXT_PUBLIC_WEBAPP_URL()): string => {
+  const normalizedBase = webappUrl.replace(/\/+$/, '');
+
+  return `${normalizedBase}/verify?id=${encodeURIComponent(envelopeId)}`;
+};
+
+export const resolveRecipientAuthMode = ({
+  actionAuthMethod,
+  usedExternal2FA,
+  accessAuthMethod,
+}: {
+  actionAuthMethod?: string | null;
+  usedExternal2FA?: boolean;
+  accessAuthMethod?: string | null;
+}): CertificateAuthMode => {
+  if (actionAuthMethod === 'PASSKEY') {
+    return 'PASSKEY';
+  }
+
+  if (actionAuthMethod === 'TWO_FACTOR_AUTH') {
+    return 'EMAIL_OTP';
+  }
+
+  if (actionAuthMethod === 'PASSWORD') {
+    return 'PASSWORD';
+  }
+
+  if (actionAuthMethod === 'ACCOUNT') {
+    return 'ACCOUNT';
+  }
+
+  if (usedExternal2FA || accessAuthMethod === 'EXTERNAL_TWO_FACTOR_AUTH') {
+    return 'EXTERNAL_IDV';
+  }
+
+  if (accessAuthMethod === 'TWO_FACTOR_AUTH') {
+    return 'EMAIL_OTP';
+  }
+
+  if (accessAuthMethod === 'ACCOUNT') {
+    return 'ACCOUNT';
+  }
+
+  return 'NONE';
+};
+
+export const buildEsignConsentSummary = ({
+  openedLog,
+  completedLog,
+}: {
+  openedLog?: Pick<TDocumentAuditLogBaseSchema, 'createdAt' | 'ipAddress' | 'userAgent'> | null;
+  completedLog?: Pick<TDocumentAuditLogBaseSchema, 'createdAt' | 'ipAddress' | 'userAgent'> | null;
+}): EsignConsentSummary => {
+  const consentLog = completedLog ?? openedLog ?? null;
+
+  if (!consentLog) {
+    return {
+      consentedAtIso: null,
+      ipAddress: null,
+      userAgent: null,
+    };
+  }
+
+  return {
+    consentedAtIso: consentLog.createdAt.toISOString(),
+    ipAddress: consentLog.ipAddress ?? null,
+    userAgent: consentLog.userAgent ?? null,
+  };
+};
+
+export const extractPreSealSha256FromProof = (rawProof: unknown): string | null => {
+  const parsed = ZEnvelopeSealProofSchema.safeParse(rawProof);
+
+  if (!parsed.success) {
+    return null;
+  }
+
+  return parsed.data.preSealSha256;
+};
+
+export const buildCertificateIntegrityMetadata = ({
+  envelopeId,
+  completedAt,
+  preSealDocumentSha256,
+  webappUrl,
+}: {
+  envelopeId: string;
+  completedAt?: Date | null;
+  preSealDocumentSha256?: string | null;
+  webappUrl?: string;
+}): CertificateIntegrityMetadata => ({
+  envelopeId,
+  completedAtIso: completedAt ? completedAt.toISOString() : null,
+  preSealDocumentSha256: preSealDocumentSha256 ?? null,
+  verifyUrl: buildCertificateVerifyUrl(envelopeId, webappUrl),
+  postSealVerificationNote: POST_SEAL_VERIFICATION_NOTE,
+});

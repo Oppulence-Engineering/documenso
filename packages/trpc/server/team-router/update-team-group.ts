@@ -26,14 +26,20 @@ export const updateTeamGroupRoute = authenticatedProcedure
       },
     });
 
+    const scopedOrganisationId =
+      ctx.scope?.kind === 'organisation' ? (ctx.scope.organisationId ?? undefined) : undefined;
+
     const teamGroup = await prisma.teamGroup.findFirst({
       where: {
         id,
-        team: buildTeamWhereQuery({
-          teamId: undefined,
-          userId: user.id,
-          roles: TEAM_MEMBER_ROLE_PERMISSIONS_MAP['MANAGE_TEAM'],
-        }),
+        team: {
+          ...buildTeamWhereQuery({
+            teamId: undefined,
+            userId: user.id,
+            roles: TEAM_MEMBER_ROLE_PERMISSIONS_MAP['MANAGE_TEAM'],
+          }),
+          ...(scopedOrganisationId ? { organisationId: scopedOrganisationId } : {}),
+        },
       },
       include: {
         organisationGroup: true,

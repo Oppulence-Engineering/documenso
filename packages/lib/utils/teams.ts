@@ -230,9 +230,14 @@ export const extractDerivedTeamSettings = (
 
   // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
   for (const key of Object.keys(derivedSettings) as (keyof typeof derivedSettings)[]) {
-    const teamValue = teamSettings[key];
+    if (!(key in teamSettings)) {
+      continue;
+    }
 
-    if (teamValue !== null) {
+    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+    const teamValue = teamSettings[key as keyof typeof teamSettings];
+
+    if (teamValue !== null && teamValue !== undefined) {
       // @ts-expect-error Should work
       derivedSettings[key] = teamValue;
     }

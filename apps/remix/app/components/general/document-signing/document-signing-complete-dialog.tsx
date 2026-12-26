@@ -172,12 +172,8 @@ export const DocumentSigningCompleteDialog = ({
         recipientOverridePayload = recipientPayload;
       }
 
-      // Check if 2FA is required
-      if (completionRequires2FA && !data.accessAuthOptions) {
-        setShowTwoFactorForm(true);
-        return;
-      }
-
+      // Pre-view OTP gate already established a verified HttpOnly access cookie before the signing
+      // view loaded. Only open the inline 2FA fallback modal if the server reports expired/missing 2FA.
       const nextSigner =
         allowDictateNextSigner && data.name && data.email ? { name: data.name, email: data.email } : undefined;
 
@@ -185,11 +181,16 @@ export const DocumentSigningCompleteDialog = ({
     } catch (error) {
       const err = AppError.parseError(error);
 
-      if (AppErrorCode.TWO_FACTOR_AUTH_FAILED === err.code) {
-        // This was a 2FA validation failure - show the 2FA dialog again with error
+      if (
+        AppErrorCode.TWO_FACTOR_AUTH_FAILED === err.code ||
+        (completionRequires2FA && AppErrorCode.UNAUTHORIZED === err.code)
+      ) {
+        // This was a 2FA validation failure or expired pre-view OTP session — show the 2FA dialog.
         form.setValue('accessAuthOptions', undefined);
 
-        setTwoFactorValidationError('Invalid verification code. Please try again.');
+        setTwoFactorValidationError(
+          AppErrorCode.TWO_FACTOR_AUTH_FAILED === err.code ? 'Invalid verification code. Please try again.' : null,
+        );
         setShowTwoFactorForm(true);
 
         return;

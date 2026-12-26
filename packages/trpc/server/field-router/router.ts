@@ -1,4 +1,5 @@
 import { AppError } from '@documenso/lib/errors/app-error';
+import { assertRecipientTokenAccess } from '@documenso/lib/server-only/document/assert-recipient-token-access';
 import { createEnvelopeFields } from '@documenso/lib/server-only/field/create-envelope-fields';
 import { deleteDocumentField } from '@documenso/lib/server-only/field/delete-document-field';
 import { deleteTemplateField } from '@documenso/lib/server-only/field/delete-template-field';
@@ -623,6 +624,12 @@ export const fieldRouter = router({
         },
       });
 
+      await assertRecipientTokenAccess({
+        token,
+        cookieHeader: ctx.req.headers.get('cookie'),
+        userId: ctx.user?.id,
+      });
+
       return await signFieldWithToken({
         token,
         fieldId,
@@ -660,6 +667,12 @@ export const fieldRouter = router({
           input: {
             fieldId,
           },
+        });
+
+        await assertRecipientTokenAccess({
+          token,
+          cookieHeader: ctx.req.headers.get('cookie'),
+          userId: ctx.user?.id,
         });
 
         return await removeSignedFieldWithToken({

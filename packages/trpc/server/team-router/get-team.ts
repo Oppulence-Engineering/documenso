@@ -19,5 +19,6 @@ export const getTeamRoute = authenticatedProcedure
     return await getTeam({
       teamReference,
       userId: ctx.user.id,
+      organisationId: ctx.scope?.kind === 'organisation' ? (ctx.scope.organisationId ?? undefined) : undefined,
     });
   });

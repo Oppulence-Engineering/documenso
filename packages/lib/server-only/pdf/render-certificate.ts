@@ -20,6 +20,7 @@ import { getSignatureFontFamily } from '../../constants/pdf';
 import { RECIPIENT_ROLE_SIGNING_REASONS, RECIPIENT_ROLES_DESCRIPTION } from '../../constants/recipient-roles';
 import type { TDocumentAuditLogBaseSchema } from '../../types/document-audit-logs';
 import { svgToPng } from '../../utils/images/svg-to-png';
+import type { CertificateAuthMode, CertificateIntegrityMetadata, EsignConsentSummary } from './certificate-metadata';
 import { ensureFontLibrary } from './helpers';
 
 type ColumnWidths = [number, number, number];
@@ -37,6 +38,8 @@ export type CertificateRecipient = {
     signature?: Pick<Signature, 'signatureImageAsBase64' | 'typedSignature'> | null;
   };
   authLevel: string;
+  authMode: CertificateAuthMode;
+  esignConsent: EsignConsentSummary;
   logs: {
     emailed: BaseAuditLog | null;
     sent: BaseAuditLog | null;
@@ -50,6 +53,7 @@ type GenerateCertificateOptions = {
   recipients: CertificateRecipient[];
   envelopeId: string;
   qrToken: string | null;
+  integrityMetadata: CertificateIntegrityMetadata;
   hidePoweredBy: boolean;
   i18n: I18n;
   envelopeOwner: {
@@ -258,7 +262,7 @@ const renderColumnOne = (options: RenderColumnOptions) => {
 
   const authValue = new Konva.Text({
     y: columnGroup.getClientRect().height,
-    text: recipient.authLevel,
+    text: `${recipient.authLevel} (${recipient.authMode})`,
     fontSize: textSm,
     ...textFontStyling,
   });
@@ -466,6 +470,13 @@ const renderColumnThree = (options: RenderColumnOptions) => {
   const isOwner = recipient.email.toLowerCase() === envelopeOwner.email.toLowerCase();
 
   itemsToRender.push({
+    label: i18n._(msg`ESIGN Consent`),
+    value: recipient.esignConsent.consentedAtIso
+      ? `${recipient.esignConsent.consentedAtIso} (${recipient.esignConsent.ipAddress ?? i18n._(msg`Unknown`)})`
+      : i18n._(msg`Not recorded`),
+  });
+
+  itemsToRender.push({
     label: i18n._(msg`Reason`),
     value:
       recipient.signingStatus === SigningStatus.REJECTED
@@ -563,6 +574,142 @@ const renderRow = (options: RenderRowOptions) => {
   rowGroup.add(rowBottomPadding);
 
   return rowGroup;
+};
+
+const renderIntegrityCard = async ({
+  integrityMetadata,
+  width,
+  i18n,
+}: {
+  integrityMetadata: CertificateIntegrityMetadata;
+  width: number;
+  i18n: I18n;
+}) => {
+  const card = new Konva.Group();
+  const innerPadding = 12;
+  const qrSize = 76;
+  const textAreaWidth = width - innerPadding * 3 - qrSize;
+
+  const heading = new Konva.Text({
+    x: innerPadding,
+    y: innerPadding,
+    width: textAreaWidth,
+    text: i18n._(msg`Document Integrity & Cryptographic Verification`),
+    fontFamily: 'Inter',
+    fontSize: textBase,
+    fontStyle: '700',
+    fill: textForeground,
+  });
+  card.add(heading);
+
+  const lines: Array<{ label: string; value: string; monospace?: boolean }> = [
+    {
+      label: i18n._(msg`Pre-Seal Document SHA-256`),
+      value: integrityMetadata.preSealDocumentSha256 ?? i18n._(msg`Unavailable`),
+      monospace: true,
+    },
+    {
+      label: i18n._(msg`Completed At (UTC)`),
+      value: integrityMetadata.completedAtIso ?? i18n._(msg`Pending Seal`),
+    },
+    {
+      label: i18n._(msg`Verification Lookup`),
+      value: integrityMetadata.verifyUrl,
+    },
+  ];
+
+  let cursorY = innerPadding + heading.getClientRect().height + 6;
+
+  for (const line of lines) {
+    const labelText = new Konva.Text({
+      x: innerPadding,
+      y: cursorY,
+      width: textAreaWidth,
+      text: `${line.label}:`,
+      fontFamily: 'Inter',
+      fontSize: textXs,
+      fontStyle: fontMedium,
+      fill: textMutedForeground,
+    });
+    card.add(labelText);
+
+    cursorY += labelText.getClientRect().height + 1;
+
+    const valueText = new Konva.Text({
+      x: innerPadding,
+      y: cursorY,
+      width: textAreaWidth,
+      text: line.value,
+      fontFamily: line.monospace ? 'monospace' : 'Inter',
+      fontSize: textXs,
+      fill: textForeground,
+      wrap: 'char',
+    });
+    card.add(valueText);
+
+    cursorY += valueText.getClientRect().height + 5;
+  }
+
+  const noteText = new Konva.Text({
+    x: innerPadding,
+    y: cursorY + 2,
+    width: textAreaWidth,
+    text: integrityMetadata.postSealVerificationNote,
+    fontFamily: 'Inter',
+    fontSize: textXs,
+    fill: textMutedForeground,
+    lineHeight: 1.3,
+  });
+  card.add(noteText);
+
+  const qrSvg = renderSVG(integrityMetadata.verifyUrl, {
+    ecc: 'M',
+    border: 2,
+    blackColor: '#000000',
+    whiteColor: '#FFFFFF',
+  });
+  const qrPng = await svgToPng(qrSvg);
+
+  // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+  const qrSkiaImage = new SkiaImage(qrPng) as unknown as HTMLImageElement;
+  const qrImage = new Konva.Image({
+    image: qrSkiaImage,
+    x: width - innerPadding - qrSize,
+    y: innerPadding,
+    width: qrSize,
+    height: qrSize,
+  });
+  card.add(qrImage);
+
+  const qrCaption = new Konva.Text({
+    x: width - innerPadding - qrSize,
+    y: innerPadding + qrSize + 4,
+    width: qrSize,
+    align: 'center',
+    text: i18n._(msg`Scan to Verify`),
+    fontFamily: 'Inter',
+    fontSize: 7,
+    fill: textMutedForeground,
+  });
+  card.add(qrCaption);
+
+  const contentHeight = Math.max(
+    noteText.y() + noteText.getClientRect().height,
+    qrCaption.y() + qrCaption.getClientRect().height,
+  );
+
+  const borderRect = new Konva.Rect({
+    x: 0,
+    y: 0,
+    width,
+    height: contentHeight + innerPadding,
+    stroke: '#d1d5db',
+    strokeWidth: 1,
+    cornerRadius: 8,
+  });
+  card.add(borderRect);
+
+  return card;
 };
 
 const renderBranding = async ({ qrToken, i18n }: { qrToken: string | null; i18n: I18n }) => {
@@ -719,6 +866,7 @@ export async function renderCertificate({
   recipients,
   envelopeId,
   qrToken,
+  integrityMetadata,
   hidePoweredBy,
   i18n,
   envelopeOwner,
@@ -754,12 +902,21 @@ export async function renderCertificate({
 
   const tables = renderTables({ groupedRows, columnWidths, i18n });
 
+  const integrityCard = await renderIntegrityCard({
+    integrityMetadata,
+    width: tableWidth,
+    i18n,
+  });
+  const integrityRect = integrityCard.getClientRect();
+  const integrityTopPadding = 16;
+
   const brandingGroup = await renderBranding({ qrToken, i18n });
   const brandingRect = brandingGroup.getClientRect();
-  const brandingTopPadding = 24;
+  const brandingTopPadding = 20;
 
   const pages: Uint8Array[] = [];
 
+  let isIntegrityPlaced = false;
   let isQrPlaced = false;
 
   // Add a table to each page.
@@ -788,18 +945,35 @@ export async function renderCertificate({
     group.add(titleText);
     group.add(table);
 
-    // Add QR code and branding on the last page if there is space.
-    if (index === tables.length - 1 && !hidePoweredBy) {
-      const remainingHeight = pageHeight - group.getClientRect().height - pageBottomMargin;
+    let currentContentBottom = group.getClientRect().height;
 
-      if (brandingRect.height + brandingTopPadding <= remainingHeight) {
-        brandingGroup.setAttrs({
-          x: pageWidth - brandingRect.width - margin,
-          y: group.getClientRect().height + brandingTopPadding,
+    // Place the evidentiary integrity card on the last page if space permits.
+    if (index === tables.length - 1) {
+      const remainingForIntegrity = pageHeight - currentContentBottom - pageBottomMargin;
+
+      if (integrityRect.height + integrityTopPadding <= remainingForIntegrity) {
+        integrityCard.setAttrs({
+          x: margin,
+          y: currentContentBottom + integrityTopPadding,
         } satisfies Partial<Konva.GroupConfig>);
 
-        page.add(brandingGroup);
-        isQrPlaced = true;
+        page.add(integrityCard);
+        isIntegrityPlaced = true;
+        currentContentBottom += integrityTopPadding + integrityRect.height;
+      }
+
+      if (!hidePoweredBy && isIntegrityPlaced) {
+        const remainingForBranding = pageHeight - currentContentBottom - pageBottomMargin;
+
+        if (brandingRect.height + brandingTopPadding <= remainingForBranding) {
+          brandingGroup.setAttrs({
+            x: pageWidth - brandingRect.width - margin,
+            y: currentContentBottom + brandingTopPadding,
+          } satisfies Partial<Konva.GroupConfig>);
+
+          page.add(brandingGroup);
+          isQrPlaced = true;
+        }
       }
     }
 
@@ -822,14 +996,13 @@ export async function renderCertificate({
     pages.push(new Uint8Array(buffer));
   }
 
-  // Need to create an empty page for the QR code if it hasn't been placed yet.
-  if (!hidePoweredBy && !isQrPlaced) {
+  const renderOverflowPage = async (nodes: Konva.Group[]) => {
+    stage!.destroyChildren();
     const page = new Konva.Layer();
 
-    brandingGroup.setAttrs({
-      x: pageWidth - brandingRect.width - margin,
-      y: pageTopMargin / 2, // Less padding since there's nothing else on this page.
-    } satisfies Partial<Konva.GroupConfig>);
+    for (const node of nodes) {
+      page.add(node);
+    }
 
     const overflowFooterText = new Konva.Text({
       x: margin,
@@ -841,14 +1014,55 @@ export async function renderCertificate({
     });
     page.add(overflowFooterText);
 
-    page.add(brandingGroup);
-    stage.add(page);
+    stage!.add(page);
 
     // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
     const canvas = page.canvas._canvas as unknown as Canvas;
     const buffer = await canvas.toBuffer('pdf');
 
     pages.push(new Uint8Array(buffer));
+  };
+
+  // Create overflow page(s) for any unplaced integrity card or branding block without overlapping footer text.
+  if (!isIntegrityPlaced || (!hidePoweredBy && !isQrPlaced)) {
+    const footerTopY = pageHeight - textXs - 18;
+    const startY = pageTopMargin / 2;
+
+    if (!isIntegrityPlaced && !hidePoweredBy && !isQrPlaced) {
+      const combinedBottom = startY + integrityRect.height + brandingTopPadding + brandingRect.height;
+
+      integrityCard.setAttrs({
+        x: margin,
+        y: startY,
+      } satisfies Partial<Konva.GroupConfig>);
+
+      if (combinedBottom <= footerTopY) {
+        brandingGroup.setAttrs({
+          x: pageWidth - brandingRect.width - margin,
+          y: startY + integrityRect.height + brandingTopPadding,
+        } satisfies Partial<Konva.GroupConfig>);
+        await renderOverflowPage([integrityCard, brandingGroup]);
+      } else {
+        await renderOverflowPage([integrityCard]);
+        brandingGroup.setAttrs({
+          x: pageWidth - brandingRect.width - margin,
+          y: startY,
+        } satisfies Partial<Konva.GroupConfig>);
+        await renderOverflowPage([brandingGroup]);
+      }
+    } else if (!isIntegrityPlaced) {
+      integrityCard.setAttrs({
+        x: margin,
+        y: startY,
+      } satisfies Partial<Konva.GroupConfig>);
+      await renderOverflowPage([integrityCard]);
+    } else if (!hidePoweredBy && !isQrPlaced) {
+      brandingGroup.setAttrs({
+        x: pageWidth - brandingRect.width - margin,
+        y: startY,
+      } satisfies Partial<Konva.GroupConfig>);
+      await renderOverflowPage([brandingGroup]);
+    }
   }
 
   stage.destroy();

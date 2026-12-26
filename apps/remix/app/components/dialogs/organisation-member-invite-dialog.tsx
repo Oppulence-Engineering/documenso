@@ -245,7 +245,7 @@ export const OrganisationMemberInviteDialog = ({ trigger, ...props }: Organisati
     });
 
     downloadFile({
-      filename: 'hill-sign-organisation-member-invites-template.csv',
+      filename: 'oppulence-sign-organisation-member-invites-template.csv',
       data: blob,
     });
   };

@@ -149,11 +149,18 @@ export const createEnvelopeRouteCaller = async ({
       // Todo: Embeds - Might need to add this for client-side embeds in the future.
       const { cleanedPdf, placeholders } = await extractPdfPlaceholders(normalized);
 
-      const { documentData, filePageCount } = await putPdfFileServerSide({
-        name: file.name,
-        type: 'application/pdf',
-        arrayBuffer: async () => Promise.resolve(cleanedPdf),
-      });
+      const { documentData, filePageCount } = await putPdfFileServerSide(
+        {
+          name: file.name,
+          type: 'application/pdf',
+          arrayBuffer: async () => Promise.resolve(cleanedPdf),
+        },
+        {
+          tenant: {
+            teamId,
+          },
+        },
+      );
 
       return {
         title: file.name,
@@ -212,6 +219,9 @@ export const createEnvelopeRouteCaller = async ({
   const contentImageDataContents = await createEnvelopeContentImages({
     contents,
     images: contentImages,
+    tenant: {
+      teamId,
+    },
   });
 
   const contentsToCreate = contentsWithDocumentData.map((content) => ({

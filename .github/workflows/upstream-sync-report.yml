@@ -1,0 +1,94 @@
+name: Upstream Sync Report
+
+on:
+  schedule:
+    - cron: '0 13 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  divergence-report:
+    name: Compute Upstream & Hill Divergence Report
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify local AGPL-3.0 boundary
+        run: node scripts/check-agpl-boundary.mjs
+
+      - name: Fetch upstream and hill remotes
+        run: |
+          git remote add upstream https://github.com/documenso/documenso.git
+          git remote add hill https://github.com/hillmarkets/documenso.git
+          git fetch --no-tags upstream main
+          git fetch --no-tags hill main
+
+      - name: Generate divergence & security-advisory report
+        run: |
+          UPSTREAM_COUNTS="$(git rev-list --left-right --count HEAD...upstream/main)"
+          UPSTREAM_AHEAD="$(printf '%s' "$UPSTREAM_COUNTS" | awk '{print $1}')"
+          UPSTREAM_BEHIND="$(printf '%s' "$UPSTREAM_COUNTS" | awk '{print $2}')"
+
+          HILL_COUNTS="$(git rev-list --left-right --count HEAD...hill/main)"
+          HILL_AHEAD="$(printf '%s' "$HILL_COUNTS" | awk '{print $1}')"
+          HILL_BEHIND="$(printf '%s' "$HILL_COUNTS" | awk '{print $2}')"
+
+          SECURITY_REGEX='(CVE-[0-9]+|GHSA-|security|vuln|ssrf|xss|csrf|bypass|auth|token|otp|webhook|signing|hsm|pades|sanitize|redact|csp)'
+          UPSTREAM_SEC="$(git log --oneline -E -i --grep="$SECURITY_REGEX" HEAD..upstream/main | head -n 40 || true)"
+          HILL_SEC="$(git log --oneline -E -i --grep="$SECURITY_REGEX" HEAD..hill/main | head -n 40 || true)"
+
+          UPSTREAM_EE_TOUCHES="$(git log --oneline HEAD..upstream/main -- packages/ee | head -n 40 || true)"
+          LOCAL_EE_FILES="$(git ls-files packages/ee || true)"
+
+          {
+            echo "## Weekly Upstream Sync Report"
+            echo ""
+            echo "| Remote | Local Ahead | Local Behind |"
+            echo "| --- | ---: | ---: |"
+            echo "| \`documenso/documenso\` (\`main\`) | ${UPSTREAM_AHEAD} | ${UPSTREAM_BEHIND} |"
+            echo "| \`hillmarkets/documenso\` (\`main\`) | ${HILL_AHEAD} | ${HILL_BEHIND} |"
+            echo ""
+            echo "### AGPL-3.0 Boundary Status"
+            if [ -n "$LOCAL_EE_FILES" ]; then
+              echo "- **FAIL:** Local tree contains \`packages/ee/\` files!"
+              exit 1
+            else
+              echo "- **PASS:** Zero \`packages/ee/\` files in this repository."
+            fi
+            echo ""
+            echo "### Upstream \`packages/ee/\` Changes (Must Be Dropped During Sync)"
+            if [ -n "$UPSTREAM_EE_TOUCHES" ]; then
+              echo '```text'
+              printf '%s\n' "$UPSTREAM_EE_TOUCHES"
+              echo '```'
+            else
+              echo "_None in pending upstream commits._"
+            fi
+            echo ""
+            echo "### Candidate Upstream Security / Auth / Signing Commits (\`documenso/documenso\`)"
+            if [ -n "$UPSTREAM_SEC" ]; then
+              echo '```text'
+              printf '%s\n' "$UPSTREAM_SEC"
+              echo '```'
+            else
+              echo "_None matched security/CVE keywords._"
+            fi
+            echo ""
+            echo "### Candidate Hill Fork Security / API Commits (\`hillmarkets/documenso\`)"
+            if [ -n "$HILL_SEC" ]; then
+              echo '```text'
+              printf '%s\n' "$HILL_SEC"
+              echo '```'
+            else
+              echo "_None matched security/CVE keywords._"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          cat "$GITHUB_STEP_SUMMARY"

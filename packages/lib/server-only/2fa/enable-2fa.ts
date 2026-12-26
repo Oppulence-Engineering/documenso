@@ -3,6 +3,7 @@ import { type User, UserSecurityAuditLogType } from '@prisma/client';
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
 import type { RequestMetadata } from '../../universal/extract-request-metadata';
+import { createUserSecurityAuditLogData } from '../../utils/user-security-audit-logs';
 import { getBackupCodes } from './get-backup-code';
 import { verifyTwoFactorAuthenticationToken } from './verify-2fa-token';
 
@@ -50,12 +51,12 @@ export const enableTwoFactorAuthentication = async ({
     }
 
     await tx.userSecurityAuditLog.create({
-      data: {
+      data: createUserSecurityAuditLogData({
         userId: user.id,
         type: UserSecurityAuditLogType.AUTH_2FA_ENABLE,
         userAgent: requestMetadata?.userAgent,
         ipAddress: requestMetadata?.ipAddress,
-      },
+      }),
     });
   });
 

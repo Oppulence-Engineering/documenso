@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { WebhookTriggerEvents } from '@prisma/client';
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
@@ -29,6 +30,8 @@ export const triggerTestWebhook = async ({ id, event, userId, teamId }: TriggerT
 
   const samplePayload = generateSampleWebhookPayload(event, webhook.webhookUrl);
 
+  const eventId = `msg_${randomUUID().replace(/-/g, '')}`;
+
   await jobs.triggerJob({
     name: 'internal.execute-webhook',
     payload: {
@@ -36,6 +39,7 @@ export const triggerTestWebhook = async ({ id, event, userId, teamId }: TriggerT
       webhookId: webhook.id,
       data: samplePayload.payload,
       teamId,
+      eventId,
     },
   });
 };

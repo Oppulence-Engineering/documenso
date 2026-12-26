@@ -170,8 +170,10 @@ const find2FAAuditLogs = async (envelopeId: string) => {
   });
 };
 
-const openTwoFactorStep = async (page: Page, recipient: Pick<Recipient, 'token'> & { fields: { id: number }[] }) => {
-  await page.goto(`/sign/${recipient.token}`);
+const completeSignedDocumentAfterUnlock = async (
+  page: Page,
+  recipient: Pick<Recipient, 'token'> & { fields: { id: number }[] },
+) => {
   await expect(page.getByRole('heading', { name: 'Sign Document' })).toBeVisible();
 
   await signSignaturePad(page);
@@ -183,8 +185,7 @@ const openTwoFactorStep = async (page: Page, recipient: Pick<Recipient, 'token'>
 
   await page.getByRole('button', { name: 'Complete' }).click();
   await page.getByRole('button', { name: 'Sign' }).click();
-
-  return page.getByRole('dialog');
+  await page.waitForURL(`/sign/${recipient.token}/complete`);
 };
 
 test('[DOCUMENT_AUTH]: recipient completes the document with the external 2FA code sent to the webhook of the sender', async ({
@@ -201,12 +202,11 @@ test('[DOCUMENT_AUTH]: recipient completes the document with the external 2FA co
 
   const { receiver, webhook } = await seedReceiver({ userId: owner.id, teamId: team.id });
 
-  const dialog = await openTwoFactorStep(page, recipient);
+  await page.goto(`/sign/${recipient.token}`);
+  await expect(page.getByRole('heading', { name: 'Verification required' })).toBeVisible();
+  expect(receiver.requests).toHaveLength(0);
 
-  // External-only recipients go straight to the code input; no email is offered or sent.
-  await expect(dialog.getByText('The sender of this document has sent you a 6-digit verification code.')).toBeVisible();
-  await expect(dialog.getByText('Email verification')).not.toBeVisible();
-
+  await page.getByRole('button', { name: 'Send verification code' }).click();
   await expect.poll(() => receiver.requests.length).toBe(1);
 
   const [request] = receiver.requests;
@@ -235,13 +235,14 @@ test('[DOCUMENT_AUTH]: recipient completes the document with the external 2FA co
 
   const { code } = event.data;
 
-  await dialog.getByLabel('2FA code').fill(code === '000000' ? '111111' : '000000');
-  await dialog.getByRole('button', { name: 'Verify & Complete' }).click();
-  await expect(dialog.getByText('Invalid verification code. Please try again.')).toBeVisible();
+  await page.getByLabel('Verification code').fill(code === '000000' ? '111111' : '000000');
+  await page.getByRole('button', { name: 'Verify and view document' }).click();
+  await expect(page.getByRole('alert')).toBeVisible();
 
-  await dialog.getByLabel('2FA code').fill(code);
-  await dialog.getByRole('button', { name: 'Verify & Complete' }).click();
-  await page.waitForURL(`/sign/${recipient.token}/complete`);
+  await page.getByLabel('Verification code').fill(code);
+  await page.getByRole('button', { name: 'Verify and view document' }).click();
+
+  await completeSignedDocumentAfterUnlock(page, recipient);
 
   const updatedRecipient = await prisma.recipient.findUniqueOrThrow({ where: { id: recipient.id } });
   expect(updatedRecipient.signingStatus).toBe(SigningStatus.SIGNED);
@@ -262,7 +263,7 @@ test('[DOCUMENT_AUTH]: recipient completes the document with the external 2FA co
   }
 });
 
-test('[DOCUMENT_AUTH]: recipient with email and external 2FA gets a code from the sender only after they choose it', async ({
+test('[DOCUMENT_AUTH]: recipient with email and external 2FA requests code explicitly on pre-view gate', async ({
   page,
 }) => {
   test.skip(!canDeliverToWebhookReceiver, NO_RECEIVER_REASON);
@@ -276,18 +277,17 @@ test('[DOCUMENT_AUTH]: recipient with email and external 2FA gets a code from th
 
   const { receiver } = await seedReceiver({ userId: owner.id, teamId: team.id });
 
-  const dialog = await openTwoFactorStep(page, recipient);
-
-  await expect(dialog.getByRole('heading', { name: 'Choose verification method' })).toBeVisible();
-  await expect(dialog.getByRole('button', { name: /Email verification/ })).toBeVisible();
+  await page.goto(`/sign/${recipient.token}`);
+  await expect(page.getByRole('heading', { name: 'Verification required' })).toBeVisible();
   expect(receiver.requests).toHaveLength(0);
 
-  await dialog.getByRole('button', { name: /Code from the sender/ }).click();
+  await page.getByRole('button', { name: 'Send verification code' }).click();
   await expect.poll(() => receiver.requests.length).toBe(1);
 
-  await dialog.getByLabel('2FA code').fill(readCode(receiver, 0));
-  await dialog.getByRole('button', { name: 'Verify & Complete' }).click();
-  await page.waitForURL(`/sign/${recipient.token}/complete`);
+  await page.getByLabel('Verification code').fill(readCode(receiver, 0));
+  await page.getByRole('button', { name: 'Verify and view document' }).click();
+
+  await completeSignedDocumentAfterUnlock(page, recipient);
 
   expect(await find2FAAuditLogs(envelopeId)).toEqual([
     { type: 'DOCUMENT_ACCESS_AUTH_2FA_REQUESTED', recipientId: recipient.id, method: 'external' },
@@ -311,21 +311,23 @@ test('[DOCUMENT_AUTH]: recipient sees an error when the webhook fails and can as
 
   receiver.respondWith({ status: 500 });
 
-  const dialog = await openTwoFactorStep(page, recipient);
+  await page.goto(`/sign/${recipient.token}`);
+  await expect(page.getByRole('heading', { name: 'Verification required' })).toBeVisible();
 
-  await expect(dialog.getByText('We could not send your code.')).toBeVisible();
+  await page.getByRole('button', { name: 'Send verification code' }).click();
+  await expect(page.getByRole('alert')).toBeVisible();
   expect(receiver.requests).toHaveLength(1);
   expect(await find2FAAuditLogs(envelopeId)).toEqual([]);
 
   receiver.respondWith({ status: 200 });
 
-  await dialog.getByRole('button', { name: 'Resend code' }).click();
+  await page.getByRole('button', { name: 'Send verification code' }).click();
   await expect.poll(() => receiver.requests.length).toBe(2);
-  await expect(dialog.getByText('We could not send your code.')).not.toBeVisible();
 
-  await dialog.getByLabel('2FA code').fill(readCode(receiver, 1));
-  await dialog.getByRole('button', { name: 'Verify & Complete' }).click();
-  await page.waitForURL(`/sign/${recipient.token}/complete`);
+  await page.getByLabel('Verification code').fill(readCode(receiver, 1));
+  await page.getByRole('button', { name: 'Verify and view document' }).click();
+
+  await completeSignedDocumentAfterUnlock(page, recipient);
 });
 
 test('[DOCUMENT_AUTH]: an external 2FA code is sent only for a pending recipient, to an enabled webhook of their team', async ({

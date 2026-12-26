@@ -363,7 +363,13 @@ export const findDocuments = async ({
       const branches = [eb.and([eb('Envelope.teamId', '=', teamData.id), eb('Envelope.deletedAt', 'is', null)])];
 
       if (teamEmail) {
-        branches.push(eb.and([senderEmailIs(eb, teamEmail), eb('Envelope.deletedAt', 'is', null)]));
+        branches.push(
+          eb.and([
+            eb('Envelope.teamId', '=', teamData.id),
+            senderEmailIs(eb, teamEmail),
+            eb('Envelope.deletedAt', 'is', null),
+          ]),
+        );
         branches.push(recipientExists(eb, teamEmail, (reb) => reb('Recipient.documentDeletedAt', 'is', null)));
       }
 
@@ -376,7 +382,7 @@ export const findDocuments = async ({
           const accessBranches = [eb('Envelope.teamId', '=', teamData.id)];
 
           if (teamEmail) {
-            accessBranches.push(senderEmailIs(eb, teamEmail));
+            accessBranches.push(eb.and([eb('Envelope.teamId', '=', teamData.id), senderEmailIs(eb, teamEmail)]));
             accessBranches.push(
               eb.and([eb('status', '!=', sql.lit(ExtendedDocumentStatus.DRAFT)), recipientExists(eb, teamEmail)]),
             );
@@ -411,7 +417,7 @@ export const findDocuments = async ({
           const accessBranches = [eb('Envelope.teamId', '=', teamData.id)];
 
           if (teamEmail) {
-            accessBranches.push(senderEmailIs(eb, teamEmail));
+            accessBranches.push(eb.and([eb('Envelope.teamId', '=', teamData.id), senderEmailIs(eb, teamEmail)]));
           }
 
           return eb.and([teamDeletedFilter(eb), visibilityFilter(eb), eb.or(accessBranches)]);
@@ -422,7 +428,7 @@ export const findDocuments = async ({
           const accessBranches = [eb('Envelope.teamId', '=', teamData.id)];
 
           if (teamEmail) {
-            accessBranches.push(senderEmailIs(eb, teamEmail));
+            accessBranches.push(eb.and([eb('Envelope.teamId', '=', teamData.id), senderEmailIs(eb, teamEmail)]));
             accessBranches.push(
               recipientExists(eb, teamEmail, (reb) =>
                 reb.and([
@@ -441,7 +447,7 @@ export const findDocuments = async ({
           const accessBranches = [eb('Envelope.teamId', '=', teamData.id)];
 
           if (teamEmail) {
-            accessBranches.push(senderEmailIs(eb, teamEmail));
+            accessBranches.push(eb.and([eb('Envelope.teamId', '=', teamData.id), senderEmailIs(eb, teamEmail)]));
             accessBranches.push(recipientExists(eb, teamEmail));
           }
 
@@ -453,7 +459,7 @@ export const findDocuments = async ({
           const accessBranches = [eb('Envelope.teamId', '=', teamData.id)];
 
           if (teamEmail) {
-            accessBranches.push(senderEmailIs(eb, teamEmail));
+            accessBranches.push(eb.and([eb('Envelope.teamId', '=', teamData.id), senderEmailIs(eb, teamEmail)]));
             accessBranches.push(
               recipientExists(eb, teamEmail, (reb) =>
                 reb('Recipient.signingStatus', '=', sql.lit(SigningStatus.REJECTED)),
@@ -469,7 +475,7 @@ export const findDocuments = async ({
           const accessBranches = [eb('Envelope.teamId', '=', teamData.id)];
 
           if (teamEmail) {
-            accessBranches.push(senderEmailIs(eb, teamEmail));
+            accessBranches.push(eb.and([eb('Envelope.teamId', '=', teamData.id), senderEmailIs(eb, teamEmail)]));
             accessBranches.push(recipientExists(eb, teamEmail));
           }
 
@@ -481,7 +487,7 @@ export const findDocuments = async ({
           const accessBranches = [eb('Envelope.teamId', '=', teamData.id)];
 
           if (teamEmail) {
-            accessBranches.push(senderEmailIs(eb, teamEmail));
+            accessBranches.push(eb.and([eb('Envelope.teamId', '=', teamData.id), senderEmailIs(eb, teamEmail)]));
             accessBranches.push(recipientExists(eb, teamEmail));
           }
 

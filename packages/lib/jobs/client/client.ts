@@ -39,4 +39,8 @@ export class JobClient<T extends ReadonlyArray<JobDefinition> = []> {
   public startCron() {
     this._provider.startCron();
   }
+
+  public async close(): Promise<void> {
+    await this._provider.close();
+  }
 }

@@ -52,6 +52,8 @@ jobs:
         include:
           - name: api
             args: --project=api --project=license --max-failures=0
+          - name: security-drills
+            args: --project=security-drills --max-failures=0
           - name: ui-1
             args: --project=ui --shard=1/6
           - name: ui-2
@@ -88,12 +90,17 @@ jobs:
       - name: Seed the database
         run: npm run prisma:seed
 
+      - name: Install poppler-utils (pdfsig) for PAdES drill
+        if: matrix.name == 'security-drills'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
+
       - name: Run Playwright tests
         run: npm run test:e2e -w @documenso/app-tests
         env:
           E2E_PLAYWRIGHT_ARGS: ${{ matrix.args }}
           # Needed since we use next start which will set the NODE_ENV to production
           NEXT_PRIVATE_SIGNING_LOCAL_FILE_PATH: './example/cert.p12'
+          NEXT_PRIVATE_SIGNING_ALLOW_NO_TSA: 'true'
           DANGEROUS_BYPASS_RATE_LIMITS: 'true'
           # The external 2FA tests deliver webhooks to a receiver on the loopback address.
           NEXT_PRIVATE_WEBHOOK_SSRF_BYPASS_HOSTS: '127.0.0.1'

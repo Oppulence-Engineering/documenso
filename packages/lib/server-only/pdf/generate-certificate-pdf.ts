@@ -12,17 +12,20 @@ import { extractDocumentAuthMethods } from '../../utils/document-auth';
 import { getTranslations } from '../../utils/i18n';
 import { getDocumentCertificateAuditLogs } from '../document/get-document-certificate-audit-logs';
 import { getOrganisationClaimByTeamId } from '../organisation/get-organisation-claims';
+import {
+  buildCertificateIntegrityMetadata,
+  buildEsignConsentSummary,
+  resolveRecipientAuthMode,
+} from './certificate-metadata';
 import { renderCertificate } from './render-certificate';
 
 export type GenerateCertificatePdfOptions = {
   /**
-   * Note: completedAt is not included since it's not real at this point in time.
-   *
-   * If we actually need it here in the future, we will need to preserve the
-   * completedAt value and pass it to the final `envelope.update` function when
-   * the document is initially sealed.
+   * `completedAt` may be omitted when sealing hasn't updated the envelope row yet;
+   * pass `completedAt` explicitly at seal time so the certificate and DB stay in sync.
    */
   envelope: Omit<Envelope, 'completedAt'> & {
+    completedAt?: Date | null;
     documentMeta: DocumentMeta;
   };
   envelopeOwner: {
@@ -36,10 +39,22 @@ export type GenerateCertificatePdfOptions = {
   language?: string;
   pageWidth: number;
   pageHeight: number;
+  preSealDocumentSha256?: string | null;
+  completedAt?: Date | null;
 };
 
 export const generateCertificatePdf = async (options: GenerateCertificatePdfOptions) => {
-  const { envelope, envelopeOwner, recipients, fields, language, pageWidth, pageHeight } = options;
+  const {
+    envelope,
+    envelopeOwner,
+    recipients,
+    fields,
+    language,
+    pageWidth,
+    pageHeight,
+    preSealDocumentSha256,
+    completedAt,
+  } = options;
 
   const documentLanguage = ZSupportedLanguageCodeSchema.parse(language);
 
@@ -107,16 +122,15 @@ export const generateCertificatePdf = async (options: GenerateCertificatePdfOpti
         .with(undefined, () => null)
         .exhaustive();
 
+      const usedExternal2FA = auditLogs.DOCUMENT_ACCESS_AUTH_2FA_VALIDATED.some(
+        (log) => log.data.recipientId === recipientId && log.data.method === 'external',
+      );
+
+      const accessAuthMethod = usedExternal2FA
+        ? 'EXTERNAL_TWO_FACTOR_AUTH'
+        : extractedAuthMethods.derivedRecipientAccessAuth.find((method) => method !== 'EXTERNAL_TWO_FACTOR_AUTH');
+
       if (!authLevel) {
-        // The recipient chooses the 2FA method at completion, so only the audit log knows whether it was external.
-        const usedExternal2FA = auditLogs.DOCUMENT_ACCESS_AUTH_2FA_VALIDATED.some(
-          (log) => log.data.recipientId === recipientId && log.data.method === 'external',
-        );
-
-        const accessAuthMethod = usedExternal2FA
-          ? 'EXTERNAL_TWO_FACTOR_AUTH'
-          : extractedAuthMethods.derivedRecipientAccessAuth.find((method) => method !== 'EXTERNAL_TWO_FACTOR_AUTH');
-
         authLevel = match(accessAuthMethod)
           .with('ACCOUNT', () => i18n._(msg`Account Authentication`))
           .with('TWO_FACTOR_AUTH', () => i18n._(msg`Two-Factor Authentication`))
@@ -124,6 +138,17 @@ export const generateCertificatePdf = async (options: GenerateCertificatePdfOpti
           .with(undefined, () => i18n._(msg`Email`))
           .exhaustive();
       }
+
+      const authMode = resolveRecipientAuthMode({
+        actionAuthMethod,
+        usedExternal2FA,
+        accessAuthMethod,
+      });
+
+      const esignConsent = buildEsignConsentSummary({
+        openedLog: documentOpened ?? null,
+        completedLog: documentRecipientCompleted ?? null,
+      });
 
       return {
         id: recipient.id,
@@ -134,6 +159,8 @@ export const generateCertificatePdf = async (options: GenerateCertificatePdfOpti
         signatureField,
         rejectionReason: recipient.rejectionReason,
         authLevel,
+        authMode,
+        esignConsent,
         logs: {
           emailed: emailSent ?? null,
           sent: documentSent ?? null,
@@ -146,6 +173,11 @@ export const generateCertificatePdf = async (options: GenerateCertificatePdfOpti
     envelopeOwner,
     envelopeId: envelope.id,
     qrToken: envelope.qrToken,
+    integrityMetadata: buildCertificateIntegrityMetadata({
+      envelopeId: envelope.id,
+      completedAt: completedAt ?? envelope.completedAt ?? null,
+      preSealDocumentSha256: preSealDocumentSha256 ?? null,
+    }),
     hidePoweredBy: organisationClaim.flags.hidePoweredBy ?? false,
     pageWidth,
     pageHeight,

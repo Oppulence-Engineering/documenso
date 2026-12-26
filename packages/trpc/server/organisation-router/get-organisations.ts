@@ -13,14 +13,20 @@ export const getOrganisationsRoute = authenticatedProcedure
   .input(ZGetOrganisationsRequestSchema)
   .output(ZGetOrganisationsResponseSchema)
   .query(async ({ ctx }) => {
-    const { user } = ctx;
+    const { user, scope } = ctx;
 
-    return getOrganisations({ userId: user.id });
+    const scopedOrganisationId = scope?.kind === 'organisation' ? (scope.organisationId ?? undefined) : undefined;
+
+    return getOrganisations({
+      userId: user.id,
+      organisationId: scopedOrganisationId,
+    });
   });
 
-export const getOrganisations = async ({ userId }: { userId: number }) => {
+export const getOrganisations = async ({ userId, organisationId }: { userId: number; organisationId?: string }) => {
   const organisations = await prisma.organisation.findMany({
     where: {
+      ...(organisationId ? { id: organisationId } : {}),
       members: {
         some: {
           userId,

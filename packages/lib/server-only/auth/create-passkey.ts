@@ -8,6 +8,7 @@ import { MAXIMUM_PASSKEYS } from '../../constants/auth';
 import { AppError, AppErrorCode } from '../../errors/app-error';
 import type { RequestMetadata } from '../../universal/extract-request-metadata';
 import { getAuthenticatorOptions } from '../../utils/authenticator';
+import { createUserSecurityAuditLogData } from '../../utils/user-security-audit-logs';
 
 type CreatePasskeyOptions = {
   userId: number;
@@ -100,12 +101,12 @@ export const createPasskey = async ({
     });
 
     await tx.userSecurityAuditLog.create({
-      data: {
+      data: createUserSecurityAuditLogData({
         userId,
         type: UserSecurityAuditLogType.PASSKEY_CREATED,
         userAgent: requestMetadata?.userAgent,
         ipAddress: requestMetadata?.ipAddress,
-      },
+      }),
     });
   });
 };

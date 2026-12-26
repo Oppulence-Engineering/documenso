@@ -19,10 +19,13 @@ import type { Json } from './_internal/json';
 import { BaseJobProvider } from './base';
 
 const QUEUE_NAME = 'documenso-jobs';
+const DLQ_QUEUE_NAME = 'documenso-jobs-dlq';
 
 const DEFAULT_CONCURRENCY = 10;
 const DEFAULT_MAX_RETRIES = 3;
 const DEFAULT_BACKOFF_DELAY = 1000;
+const MAX_DLQ_WAITING_JOBS = 10_000;
+const PRODUCER_ENQUEUE_TIMEOUT_MS = 5_000;
 
 declare global {
   // eslint-disable-next-line no-var
@@ -31,8 +34,10 @@ declare global {
 
 export class BullMQJobProvider extends BaseJobProvider {
   private _queue: Queue;
+  private _dlqQueue: Queue;
   private _worker: Worker;
   private _connection: IORedis;
+  private _producerConnection: IORedis;
   private _jobDefinitions: Record<string, JobDefinition> = {};
 
   private constructor() {
@@ -46,12 +51,24 @@ export class BullMQJobProvider extends BaseJobProvider {
 
     const prefix = env('NEXT_PRIVATE_REDIS_PREFIX') || 'documenso';
 
+    // BullMQ requires `maxRetriesPerRequest: null` for blocking Worker commands only.
+    // Producers use bounded retries and no offline queue so HTTP paths fail fast on Redis outages.
     this._connection = new IORedis(redisUrl, {
       maxRetriesPerRequest: null,
     });
 
+    this._producerConnection = new IORedis(redisUrl, {
+      maxRetriesPerRequest: 3,
+      enableOfflineQueue: false,
+    });
+
     this._queue = new Queue(QUEUE_NAME, {
-      connection: this._connection,
+      connection: this._producerConnection,
+      prefix,
+    });
+
+    this._dlqQueue = new Queue(DLQ_QUEUE_NAME, {
+      connection: this._producerConnection,
       prefix,
     });
 
@@ -131,8 +148,88 @@ export class BullMQJobProvider extends BaseJobProvider {
     }
   }
 
+  private async waitForProducerReady(): Promise<void> {
+    if (this._producerConnection.status === 'ready') {
+      return;
+    }
+
+    if (this._producerConnection.status === 'end' || this._producerConnection.status === 'close') {
+      throw new Error('[JOBS]: Redis producer connection is closed');
+    }
+
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+
+      const cleanup = () => {
+        clearTimeout(timeoutHandle);
+        this._producerConnection.off('ready', onReady);
+        this._producerConnection.off('error', onError);
+        this._producerConnection.off('close', onClose);
+      };
+
+      const onReady = () => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        cleanup();
+        resolve();
+      };
+
+      const onError = (error: Error) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        cleanup();
+        reject(error);
+      };
+
+      const onClose = () => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        cleanup();
+        reject(new Error('[JOBS]: Redis producer connection closed before becoming ready'));
+      };
+
+      const timeoutHandle = setTimeout(() => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        cleanup();
+        reject(new Error(`[JOBS]: Redis producer connection not ready after ${PRODUCER_ENQUEUE_TIMEOUT_MS}ms`));
+      }, PRODUCER_ENQUEUE_TIMEOUT_MS);
+
+      this._producerConnection.once('ready', onReady);
+      this._producerConnection.once('error', onError);
+      this._producerConnection.once('close', onClose);
+    });
+  }
+
+  public override async close(): Promise<void> {
+    // Drain active worker jobs first so in-flight handlers can still enqueue child jobs
+    // or write final-attempt DLQ records before queue handles and Redis connections close.
+    await this._worker.close().catch((error) => {
+      console.error('[JOBS]: Error closing BullMQ worker', error);
+    });
+    await Promise.allSettled([this._queue.close(), this._dlqQueue.close()]);
+    this._connection.disconnect();
+    this._producerConnection.disconnect();
+  }
+
   public async triggerJob(options: SimpleTriggerJobOptions) {
     const eligibleJobs = Object.values(this._jobDefinitions).filter((job) => job.trigger.name === options.name);
+
+    if (eligibleJobs.length === 0) {
+      return;
+    }
+
+    // Fail fast BEFORE creating BackgroundJob rows or calling _queue.add so a timed-out
+    // enqueue cannot sit inside BullMQ's waitUntilReady() and fire retroactively on reconnect.
+    await this.waitForProducerReady();
 
     await Promise.all(
       eligibleJobs.map(async (job) => {
@@ -146,22 +243,51 @@ export class BullMQJobProvider extends BaseJobProvider {
           },
         });
 
-        await this._queue.add(
-          job.id,
-          {
-            name: options.name,
-            payload: options.payload,
-            backgroundJobId: backgroundJob.id,
-          },
-          {
-            jobId: options.id,
-            attempts: DEFAULT_MAX_RETRIES,
-            backoff: {
-              type: 'exponential',
-              delay: DEFAULT_BACKOFF_DELAY,
-            },
-          },
-        );
+        let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+
+        try {
+          await Promise.race([
+            this._queue.add(
+              job.id,
+              {
+                name: options.name,
+                payload: options.payload,
+                backgroundJobId: backgroundJob.id,
+              },
+              {
+                jobId: options.id,
+                attempts: job.retry?.maxAttempts ?? DEFAULT_MAX_RETRIES,
+                backoff: {
+                  type: 'exponential',
+                  delay: job.retry?.backoffDelayMs ?? DEFAULT_BACKOFF_DELAY,
+                },
+              },
+            ),
+            new Promise<never>((_, reject) => {
+              timeoutHandle = setTimeout(() => {
+                reject(new Error(`[JOBS]: Timed out enqueueing job ${job.id} after ${PRODUCER_ENQUEUE_TIMEOUT_MS}ms`));
+              }, PRODUCER_ENQUEUE_TIMEOUT_MS);
+            }),
+          ]);
+        } catch (error) {
+          await prisma.backgroundJob
+            .update({
+              where: {
+                id: backgroundJob.id,
+              },
+              data: {
+                status: BackgroundJobStatus.FAILED,
+                completedAt: new Date(),
+              },
+            })
+            .catch(() => null);
+
+          throw error;
+        } finally {
+          if (timeoutHandle) {
+            clearTimeout(timeoutHandle);
+          }
+        }
       }),
     );
   }
@@ -199,7 +325,7 @@ export class BullMQJobProvider extends BaseJobProvider {
     const serverAdapter = new HonoAdapter(serveStatic);
 
     createBullBoard({
-      queues: [new BullMQAdapter(this._queue)],
+      queues: [new BullMQAdapter(this._queue), new BullMQAdapter(this._dlqQueue)],
       serverAdapter,
       options: { uiBasePath: uiPackagePath },
     });
@@ -266,16 +392,26 @@ export class BullMQJobProvider extends BaseJobProvider {
 
     console.log(`[JOBS]: Processing job ${definitionId} with payload`, payload);
 
+    const maxAttempts = job.opts.attempts ?? definition.retry?.maxAttempts ?? DEFAULT_MAX_RETRIES;
+    const currentAttempt = job.attemptsMade + 1;
+    const isFinalAttempt = currentAttempt >= maxAttempts;
+
     try {
       await definition.handler({
         payload,
-        io: this.createJobRunIO(backgroundJobId ?? job.id ?? definitionId),
+        io: this.createJobRunIO(backgroundJobId ?? job.id ?? definitionId, {
+          current: currentAttempt,
+          maxAttempts,
+          isFinalAttempt,
+        }),
       });
 
       if (backgroundJobId) {
         await prisma.backgroundJob
           .update({
-            where: { id: backgroundJobId },
+            where: {
+              id: backgroundJobId,
+            },
             data: {
               status: BackgroundJobStatus.COMPLETED,
               completedAt: new Date(),
@@ -285,11 +421,11 @@ export class BullMQJobProvider extends BaseJobProvider {
       }
     } catch (error) {
       if (backgroundJobId) {
-        const isFinalAttempt = job.attemptsMade >= (job.opts.attempts ?? DEFAULT_MAX_RETRIES) - 1;
-
         await prisma.backgroundJob
           .update({
-            where: { id: backgroundJobId },
+            where: {
+              id: backgroundJobId,
+            },
             data: {
               status: isFinalAttempt ? BackgroundJobStatus.FAILED : BackgroundJobStatus.PENDING,
               completedAt: isFinalAttempt ? new Date() : undefined,
@@ -298,12 +434,37 @@ export class BullMQJobProvider extends BaseJobProvider {
           .catch(() => null);
       }
 
+      if (isFinalAttempt) {
+        await this._dlqQueue
+          .add(`${definitionId}:dlq`, {
+            originalJobId: job.id,
+            backgroundJobId,
+            name: jobData.name,
+            payload,
+            attemptsMade: currentAttempt,
+            failedAt: new Date().toISOString(),
+            error: error instanceof Error ? error.message : String(error),
+          })
+          .then(async () => {
+            const waitingCount = await this._dlqQueue.getWaitingCount();
+            if (waitingCount > MAX_DLQ_WAITING_JOBS) {
+              // Grace 0 trims excess waiting entries immediately even during short bursts.
+              await this._dlqQueue.clean(0, waitingCount - MAX_DLQ_WAITING_JOBS, 'wait');
+            }
+          })
+          .catch(() => null);
+      }
+
       throw error;
     }
   }
 
-  private createJobRunIO(jobId: string): JobRunIO {
+  private createJobRunIO(
+    jobId: string,
+    attempt?: { current: number; maxAttempts: number; isFinalAttempt: boolean },
+  ): JobRunIO {
     return {
+      attempt,
       runTask: async <T extends void | Json>(cacheKey: string, callback: () => Promise<T>) => {
         const hashedKey = Buffer.from(sha256(cacheKey)).toString('hex');
 

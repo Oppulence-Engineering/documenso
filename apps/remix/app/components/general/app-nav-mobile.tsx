@@ -123,7 +123,7 @@ export const AppNavMobile = ({ isMenuOpen, onMenuOpenChange }: AppNavMobileProps
           </div>
 
           <p className="text-muted-foreground text-sm">
-            © {new Date().getFullYear()} Hill
+            © {new Date().getFullYear()} Oppulence Engineering
             <br />
             <Trans>All rights reserved.</Trans>
           </p>

@@ -24,6 +24,7 @@ export const getOrganisationRoute = authenticatedProcedure
     return await getOrganisation({
       userId: ctx.user.id,
       organisationReference,
+      scopedOrganisationId: ctx.scope?.kind === 'organisation' ? (ctx.scope.organisationId ?? undefined) : undefined,
     });
   });
 
@@ -34,11 +35,25 @@ type GetOrganisationOptions = {
    * The ID or URL of the organisation.
    */
   organisationReference: string;
+
+  /**
+   * Constrains lookup to the API token's scoped organisation ID when present.
+   */
+  scopedOrganisationId?: string;
 };
 
-export const getOrganisation = async ({ userId, organisationReference }: GetOrganisationOptions) => {
+export const getOrganisation = async ({
+  userId,
+  organisationReference,
+  scopedOrganisationId,
+}: GetOrganisationOptions) => {
   const organisation = await prisma.organisation.findFirst({
     where: {
+      ...(scopedOrganisationId
+        ? {
+            id: scopedOrganisationId,
+          }
+        : {}),
       OR: [{ id: organisationReference }, { url: organisationReference }],
       members: {
         some: {

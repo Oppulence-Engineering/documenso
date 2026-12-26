@@ -1,4 +1,6 @@
+import { randomUUID } from 'node:crypto';
 import { jobs } from '../../../jobs/client';
+import { logger } from '../../../utils/logger';
 import { verify } from '../../crypto/verify';
 import { getAllWebhooksByEventTrigger } from '../get-all-webhooks-by-event-trigger';
 import { ZTriggerWebhookBodySchema } from './schema';
@@ -42,18 +44,35 @@ export const handlerTriggerWebhooks = async (req: Request) => {
 
   const allWebhooks = await getAllWebhooksByEventTrigger({ event, teamId });
 
-  await Promise.allSettled(
+  const results = await Promise.allSettled(
     allWebhooks.map(async (webhook) => {
+      const eventId = `msg_${randomUUID().replace(/-/g, '')}`;
+
       await jobs.triggerJob({
         name: 'internal.execute-webhook',
         payload: {
           event,
           webhookId: webhook.id,
           data,
+          teamId,
+          eventId,
         },
       });
     }),
   );
+
+  for (let index = 0; index < results.length; index += 1) {
+    const settled = results[index];
+    if (settled.status === 'rejected') {
+      logger.error({
+        msg: 'Failed to enqueue webhook delivery job',
+        event,
+        teamId,
+        webhookId: allWebhooks[index]?.id,
+        err: settled.reason,
+      });
+    }
+  }
 
   return Response.json({ success: true, message: 'Webhooks queued for execution' }, { status: 200 });
 };

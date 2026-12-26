@@ -6,6 +6,7 @@ import { SALT_ROUNDS } from '../../constants/auth';
 import { AppError, AppErrorCode } from '../../errors/app-error';
 import { jobsClient } from '../../jobs/client';
 import type { RequestMetadata } from '../../universal/extract-request-metadata';
+import { createUserSecurityAuditLogData } from '../../utils/user-security-audit-logs';
 
 export type ResetPasswordOptions = {
   token: string;
@@ -69,12 +70,12 @@ export const resetPassword = async ({ token, password, requestMetadata }: ResetP
     });
 
     await tx.userSecurityAuditLog.create({
-      data: {
+      data: createUserSecurityAuditLogData({
         userId: foundToken.userId,
         type: UserSecurityAuditLogType.PASSWORD_RESET,
         userAgent: requestMetadata?.userAgent,
         ipAddress: requestMetadata?.ipAddress,
-      },
+      }),
     });
   });
 

@@ -6,6 +6,7 @@ import {
 import { Trans } from '@lingui/react/macro';
 import { useEffect } from 'react';
 
+import { AppFooter } from '~/components/general/app-footer';
 import { BrandingLogo } from '~/components/general/branding-logo';
 
 import type { Route } from './+types/complete';
@@ -61,6 +62,7 @@ export default function EmbedAuthCompletePage({ loaderData }: Route.ComponentPro
           <Trans>Sign in did not complete. Close this window and try again.</Trans>
         </p>
       )}
+      <AppFooter />
     </div>
   );
 }

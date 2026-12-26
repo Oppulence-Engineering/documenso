@@ -28,11 +28,11 @@ import { Trans, useLingui } from '@lingui/react/macro';
 import { DocumentStatus, EnvelopeType, ReadStatus, SendStatus, SigningStatus } from '@prisma/client';
 import { CheckCircle2Icon } from 'lucide-react';
 import { useLayoutEffect, useMemo, useState } from 'react';
-import { redirect } from 'react-router';
-
+import { redirect, useOutletContext } from 'react-router';
 import { EnvelopeEditor } from '~/components/general/envelope-editor/envelope-editor';
 import { EnvelopeEditorRenderProviderWrapper } from '~/components/general/envelope-editor/envelope-editor-renderer-provider-wrapper';
 import { getEmbedAuthoringErrorPath } from '~/utils/embed-authoring-error';
+import { postEmbedParentMessage } from '~/utils/embed-post-message';
 import { superLoaderJson, useSuperLoaderData } from '~/utils/super-json-loader';
 
 import type { Route } from './+types/envelope.create._index';
@@ -168,6 +168,7 @@ type EnvelopeCreatePageProps = {
 
 const EnvelopeCreatePage = ({ embedAuthoringOptions }: EnvelopeCreatePageProps) => {
   const { token, tokenUserId, tokenTeamId, teamSettings, organisationEmails } = useSuperLoaderData<typeof loader>();
+  const { embedAllowedOrigins } = useOutletContext<{ embedAllowedOrigins: string[] }>();
 
   const { t } = useLingui();
   const { toast } = useToast();
@@ -312,16 +313,14 @@ const EnvelopeCreatePage = ({ embedAuthoringOptions }: EnvelopeCreatePageProps) 
       const { id } = await createEmbeddingEnvelope(formData);
 
       // Send a message to the parent window with the document details
-      if (window.parent !== window) {
-        window.parent.postMessage(
-          {
-            type: 'envelope-created',
-            envelopeId: id,
-            externalId: envelopeWithoutId.externalId,
-          },
-          '*',
-        );
-      }
+      postEmbedParentMessage(
+        {
+          type: 'envelope-created',
+          envelopeId: id,
+          externalId: envelopeWithoutId.externalId,
+        },
+        embedAllowedOrigins,
+      );
 
       setCreatedEnvelope({ id });
     } catch (err) {

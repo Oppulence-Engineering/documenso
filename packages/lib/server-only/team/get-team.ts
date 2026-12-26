@@ -35,7 +35,15 @@ export const getTeamByUrl = async ({ userId, teamUrl }: GetTeamByUrlOptions) => 
 /**
  * Get a team by its ID or URL.
  */
-export const getTeam = async ({ teamReference, userId }: { teamReference: number | string; userId: number }) => {
+export const getTeam = async ({
+  teamReference,
+  userId,
+  organisationId,
+}: {
+  teamReference: number | string;
+  userId: number;
+  organisationId?: string;
+}) => {
   // A numeric reference may be an ID or an all-digit URL, so match either.
   const numericReference = Number(teamReference);
   const isNumeric = Number.isInteger(numericReference) && numericReference > 0;
@@ -43,6 +51,11 @@ export const getTeam = async ({ teamReference, userId }: { teamReference: number
   const team = await prisma.team.findFirst({
     where: {
       ...buildTeamWhereQuery({ teamId: undefined, userId }),
+      ...(organisationId
+        ? {
+            organisationId,
+          }
+        : {}),
       OR: isNumeric ? [{ id: numericReference }, { url: String(teamReference) }] : [{ url: String(teamReference) }],
     },
     include: {

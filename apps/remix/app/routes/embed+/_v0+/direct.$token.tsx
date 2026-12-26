@@ -4,7 +4,6 @@ import { IS_BILLING_ENABLED } from '@documenso/lib/constants/app';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { captureServerEvent } from '@documenso/lib/server-only/analytics/capture-server-event';
 import { getEnvelopeForDirectTemplateSigning } from '@documenso/lib/server-only/envelope/get-envelope-for-direct-template-signing';
-import { getEnvelopeRequiredAccessData } from '@documenso/lib/server-only/envelope/get-envelope-required-access-data';
 import { getOrganisationClaimByTeamId } from '@documenso/lib/server-only/organisation/get-organisation-claims';
 import { getTemplateByDirectLinkToken } from '@documenso/lib/server-only/template/get-template-by-direct-link-token';
 import { assertSenderNotDisabled } from '@documenso/lib/server-only/user/assert-user-not-disabled';
@@ -23,6 +22,7 @@ import { DocumentSigningRecipientProvider } from '~/components/general/document-
 import { EnvelopeSigningProvider } from '~/components/general/document-signing/envelope-signing-provider';
 import { superLoaderJson, useSuperLoaderData } from '~/utils/super-json-loader';
 
+import { getEmbedAllowedOriginsForTeamId } from '../../../../server/embed-csp';
 import type { Route } from './+types/direct.$token';
 
 async function handleV1Loader({ params, request }: Route.LoaderArgs) {
@@ -42,7 +42,10 @@ async function handleV1Loader({ params, request }: Route.LoaderArgs) {
     throw new Response('Not found', { status: 404 });
   }
 
-  const organisationClaim = await getOrganisationClaimByTeamId({ teamId: template.teamId });
+  const [organisationClaim, embedAllowedOrigins] = await Promise.all([
+    getOrganisationClaimByTeamId({ teamId: template.teamId }),
+    getEmbedAllowedOriginsForTeamId(template.teamId),
+  ]);
 
   const allowEmbedSigningWhitelabel = organisationClaim.flags.embedSigningWhiteLabel;
   const hidePoweredBy = organisationClaim.flags.hidePoweredBy;
@@ -127,6 +130,7 @@ async function handleV1Loader({ params, request }: Route.LoaderArgs) {
     fields,
     hidePoweredBy,
     allowEmbedSigningWhitelabel,
+    embedAllowedOrigins,
   };
 }
 
@@ -153,11 +157,9 @@ async function handleV2Loader({ params, request }: Route.LoaderArgs) {
       const error = AppError.parseError(e);
 
       if (error.code === AppErrorCode.UNAUTHORIZED) {
-        const requiredAccessData = await getEnvelopeRequiredAccessData({ token });
-
         return {
           isDocumentAccessValid: false,
-          ...requiredAccessData,
+          recipientEmail: '',
         } as const;
       }
 
@@ -201,7 +203,7 @@ async function handleV2Loader({ params, request }: Route.LoaderArgs) {
 
   const isAccessAuthValid = derivedRecipientAccessAuth.every((accesssAuth) =>
     match(accesssAuth)
-      .with(DocumentAccessAuth.ACCOUNT, () => user && user.email === recipient.email)
+      .with(DocumentAccessAuth.ACCOUNT, () => Boolean(user))
       .with(DocumentAccessAuth.TWO_FACTOR_AUTH, DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH, () => false) // Not supported for direct links
       .exhaustive(),
   );
@@ -242,12 +244,15 @@ async function handleV2Loader({ params, request }: Route.LoaderArgs) {
     });
   });
 
+  const embedAllowedOrigins = await getEmbedAllowedOriginsForTeamId(envelope.teamId);
+
   return {
     token,
     user,
     envelopeForSigning,
     hidePoweredBy,
     allowEmbedSigningWhitelabel,
+    embedAllowedOrigins,
   };
 }
 
@@ -268,6 +273,7 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
         select: {
           internalVersion: true,
           userId: true,
+          teamId: true,
         },
       },
     },
@@ -281,9 +287,12 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
     await assertSenderNotDisabled({ userId: foundDirectLink.envelope.userId });
   } catch (e) {
     if (AppError.parseError(e).code === AppErrorCode.SENDER_DISABLED) {
+      const embedAllowedOrigins = await getEmbedAllowedOriginsForTeamId(foundDirectLink.envelope.teamId);
+
       throw data(
         {
           type: 'embed-sender-disabled',
+          embedAllowedOrigins,
         },
         {
           status: 403,
@@ -322,7 +331,8 @@ export default function EmbedDirectTemplatePage() {
 }
 
 const EmbedDirectTemplatePageV1 = ({ data }: { data: Awaited<ReturnType<typeof handleV1Loader>> }) => {
-  const { token, user, template, recipient, fields, hidePoweredBy, allowEmbedSigningWhitelabel } = data;
+  const { token, user, template, recipient, fields, hidePoweredBy, allowEmbedSigningWhitelabel, embedAllowedOrigins } =
+    data;
 
   return (
     <DocumentSigningProvider
@@ -345,6 +355,7 @@ const EmbedDirectTemplatePageV1 = ({ data }: { data: Awaited<ReturnType<typeof h
             metadata={template.templateMeta}
             hidePoweredBy={hidePoweredBy}
             allowWhiteLabelling={allowEmbedSigningWhitelabel}
+            embedAllowedOrigins={embedAllowedOrigins}
           />
         </DocumentSigningRecipientProvider>
       </DocumentSigningAuthProvider>
@@ -353,7 +364,7 @@ const EmbedDirectTemplatePageV1 = ({ data }: { data: Awaited<ReturnType<typeof h
 };
 
 const EmbedDirectTemplatePageV2 = ({ data }: { data: Awaited<ReturnType<typeof handleV2Loader>> }) => {
-  const { token, user, envelopeForSigning, hidePoweredBy, allowEmbedSigningWhitelabel } = data;
+  const { token, user, envelopeForSigning, hidePoweredBy, allowEmbedSigningWhitelabel, embedAllowedOrigins } = data;
 
   const { envelope, recipient } = envelopeForSigning;
 
@@ -380,6 +391,7 @@ const EmbedDirectTemplatePageV2 = ({ data }: { data: Awaited<ReturnType<typeof h
           <EmbedSignDocumentV2ClientPage
             hidePoweredBy={hidePoweredBy}
             allowWhitelabelling={allowEmbedSigningWhitelabel}
+            embedAllowedOrigins={embedAllowedOrigins}
           />
         </EnvelopeRenderProvider>
       </DocumentSigningAuthProvider>

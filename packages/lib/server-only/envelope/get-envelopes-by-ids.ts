@@ -155,9 +155,10 @@ export const getMultipleEnvelopeWhereInput = async ({
   const team = await getTeamById({ teamId, userId });
 
   const envelopeOrInput: Prisma.EnvelopeWhereInput[] = [
-    // Allow access if they own the document.
+    // Allow access if they own the document within the requested team.
     {
       userId,
+      teamId: team.id,
     },
     // Or, if they belong to the team that the document is associated with.
     {
@@ -168,9 +169,10 @@ export const getMultipleEnvelopeWhereInput = async ({
     },
   ];
 
-  // Allow access to documents sent from the team email.
+  // Allow access to documents sent from the team email within this team.
   if (team.teamEmail) {
     envelopeOrInput.push({
+      teamId: team.id,
       user: {
         email: team.teamEmail.email,
       },

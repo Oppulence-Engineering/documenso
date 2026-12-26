@@ -33,6 +33,13 @@ export type JobDefinition<Name extends string = string, Schema = any> = {
   version: string;
   enabled?: boolean;
   optimizeParallelism?: boolean;
+  /**
+   * Optional per-job retry policy (used by BullMQ provider).
+   */
+  retry?: {
+    maxAttempts: number;
+    backoffDelayMs: number;
+  };
   trigger: {
     name: Name;
     schema?: z.ZodType<Schema>;
@@ -50,6 +57,11 @@ export interface JobRunIO {
   runTask<T extends Json | void | undefined>(cacheKey: string, callback: () => Promise<T>): Promise<T>;
   triggerJob(cacheKey: string, options: SimpleTriggerJobOptions): Promise<unknown>;
   wait(cacheKey: string, ms: number): Promise<void>;
+  attempt?: {
+    current: number;
+    maxAttempts: number;
+    isFinalAttempt: boolean;
+  };
   logger: {
     info(...args: unknown[]): void;
     error(...args: unknown[]): void;

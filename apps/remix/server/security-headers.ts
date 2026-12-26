@@ -52,6 +52,7 @@ const FRAMEABLE_PATH_REGEX = /^\/(sign|d)(\/|\.data|$)/;
  * root loader for use by `<Scripts>`, `<Links>`, etc.
  */
 export const CSP_NONCE_KEY = 'cspNonce' as const;
+export const FRAME_ANCESTORS_OVERRIDE_KEY = 'frameAncestorsOverride' as const;
 
 const generateNonce = () => {
   const buf = new Uint8Array(16);
@@ -68,7 +69,15 @@ const generateNonce = () => {
 
 type CspPathKind = 'embed' | 'embed-auth' | 'frameable' | 'default';
 
-const buildCspHeader = ({ nonce, kind }: { nonce: string; kind: CspPathKind }) => {
+const buildCspHeader = ({
+  nonce,
+  kind,
+  frameAncestorsOverride,
+}: {
+  nonce: string;
+  kind: CspPathKind;
+  frameAncestorsOverride?: string | null;
+}) => {
   // `'self'` is included alongside `'strict-dynamic'` as a fallback for
   // browsers that don't understand `'strict-dynamic'`. Modern browsers
   // ignore `'self'` (and other host/scheme sources) when `'strict-dynamic'`
@@ -102,7 +111,9 @@ const buildCspHeader = ({ nonce, kind }: { nonce: string; kind: CspPathKind }) =
     directives.push(`style-src-elem 'self' 'nonce-${nonce}'`);
   }
 
-  if (kind === 'embed' || kind === 'frameable') {
+  if (frameAncestorsOverride) {
+    directives.push(frameAncestorsOverride);
+  } else if (kind === 'embed' || kind === 'frameable') {
     directives.push(`frame-ancestors *`);
   } else if (kind === 'embed-auth') {
     directives.push(`frame-ancestors 'none'`);
@@ -166,7 +177,9 @@ export const securityHeadersMiddleware = createMiddleware<HonoEnv>(async (c, nex
 
   const kind = classifyPath(path);
 
-  c.res.headers.set('Content-Security-Policy', buildCspHeader({ nonce, kind }));
+  const frameAncestorsOverride = c.get(FRAME_ANCESTORS_OVERRIDE_KEY) ?? null;
+
+  c.res.headers.set('Content-Security-Policy', buildCspHeader({ nonce, kind, frameAncestorsOverride }));
 
   // Preserved from the per-route `headers()` export in
   // apps/remix/app/routes/embed+/_v0+/_layout.tsx, which has been removed.

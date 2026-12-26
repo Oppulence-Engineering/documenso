@@ -5,6 +5,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 
 import type { HonoEnv } from '../../../router';
+import { assertTokenFileAccess } from '../assert-token-file-access';
 import { handleDataContentImageRequest } from './get-data-content-image';
 
 const route = new Hono<HonoEnv>();
@@ -23,6 +24,12 @@ route.get(
 
     if (!token) {
       return c.json({ error: 'Not found' }, 404);
+    }
+
+    const accessCheck = await assertTokenFileAccess(c, token);
+
+    if (!accessCheck.allowed) {
+      return accessCheck.response;
     }
 
     let envelopeWhereQuery: Prisma.EnvelopeWhereInput = {
@@ -57,11 +64,17 @@ route.get(
       return c.json({ error: 'Not found' }, 404);
     }
 
-    return await handleDataContentImageRequest({
+    const response = await handleDataContentImageRequest({
       c,
       dataContent: envelopeContent.dataContent,
       cacheStrategy: 'private',
     });
+
+    if (accessCheck.requiresAuth && response) {
+      response.headers.set('Cache-Control', 'private, no-store');
+    }
+
+    return response;
   },
 );
 

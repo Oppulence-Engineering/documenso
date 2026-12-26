@@ -7,6 +7,12 @@ export type UploadFileInput = {
   name: string;
   type: string;
   body: ArrayBuffer | Buffer;
+  tenantPrefix?: string;
+};
+
+export type PresignPostOptions = {
+  userId?: number;
+  tenantPrefix?: string;
 };
 
 export type UploadFileResult = {
@@ -19,7 +25,11 @@ export interface StorageProvider {
    * final object key (typically derived from a slugified file name plus a
    * random prefix) and returns it along with the signed URL.
    */
-  getPresignPostUrl(fileName: string, contentType: string, userId?: number): Promise<PresignedUrl>;
+  getPresignPostUrl(
+    fileName: string,
+    contentType: string,
+    userIdOrOptions?: number | PresignPostOptions,
+  ): Promise<PresignedUrl>;
 
   /**
    * Generate a presigned URL to upload to an already-known key (used for flows

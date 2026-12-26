@@ -1,8 +1,9 @@
+import { createHash } from 'node:crypto';
 import { prisma } from '@documenso/prisma';
 import { hmac } from '@noble/hashes/hmac';
 import { sha256 } from '@noble/hashes/sha256';
 import type { Envelope, Recipient } from '@prisma/client';
-import { DocumentSigningOrder, EnvelopeType, RecipientRole } from '@prisma/client';
+import { DocumentSigningOrder, EnvelopeType, Prisma, RecipientRole } from '@prisma/client';
 import { generateHOTP } from 'oslo/otp';
 
 import { DOCUMENSO_ENCRYPTION_KEY } from '../../constants/crypto';
@@ -91,7 +92,27 @@ export class External2FA {
     const counter = Math.floor(Date.now() / CODE_PERIOD_MS);
 
     for (let i = 0; i < CODE_WINDOW; i++) {
-      if ((await generateHOTP(secret, counter - i)) === code) {
+      const candidateCounter = counter - i;
+      if ((await generateHOTP(secret, candidateCounter)) === code) {
+        const digest = createHash('sha256')
+          .update(`ext2fa-v1:${options.envelopeId}:${options.recipientId}:${candidateCounter}:${code}`, 'utf8')
+          .digest('hex');
+
+        try {
+          await prisma.consumedRecipientOtp.create({
+            data: {
+              digest,
+              expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+            },
+          });
+        } catch (error) {
+          if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+            return false;
+          }
+
+          throw error;
+        }
+
         return true;
       }
     }

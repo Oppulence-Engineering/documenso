@@ -891,7 +891,7 @@ msgid "<0>{organisationName}</0> has requested to create an account on your beha
 msgstr "Organizacja <0>{organisationName}</0> poprosiła o utworzenie konta w Twoim imieniu."
 
 #: packages/email/templates/organisation-account-link-confirmation.tsx
-msgid "<0>{organisationName}</0> has requested to link your current Hill Sign account to their organisation."
+msgid "<0>{organisationName}</0> has requested to link your current Oppulence Sign account to their organisation."
 msgstr ""
 
 #: apps/remix/app/components/dialogs/admin-recipient-delete-dialog.tsx
@@ -935,7 +935,7 @@ msgid "<0>{senderName} {senderEmail}</0> on behalf of \"{0}\" has invited you to
 msgstr "Użytkownik <0>{senderName} {senderEmail}</0> z zespołu „{0}” zaprosił Cię do wyświetlenia dokumentu"
 
 #: packages/email/templates/confirm-team-email.tsx
-msgid "<0>{teamName}</0> has requested to use your email address for their team on Hill Sign."
+msgid "<0>{teamName}</0> has requested to use your email address for their team on Oppulence Sign."
 msgstr ""
 
 #: apps/remix/app/routes/_unauthenticated+/team.verify.email.$token.tsx
@@ -1180,7 +1180,7 @@ msgid "A means to print or download documents for your records"
 msgstr "Środka do drukowania lub pobierania dokumentów w formie elektronicznej"
 
 #: packages/email/templates/organisation-join.tsx
-msgid "A member has joined your organisation on Hill Sign"
+msgid "A member has joined your organisation on Oppulence Sign"
 msgstr ""
 
 #: packages/lib/jobs/definitions/emails/send-organisation-member-left-email.handler.ts
@@ -1192,7 +1192,7 @@ msgid "A member has left your organisation {organisationName}"
 msgstr "Użytkownik opuścił organizację {organisationName}"
 
 #: packages/email/templates/organisation-leave.tsx
-msgid "A member has left your organisation on Hill Sign"
+msgid "A member has left your organisation on Oppulence Sign"
 msgstr ""
 
 #: apps/remix/app/components/dialogs/token-create-dialog.tsx
@@ -1242,12 +1242,12 @@ msgid "A request has been made to create an account for you"
 msgstr "Utworzono prośbę o utworzenie konta dla Ciebie"
 
 #: packages/email/templates/organisation-account-link-confirmation.tsx
-msgid "A request has been made to link your Hill Sign account"
+msgid "A request has been made to link your Oppulence Sign account"
 msgstr ""
 
 #. placeholder {0}: team.name
 #: packages/lib/server-only/team/create-team-email-verification.ts
-msgid "A request to use your email has been initiated by {0} on Hill Sign"
+msgid "A request to use your email has been initiated by {0} on Oppulence Sign"
 msgstr ""
 
 #: apps/remix/app/components/tables/admin-tags-table.tsx
@@ -1256,7 +1256,7 @@ msgstr ""
 
 #: apps/remix/app/components/dialogs/webhook-create-dialog.tsx
 #: apps/remix/app/components/dialogs/webhook-edit-dialog.tsx
-msgid "A secret that will be sent to your URL so you can verify that the request has been sent by Hill Sign."
+msgid "A secret that will be sent to your URL so you can verify that the request has been sent by Oppulence Sign."
 msgstr ""
 
 #: apps/remix/app/routes/_unauthenticated+/articles.signature-disclosure.tsx
@@ -1305,11 +1305,11 @@ msgid "Accept"
 msgstr "Zaakceptuj"
 
 #: packages/email/templates/organisation-invite.tsx
-msgid "Accept invitation to join an organisation on Hill Sign"
+msgid "Accept invitation to join an organisation on Oppulence Sign"
 msgstr ""
 
 #: packages/email/templates/confirm-team-email.tsx
-msgid "Accept team email request for {teamName} on Hill Sign"
+msgid "Accept team email request for {teamName} on Oppulence Sign"
 msgstr ""
 
 #: apps/remix/app/routes/_unauthenticated+/articles.signature-disclosure.tsx
@@ -1902,7 +1902,7 @@ msgid "An admin has deleted your document \"{documentName}\"."
 msgstr "Administrator usunął dokument „{documentName}”."
 
 #: packages/email/template-components/template-admin-user-created.tsx
-msgid "An administrator has created a Hill Sign account for you."
+msgid "An administrator has created a Oppulence Sign account for you."
 msgstr ""
 
 #: apps/remix/app/routes/_unauthenticated+/articles.signature-disclosure.tsx
@@ -2123,7 +2123,7 @@ msgid "An identifier for your own systems."
 msgstr ""
 
 #: apps/remix/app/components/forms/editor/editor-field-advanced-form.tsx
-msgid "An identifier for your own systems. Not used by Hill Sign."
+msgid "An identifier for your own systems. Not used by Oppulence Sign."
 msgstr ""
 
 #: packages/lib/jobs/definitions/emails/send-organisation-limit-alert-email.handler.ts
@@ -2745,7 +2745,7 @@ msgid "By enabling 2FA, you will be required to enter a code from your authentic
 msgstr "Po włączeniu weryfikacji dwuetapowej konieczne będzie wpisanie kodu z aplikacji uwierzytelniającej przy każdym logowaniu za pomocą hasła."
 
 #: apps/remix/app/routes/_unauthenticated+/articles.signature-disclosure.tsx
-msgid "By proceeding to use the electronic signature service provided by Hill, you affirm that you have read and understood this disclosure. You agree to all terms and conditions related to the use of electronic signatures and electronic transactions as outlined herein."
+msgid "By proceeding to use the electronic signature service provided by Oppulence Sign, you affirm that you have read and understood this disclosure. You agree to all terms and conditions related to the use of electronic signatures and electronic transactions as outlined herein."
 msgstr ""
 
 #: apps/remix/app/components/general/document-signing/document-signing-disclosure.tsx
@@ -3183,6 +3183,10 @@ msgstr "Szczegóły firmy i strona internetowa w stopkach"
 msgid "Compare signing activity across organisations"
 msgstr ""
 
+#: apps/remix/app/routes/_unauthenticated+/verify.tsx
+msgid "Compare the SHA-256 checksums below against your sealed PDF and PAdES-B-LTA digital signature to confirm document integrity."
+msgstr ""
+
 #: apps/remix/app/components/embed/embed-direct-template-client-page.tsx
 #: apps/remix/app/components/embed/embed-direct-template-client-page.tsx
 #: apps/remix/app/components/embed/embed-document-signing-page-v1.tsx
@@ -3226,6 +3230,10 @@ msgstr "Zakończono"
 #: apps/remix/app/components/tables/admin-document-recipients-table.tsx
 msgid "Completed At"
 msgstr "Zakończono"
+
+#: packages/lib/server-only/pdf/render-certificate.ts
+msgid "Completed At (UTC)"
+msgstr ""
 
 #: packages/email/templates/document-completed.tsx
 #: packages/email/templates/document-self-signed.tsx
@@ -3585,7 +3593,7 @@ msgid "Copy your token now. For security reasons you will not be able to see it 
 msgstr "Skopiuj token. Ze względów bezpieczeństwa nie będzie można go ponownie wyświetlić."
 
 #: apps/remix/app/routes/embed+/auth+/popup.tsx
-msgid "Could not connect to the Hill Sign embed. Close this window and try again."
+msgid "Could not connect to the Oppulence Sign embed. Close this window and try again."
 msgstr ""
 
 #: apps/remix/app/components/general/organisation-usage-reset-button.tsx
@@ -4712,6 +4720,10 @@ msgstr "Identyfikator dokumentu (starsza wersja)"
 msgid "Document inbox"
 msgstr "Skrzynka odbiorcza"
 
+#: packages/lib/server-only/pdf/render-certificate.ts
+msgid "Document Integrity & Cryptographic Verification"
+msgstr ""
+
 #: apps/remix/app/components/embed/authoring/configure-document-upload.tsx
 msgid "Document is already uploaded"
 msgstr "Dokument został już przesłany"
@@ -5787,6 +5799,7 @@ msgid "Envelope distributed"
 msgstr "Wysłano kopertę"
 
 #: apps/remix/app/routes/_internal+/[__htmltopdf]+/audit-log.tsx
+#: apps/remix/app/routes/_unauthenticated+/verify.tsx
 #: packages/lib/server-only/pdf/render-audit-logs.ts
 #: packages/lib/server-only/pdf/render-audit-logs.ts
 #: packages/lib/server-only/pdf/render-audit-logs.ts
@@ -5934,6 +5947,10 @@ msgstr "Wystąpił błąd podczas przesyłania pliku"
 #: apps/remix/app/components/general/app-command-menu.tsx
 msgid "esc"
 msgstr "esc"
+
+#: packages/lib/server-only/pdf/render-certificate.ts
+msgid "ESIGN Consent"
+msgstr ""
 
 #: apps/remix/app/components/general/webhook-logs-sheet.tsx
 #: apps/remix/app/components/tables/webhook-calls-table.tsx
@@ -6373,7 +6390,7 @@ msgid "For example, if the claim has a new flag \"FLAG_1\" set to true, then thi
 msgstr "Na przykład, jeśli subskrypcja ma nową flagę „FLAG_1” ustawioną na wartość „true”, to organizacja otrzyma tę flagę."
 
 #: apps/remix/app/routes/_authenticated+/o.$orgUrl.support.tsx
-msgid "For help with Hill Sign, email <0>support@hill.com</0>."
+msgid "For help with Oppulence Sign, email <0>support@oppulence.com</0>."
 msgstr ""
 
 #: apps/remix/app/components/forms/branding-preferences-form.tsx
@@ -6739,14 +6756,6 @@ msgstr "Kolor wyróżnienia"
 #: apps/remix/app/components/general/envelope-editor/envelope-editor-fields-page.tsx
 msgid "Highlight Settings"
 msgstr "Ustawienia wyróżnienia"
-
-#: apps/remix/app/components/general/app-footer.tsx
-msgid "Hill Sign is based on Documenso, © Documenso, Inc., licensed under AGPL-3.0. <0>Source code</0>"
-msgstr ""
-
-#: apps/remix/app/components/dialogs/account-delete-dialog.tsx
-msgid "Hill Sign will delete <0>all of your documents</0>, along with all of your completed documents, signatures, and all other resources belonging to your Account."
-msgstr ""
 
 #: apps/remix/app/components/dialogs/folder-move-dialog.tsx
 #: apps/remix/app/components/general/folder/folder-grid.tsx
@@ -7195,7 +7204,7 @@ msgid "Japanese"
 msgstr "Japoński"
 
 #: packages/email/templates/organisation-invite.tsx
-msgid "Join {organisationName} on Hill Sign"
+msgid "Join {organisationName} on Oppulence Sign"
 msgstr ""
 
 #: apps/remix/app/components/tables/organisation-insights-table.tsx
@@ -7424,7 +7433,7 @@ msgid "Link unavailable"
 msgstr ""
 
 #: packages/email/templates/organisation-account-link-confirmation.tsx
-msgid "Link your Hill Sign account"
+msgid "Link your Oppulence Sign account"
 msgstr ""
 
 #: apps/remix/app/routes/_authenticated+/settings+/security._index.tsx
@@ -8225,6 +8234,10 @@ msgstr "Nie znaleziono wyników"
 msgid "No results found."
 msgstr "Nie znaleziono wyników."
 
+#: apps/remix/app/routes/_unauthenticated+/verify.tsx
+msgid "No sealed cryptographic proof was found for the provided envelope identifier."
+msgstr ""
+
 #: packages/ui/primitives/document-flow/missing-signature-field-dialog.tsx
 msgid "No signature field found"
 msgstr "Nie znaleziono pola podpisu"
@@ -8302,6 +8315,10 @@ msgstr "Strona nie została znaleziona"
 #: apps/remix/app/routes/embed+/_v0+/_layout.tsx
 msgid "Not Found"
 msgstr "Nie znaleziono"
+
+#: packages/lib/server-only/pdf/render-certificate.ts
+msgid "Not recorded"
+msgstr ""
 
 #: apps/remix/app/components/general/admin-global-settings-section.tsx
 msgid "Not set"
@@ -8496,6 +8513,10 @@ msgstr "Otwórz menu"
 #: apps/remix/app/components/general/stack-avatars-with-tooltip.tsx
 msgid "Opened"
 msgstr "Otwarto"
+
+#: apps/remix/app/components/dialogs/account-delete-dialog.tsx
+msgid "Oppulence Sign will delete <0>all of your documents</0>, along with all of your completed documents, signatures, and all other resources belonging to your Account."
+msgstr ""
 
 #: apps/remix/app/components/forms/editor/editor-field-dropdown-form.tsx
 #: packages/ui/primitives/document-flow/field-items-advanced-settings/dropdown-field.tsx
@@ -8947,6 +8968,10 @@ msgstr "Oczekujące zaproszenia"
 msgid "Pending Organisation Invites"
 msgstr "Oczekujące zaproszenia do organizacji"
 
+#: packages/lib/server-only/pdf/render-certificate.ts
+msgid "Pending Seal"
+msgstr ""
+
 #: apps/remix/app/routes/_authenticated+/admin+/organisations.$id.tsx
 msgid "People with access to this organisation."
 msgstr "Użytkownicy z dostępem do organizacji."
@@ -9263,9 +9288,18 @@ msgstr "Pozycja X:"
 msgid "Pos Y:"
 msgstr "Pozycja Y:"
 
+#: apps/remix/app/routes/_unauthenticated+/verify.tsx
+msgid "Post-Seal PDF SHA-256"
+msgstr ""
+
 #: apps/remix/app/components/dialogs/template-bulk-send-dialog.tsx
 msgid "Pre-formatted CSV template with example data."
 msgstr "Wstępnie sformatowany szablon CSV z przykładowymi danymi."
+
+#: apps/remix/app/routes/_unauthenticated+/verify.tsx
+#: packages/lib/server-only/pdf/render-certificate.ts
+msgid "Pre-Seal Document SHA-256"
+msgstr ""
 
 #: packages/lib/utils/settings-nav.ts
 #: packages/lib/utils/settings-nav.ts
@@ -10052,6 +10086,10 @@ msgstr "Wyślij ponownie kopertę"
 msgid "Resend verification"
 msgstr "Wyślij ponownie wiadomość weryfikacyjną"
 
+#: apps/remix/app/components/general/document-signing/document-signing-otp-gate.tsx
+msgid "Resend verification code"
+msgstr ""
+
 #: apps/remix/app/components/forms/public-profile-form.tsx
 #: apps/remix/app/components/general/organisation-usage-reset-button.tsx
 #: apps/remix/app/routes/_authenticated+/t.$teamUrl+/documents._index.tsx
@@ -10275,9 +10313,21 @@ msgstr "Zapisywanie nie powiodło się"
 msgid "Save Template"
 msgstr "Zapisz szablon"
 
+#: packages/lib/server-only/pdf/render-certificate.ts
+msgid "Scan to Verify"
+msgstr ""
+
 #: apps/remix/app/routes/_authenticated+/admin+/unsealed-documents._index.tsx
 msgid "Seal job triggered"
 msgstr "Rozpoczęto zapieczętowanie dokumentu"
+
+#: apps/remix/app/routes/_unauthenticated+/verify.tsx
+msgid "Sealed At (UTC)"
+msgstr ""
+
+#: apps/remix/app/routes/_unauthenticated+/verify.tsx
+msgid "Sealed Document Proof Verified"
+msgstr ""
 
 #: apps/remix/app/routes/_authenticated+/admin+/documents.$id.tsx
 msgid "Sealing job started"
@@ -10725,6 +10775,10 @@ msgstr "Wyślij wiadomość testową"
 msgid "Send Test Email"
 msgstr "Wyślij wiadomość testową"
 
+#: apps/remix/app/components/general/document-signing/document-signing-otp-gate.tsx
+msgid "Send verification code"
+msgstr ""
+
 #: apps/remix/app/components/tables/documents-table-sender-filter.tsx
 #: apps/remix/app/components/tables/documents-table.tsx
 #: apps/remix/app/components/tables/inbox-table.tsx
@@ -10774,7 +10828,7 @@ msgid "Session revoked"
 msgstr "Sesja została unieważniona"
 
 #: apps/remix/app/routes/_authenticated+/settings+/security.sessions.tsx
-msgid "Sessions created by signing in to Hill Sign embedded on another website."
+msgid "Sessions created by signing in to Oppulence Sign embedded on another website."
 msgstr ""
 
 #: apps/remix/app/components/dialogs/session-logout-all-dialog.tsx
@@ -10807,7 +10861,7 @@ msgid "Set up your template properties and recipient information"
 msgstr "Skonfiguruj właściwości szablonu i informacje o odbiorcach"
 
 #: packages/email/templates/admin-user-created.tsx
-msgid "Set your password for Hill Sign"
+msgid "Set your password for Oppulence Sign"
 msgstr ""
 
 #: apps/remix/app/components/general/app-command-menu.tsx
@@ -10956,7 +11010,7 @@ msgid "Sign Document"
 msgstr "Podpisz dokument"
 
 #: apps/remix/app/routes/_recipient+/_layout.tsx
-msgid "Sign Document - Hill Sign"
+msgid "Sign Document - Oppulence Sign"
 msgstr ""
 
 #: apps/remix/app/components/embed/multisign/multi-sign-document-list.tsx
@@ -10992,7 +11046,7 @@ msgid "Sign in timed out. Please try again."
 msgstr "Przekroczono limit czasu logowania. Spróbuj ponownie."
 
 #: apps/remix/app/routes/embed+/auth+/popup.tsx
-msgid "Sign in to Hill Sign to continue"
+msgid "Sign in to Oppulence Sign to continue"
 msgstr ""
 
 #: apps/remix/app/components/general/document-signing/document-signing-auth-dialog.tsx
@@ -11154,6 +11208,10 @@ msgstr "Certyfikat podpisu"
 #: packages/lib/server-only/pdf/render-certificate.ts
 msgid "Signing certificate provided by"
 msgstr "Certyfikat podpisu został dostarczony przez"
+
+#: apps/remix/app/routes/_unauthenticated+/verify.tsx
+msgid "Signing Certificate SHA-256 Thumbprint"
+msgstr ""
 
 #: packages/lib/jobs/definitions/emails/send-document-completed-emails.handler.ts
 #: packages/lib/jobs/definitions/emails/send-document-completed-emails.handler.ts
@@ -11468,6 +11526,7 @@ msgstr "Statystyki"
 #: apps/remix/app/routes/_authenticated+/admin+/documents._index.tsx
 #: apps/remix/app/routes/_authenticated+/t.$teamUrl+/settings.webhooks._index.tsx
 #: apps/remix/app/routes/_internal+/[__htmltopdf]+/audit-log.tsx
+#: apps/remix/app/routes/_unauthenticated+/verify.tsx
 #: packages/lib/server-only/pdf/render-audit-logs.ts
 msgid "Status"
 msgstr "Status"
@@ -11686,7 +11745,7 @@ msgstr "Zespół"
 
 #. placeholder {0}: team.name
 #: packages/lib/server-only/team/delete-team.ts
-msgid "Team \"{0}\" has been deleted on Hill Sign"
+msgid "Team \"{0}\" has been deleted on Oppulence Sign"
 msgstr ""
 
 #: apps/remix/app/routes/_authenticated+/o.$orgUrl.analytics._index.tsx
@@ -11746,7 +11805,7 @@ msgid "Team email removed"
 msgstr "Adres e-mail zespołu został usunięty"
 
 #: packages/email/templates/team-email-removed.tsx
-msgid "Team email removed for {teamName} on Hill Sign"
+msgid "Team email removed for {teamName} on Oppulence Sign"
 msgstr ""
 
 #: apps/remix/app/routes/_unauthenticated+/team.verify.email.$token.tsx
@@ -12087,7 +12146,7 @@ msgid "Thank you for letting us know, we have flagged this sender for review. If
 msgstr "Dziękujemy za zgłoszenie nadawcy. Zweryfikujemy go. Jeśli masz pytania, skontaktuj się z naszą <0>pomocą techniczną</0>."
 
 #: apps/remix/app/routes/_unauthenticated+/articles.signature-disclosure.tsx
-msgid "Thank you for using Hill Sign to perform your electronic document signing. The purpose of this disclosure is to inform you about the process, legality, and your rights regarding the use of electronic signatures on our platform. By opting to use an electronic signature, you are agreeing to the terms and conditions outlined below."
+msgid "Thank you for using Oppulence Sign to perform your electronic document signing. The purpose of this disclosure is to inform you about the process, legality, and your rights regarding the use of electronic signatures on our platform. By opting to use an electronic signature, you are agreeing to the terms and conditions outlined below."
 msgstr ""
 
 #: packages/email/template-components/template-forgot-password.tsx
@@ -12531,7 +12590,7 @@ msgstr "Rodzaje podpisów, których odbiorcy mogą używać podczas podpisywania
 
 #: apps/remix/app/components/dialogs/webhook-create-dialog.tsx
 #: apps/remix/app/components/dialogs/webhook-edit-dialog.tsx
-msgid "The URL for Hill Sign to send webhook events to."
+msgid "The URL for Oppulence Sign to send webhook events to."
 msgstr ""
 
 #: apps/remix/app/components/dialogs/external-2fa-endpoint-create-dialog.tsx
@@ -12790,7 +12849,7 @@ msgid "This document has too many recipients. Please remove some recipients or c
 msgstr "Dokument ma zbyt wielu odbiorców. Usuń niektórych odbiorców lub skontaktuj się z pomocą techniczną, jeśli potrzebujesz więcej."
 
 #: apps/remix/app/components/general/document/document-certificate-qr-view.tsx
-msgid "This document is available in your Hill Sign account. You can view more details, recipients, and audit logs there."
+msgid "This document is available in your Oppulence Sign account. You can view more details, recipients, and audit logs there."
 msgstr ""
 
 #: apps/remix/app/routes/_authenticated+/t.$teamUrl+/documents.$id._index.tsx
@@ -12810,6 +12869,10 @@ msgstr "Dokument jest podpisywany zgodnie z ustaloną kolejnością. Gdy nadejdz
 msgid "This document is using legacy field insertion, we recommend using the new field insertion method for more accurate results."
 msgstr "Dokument używa starszej metody wstawiania pól. Zalecamy użycie nowej metody."
 
+#: apps/remix/app/components/general/document-signing/document-signing-otp-gate.tsx
+msgid "This document requires one-time verification for <0>{email}</0> before it can be viewed."
+msgstr ""
+
 #: apps/remix/app/components/general/envelope-signing/envelope-signing-complete-dialog.tsx
 msgid "This document was already signed and no further action was taken."
 msgstr "Dokument został już podpisany. Nie musisz nic więcej robić."
@@ -12823,7 +12886,7 @@ msgid "This document was created using a direct link."
 msgstr "Dokument został utworzony za pomocą bezpośredniego linku."
 
 #: packages/email/template-components/template-footer.tsx
-msgid "This document was sent using Hill Sign."
+msgid "This document was sent using Oppulence Sign."
 msgstr ""
 
 #: apps/remix/app/components/dialogs/envelope-duplicate-dialog.tsx
@@ -13049,7 +13112,7 @@ msgid "This will sign you out of all other devices. You will need to sign in aga
 msgstr "Spowoduje to wylogowanie ze wszystkich innych urządzeń. Konieczne będzie ponownie zalogowanie się na tych urządzeniach."
 
 #: apps/remix/app/routes/embed+/auth+/popup.tsx
-msgid "This window must be opened from a Hill Sign embed."
+msgid "This window must be opened from a Oppulence Sign embed."
 msgstr ""
 
 #: apps/remix/app/components/tables/admin-document-logs-table.tsx
@@ -13069,6 +13132,10 @@ msgstr "Strefa czasowa"
 #: packages/ui/primitives/template-flow/add-template-settings.tsx
 msgid "Time Zone"
 msgstr "Strefa czasowa"
+
+#: apps/remix/app/routes/_unauthenticated+/verify.tsx
+msgid "Timestamp Authority"
+msgstr ""
 
 #: apps/remix/app/components/dialogs/envelope-rename-dialog.tsx
 #: apps/remix/app/components/embed/authoring/configure-document-view.tsx
@@ -13517,6 +13584,10 @@ msgstr "Nie można przesłać grafiki"
 msgid "Unauthorized"
 msgstr "Nieautoryzowany"
 
+#: packages/lib/server-only/pdf/render-certificate.ts
+msgid "Unavailable"
+msgstr ""
+
 #: apps/remix/app/components/general/analytics/analytics-template-usage-card.tsx
 msgid "Unavailable template"
 msgstr "Niedostępny szablon"
@@ -13548,6 +13619,7 @@ msgstr "Rozgrupuj"
 #: apps/remix/app/routes/_internal+/[__htmltopdf]+/certificate.tsx
 #: apps/remix/app/routes/_internal+/[__htmltopdf]+/certificate.tsx
 #: apps/remix/app/routes/_internal+/[__htmltopdf]+/certificate.tsx
+#: packages/lib/server-only/pdf/render-certificate.ts
 #: packages/lib/server-only/pdf/render-certificate.ts
 #: packages/lib/server-only/pdf/render-certificate.ts
 #: packages/lib/server-only/pdf/render-certificate.ts
@@ -13901,7 +13973,7 @@ msgid "Use a unique window for each rate limit"
 msgstr "Użyj unikalnego przedziału czasowego dla każdego limitu przepustowości"
 
 #: apps/remix/app/components/dialogs/token-create-dialog.tsx
-msgid "Use API tokens to authenticate with the Hill Sign API."
+msgid "Use API tokens to authenticate with the Oppulence Sign API."
 msgstr ""
 
 #: apps/remix/app/components/forms/2fa/disable-authenticator-app-dialog.tsx
@@ -14012,6 +14084,10 @@ msgstr "Walidacja"
 msgid "Value"
 msgstr "Wartość"
 
+#: apps/remix/app/components/general/document-signing/document-signing-otp-gate.tsx
+msgid "Verification code"
+msgstr ""
+
 #: packages/email/template-components/template-access-auth-2fa.tsx
 msgid "Verification Code Required"
 msgstr "Kod weryfikacyjny jest wymagany"
@@ -14024,9 +14100,25 @@ msgstr "Wiadomość weryfikacyjna została wysłana"
 msgid "Verification email sent successfully."
 msgstr "Wiadomość weryfikacyjna została wysłana."
 
+#: packages/lib/server-only/pdf/render-certificate.ts
+msgid "Verification Lookup"
+msgstr ""
+
+#: apps/remix/app/routes/_unauthenticated+/verify.tsx
+msgid "Verification Record Not Found"
+msgstr ""
+
+#: apps/remix/app/components/general/document-signing/document-signing-otp-gate.tsx
+msgid "Verification required"
+msgstr ""
+
 #: apps/remix/app/components/general/document-signing/access-auth-2fa-form.tsx
 msgid "Verify & Complete"
 msgstr "Zweryfikuj i zakończ"
+
+#: apps/remix/app/components/general/document-signing/document-signing-otp-gate.tsx
+msgid "Verify and view document"
+msgstr ""
 
 #: apps/remix/app/components/dialogs/organisation-email-domain-records-dialog.tsx
 msgid "Verify Domain"
@@ -14821,12 +14913,12 @@ msgid "Welcome back! Here's an overview of your account."
 msgstr "Witaj z powrotem! Oto podsumowanie Twojego konta."
 
 #: packages/lib/jobs/definitions/emails/send-admin-user-created-email.handler.ts
-msgid "Welcome to Hill Sign"
+msgid "Welcome to Oppulence Sign"
 msgstr ""
 
 #: packages/email/template-components/template-admin-user-created.tsx
 #: packages/email/template-components/template-confirmation-email.tsx
-msgid "Welcome to Hill Sign!"
+msgid "Welcome to Oppulence Sign!"
 msgstr ""
 
 #: apps/remix/app/routes/_recipient+/sign.$token+/waiting.tsx
@@ -14857,7 +14949,7 @@ msgid "When you use our platform to affix your electronic signature to documents
 msgstr "Korzystając z naszej platformy w celu umieszczenia podpisu elektronicznego w dokumentach, wyrażasz zgodę na postępowanie zgodnie z ustawą o podpisach elektronicznych w handlu globalnym i krajowym (E-Sign Act) oraz innymi obowiązującymi przepisami prawa. Działanie to oznacza wyrażenie zgody na używanie środków elektronicznych do podpisywania dokumentów i otrzymywania powiadomień."
 
 #: apps/remix/app/routes/_profile+/p.$url.tsx
-msgid "While waiting for them to do so you can create your own Hill Sign account and get started with document signing right away."
+msgid "While waiting for them to do so you can create your own Oppulence Sign account and get started with document signing right away."
 msgstr ""
 
 #: apps/remix/app/components/general/envelope-editor/envelope-editor-fields-page.tsx
@@ -15116,7 +15208,7 @@ msgid "You can only detect fields in draft envelopes"
 msgstr "Możesz wykrywać pola tylko w kopertach w wersji roboczej"
 
 #: packages/email/templates/confirm-team-email.tsx
-msgid "You can revoke access at any time in your team settings on Hill Sign <0>here</0>."
+msgid "You can revoke access at any time in your team settings on Oppulence Sign <0>here</0>."
 msgstr ""
 
 #: apps/remix/app/components/forms/public-profile-form.tsx
@@ -15251,11 +15343,11 @@ msgstr "Organizacja <0>{organisationName}</0> zaprasza Cię do dołączenia do n
 
 #. placeholder {0}: organisation.name
 #: packages/lib/server-only/organisation/create-organisation-member-invites.ts
-msgid "You have been invited to join {0} on Hill Sign"
+msgid "You have been invited to join {0} on Oppulence Sign"
 msgstr ""
 
 #: apps/remix/app/routes/_unauthenticated+/organisation.invite.$token.tsx
-msgid "You have been invited to join <0>{organisationName}</0> on Hill Sign."
+msgid "You have been invited to join <0>{organisationName}</0> on Oppulence Sign."
 msgstr ""
 
 #: packages/email/templates/organisation-invite.tsx
@@ -15863,11 +15955,11 @@ msgid "Your Email"
 msgstr "Twój adres e-mail"
 
 #: apps/remix/app/routes/_unauthenticated+/verify-email.$token.tsx
-msgid "Your email has already been confirmed. You can now use all features of Hill Sign."
+msgid "Your email has already been confirmed. You can now use all features of Oppulence Sign."
 msgstr ""
 
 #: apps/remix/app/routes/_unauthenticated+/verify-email.$token.tsx
-msgid "Your email has been successfully confirmed! You can now use all features of Hill Sign."
+msgid "Your email has been successfully confirmed! You can now use all features of Oppulence Sign."
 msgstr ""
 
 #. placeholder {0}: teamEmail.team.name
@@ -15897,11 +15989,6 @@ msgstr "Koperta została wysłana."
 msgid "Your envelope has been resent successfully."
 msgstr "Koperta została ponownie wysłana."
 
-#: packages/email/templates/account-disabled.tsx
-#: packages/lib/jobs/definitions/emails/send-account-disabled-email.handler.ts
-msgid "Your Hill Sign account has been disabled"
-msgstr ""
-
 #: apps/remix/app/components/general/settings-upsell/branding-upsell.tsx
 msgid "Your logo on signing pages and emails"
 msgstr "Twoje logo na stronach podpisywania i w wiadomościach"
@@ -15918,6 +16005,11 @@ msgstr "Nowy token API"
 #: apps/remix/app/components/forms/reset-password.tsx
 msgid "Your new password cannot be the same as your old password."
 msgstr "Nowe hasło nie może być takie samo jak stare hasło."
+
+#: packages/email/templates/account-disabled.tsx
+#: packages/lib/jobs/definitions/emails/send-account-disabled-email.handler.ts
+msgid "Your Oppulence Sign account has been disabled"
+msgstr ""
 
 #: apps/remix/app/components/dialogs/organisation-create-dialog.tsx
 msgid "Your organisation has been created."

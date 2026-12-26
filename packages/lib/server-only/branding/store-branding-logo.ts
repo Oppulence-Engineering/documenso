@@ -1,5 +1,6 @@
 import { AppError, AppErrorCode } from '../../errors/app-error';
 import { putFileServerSide } from '../../universal/upload/put-file.server';
+import type { TenantKeyScope } from '../../universal/upload/tenant-key';
 import { optimiseBrandingLogo } from '../../utils/images/logo';
 
 /**
@@ -9,7 +10,7 @@ import { optimiseBrandingLogo } from '../../utils/images/logo';
  * `width` and `height` let every surface size the logo by its shape (see
  * `getBrandingLogoBox`).
  */
-export const buildBrandingLogoData = async (file: File): Promise<string> => {
+export const buildBrandingLogoData = async (file: File, tenant?: TenantKeyScope): Promise<string> => {
   const buffer = Buffer.from(await file.arrayBuffer());
 
   const optimised = await optimiseBrandingLogo(buffer).catch(() => {
@@ -18,11 +19,14 @@ export const buildBrandingLogoData = async (file: File): Promise<string> => {
     });
   });
 
-  const documentData = await putFileServerSide({
-    name: 'branding-logo.png',
-    type: 'image/png',
-    arrayBuffer: async () => Promise.resolve(optimised.content),
-  });
+  const documentData = await putFileServerSide(
+    {
+      name: 'branding-logo.png',
+      type: 'image/png',
+      arrayBuffer: async () => Promise.resolve(optimised.content),
+    },
+    tenant ? { tenant } : undefined,
+  );
 
   return JSON.stringify({ ...documentData, width: optimised.width, height: optimised.height });
 };

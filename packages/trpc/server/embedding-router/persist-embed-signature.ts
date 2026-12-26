@@ -1,4 +1,5 @@
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
+import { assertRecipientTokenAccess } from '@documenso/lib/server-only/document/assert-recipient-token-access';
 import { getEmbedSignatureSettingsByTeamId } from '@documenso/lib/server-only/embedding/get-embed-signature-settings';
 import { upsertEmbedSignature } from '@documenso/lib/server-only/embedding/upsert-embed-signature';
 import { assertRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limit-middleware';
@@ -7,17 +8,25 @@ import { isRecipientExpired } from '@documenso/lib/utils/recipients';
 import { prisma } from '@documenso/prisma';
 import { DocumentStatus, EnvelopeType, SigningStatus } from '@prisma/client';
 
-import { procedure } from '../trpc';
+import { maybeAuthenticatedProcedure } from '../trpc';
 import {
   ZPersistEmbedSignatureRequestSchema,
   ZPersistEmbedSignatureResponseSchema,
 } from './persist-embed-signature.types';
 
-export const persistEmbedSignatureRoute = procedure
+export const persistEmbedSignatureRoute = maybeAuthenticatedProcedure
+  .meta({ allowEmbedSession: true })
   .input(ZPersistEmbedSignatureRequestSchema)
   .output(ZPersistEmbedSignatureResponseSchema)
-  .mutation(async ({ input, ctx: { metadata } }) => {
+  .mutation(async ({ input, ctx }) => {
+    const { metadata } = ctx;
     const { token, clientUserId, signature } = input;
+
+    await assertRecipientTokenAccess({
+      token,
+      cookieHeader: ctx.req.headers.get('cookie'),
+      userId: ctx.user?.id,
+    });
 
     const recipient = await prisma.recipient.findFirst({
       where: {

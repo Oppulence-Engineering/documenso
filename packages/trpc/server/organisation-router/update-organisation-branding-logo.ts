@@ -54,14 +54,18 @@ export const updateOrganisationBrandingLogoRoute = authenticatedProcedure
 
     const data: { brandingLogo?: string; brandingLogoDark?: string } = {};
 
+    const tenant = {
+      organisationId: organisation.id,
+    };
+
     if (brandingLogo) {
-      data.brandingLogo = await buildBrandingLogoData(brandingLogo);
+      data.brandingLogo = await buildBrandingLogoData(brandingLogo, tenant);
     } else if (clearBrandingLogo) {
       data.brandingLogo = '';
     }
 
     if (brandingLogoDark) {
-      data.brandingLogoDark = await buildBrandingLogoData(brandingLogoDark);
+      data.brandingLogoDark = await buildBrandingLogoData(brandingLogoDark, tenant);
     } else if (clearBrandingLogoDark) {
       data.brandingLogoDark = '';
     }

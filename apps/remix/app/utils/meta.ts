@@ -2,11 +2,12 @@ import { NEXT_PUBLIC_WEBAPP_URL } from '@documenso/lib/constants/app';
 import { i18n, type MessageDescriptor } from '@lingui/core';
 
 export const appMetaTags = (title?: MessageDescriptor) => {
-  const description = 'Hill Sign is the document signing service from Hill. Send, sign, and track documents.';
+  const description =
+    'Oppulence Sign is the document signing service from Oppulence Engineering. Send, sign, and track documents.';
 
   return [
     {
-      title: title ? `${i18n._(title)} - Hill Sign` : 'Hill Sign',
+      title: title ? `${i18n._(title)} - Oppulence Sign` : 'Oppulence Sign',
     },
     {
       name: 'description',
@@ -14,11 +15,11 @@ export const appMetaTags = (title?: MessageDescriptor) => {
     },
     {
       name: 'keywords',
-      content: 'Hill Sign, Hill, document signing, electronic signatures, templates',
+      content: 'Oppulence Sign, Oppulence Engineering, document signing, electronic signatures, templates',
     },
     {
       name: 'author',
-      content: 'Hill',
+      content: 'Oppulence Engineering',
     },
     {
       name: 'robots',
@@ -26,7 +27,7 @@ export const appMetaTags = (title?: MessageDescriptor) => {
     },
     {
       property: 'og:title',
-      content: 'Hill Sign',
+      content: 'Oppulence Sign',
     },
     {
       property: 'og:description',

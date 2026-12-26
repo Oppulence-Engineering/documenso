@@ -1,9 +1,55 @@
+import { verifyEmbeddingPresignToken } from '@documenso/lib/server-only/embedding-presign/verify-embedding-presign-token';
+import { prisma } from '@documenso/prisma';
 import { Trans } from '@lingui/react/macro';
 import { CheckCircle2 } from 'lucide-react';
 import { useEffect } from 'react';
-import { useSearchParams } from 'react-router';
+import { useLoaderData, useSearchParams } from 'react-router';
+
+import { getEmbedAllowedOriginsForTeamId } from '~/../server/embed-csp';
+import { AppFooter } from '~/components/general/app-footer';
+import { postEmbedParentMessage } from '~/utils/embed-post-message';
+
+import type { Route } from './+types/authoring_.completed.create';
+
+export const loader = async ({ request }: Route.LoaderArgs) => {
+  const url = new URL(request.url);
+  const token = url.searchParams.get('token');
+  const templateId = url.searchParams.get('templateId');
+  const documentId = url.searchParams.get('documentId');
+
+  let embedAllowedOrigins: string[] = [];
+
+  if (token) {
+    const verified = await verifyEmbeddingPresignToken({ token }).catch(() => null);
+    if (verified) {
+      embedAllowedOrigins = await getEmbedAllowedOriginsForTeamId(verified.teamId);
+    }
+  } else {
+    const secondaryId = templateId ? `template_${templateId}` : documentId ? `document_${documentId}` : null;
+
+    if (secondaryId) {
+      const envelope = await prisma.envelope.findFirst({
+        where: {
+          secondaryId,
+        },
+        select: {
+          teamId: true,
+        },
+      });
+
+      if (envelope) {
+        embedAllowedOrigins = await getEmbedAllowedOriginsForTeamId(envelope.teamId);
+      }
+    }
+  }
+
+  return {
+    embedAllowedOrigins,
+  };
+};
 
 export default function EmbeddingAuthoringCompletedPage() {
+  const { embedAllowedOrigins } = useLoaderData<typeof loader>();
   const [searchParams] = useSearchParams();
 
   // Get templateId and externalId from URL search params
@@ -20,15 +66,15 @@ export default function EmbeddingAuthoringCompletedPage() {
       return;
     }
 
-    window.parent.postMessage(
+    postEmbedParentMessage(
       {
         type: `${type}-created`,
         [`${type}Id`]: id,
         externalId,
       },
-      '*',
+      embedAllowedOrigins,
     );
-  }, [id, type, externalId]);
+  }, [id, type, externalId, embedAllowedOrigins]);
 
   return (
     <div className="flex min-h-[100dvh] flex-col items-center justify-center p-6 text-center">
@@ -47,6 +93,7 @@ export default function EmbeddingAuthoringCompletedPage() {
           )}
         </p>
       </div>
+      <AppFooter />
     </div>
   );
 }

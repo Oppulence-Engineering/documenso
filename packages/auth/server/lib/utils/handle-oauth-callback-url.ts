@@ -13,6 +13,7 @@ import { deletedServiceAccountEmail } from '@documenso/lib/server-only/user/serv
 import { legacyServiceAccountEmail } from '@documenso/lib/server-only/user/service-accounts/legacy-service-account';
 import { isValidReturnTo, normalizeReturnTo } from '@documenso/lib/utils/is-valid-return-to';
 import { logger } from '@documenso/lib/utils/logger';
+import { createUserSecurityAuditLogData } from '@documenso/lib/utils/user-security-audit-logs';
 import { prisma } from '@documenso/prisma';
 import { UserSecurityAuditLogType } from '@prisma/client';
 import { decodeIdToken, OAuth2Client } from 'arctic';
@@ -130,12 +131,12 @@ const handleOAuthCallback = async (options: HandleOAuthCallbackUrlOptions) => {
 
       // Log link event.
       await tx.userSecurityAuditLog.create({
-        data: {
+        data: createUserSecurityAuditLogData({
           userId: userWithSameEmail.id,
           ipAddress: requestMeta.ipAddress,
           userAgent: requestMeta.userAgent,
           type: UserSecurityAuditLogType.ACCOUNT_SSO_LINK,
-        },
+        }),
       });
 
       // If account already exists in an unverified state, remove the password to ensure

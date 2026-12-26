@@ -28,27 +28,58 @@ type DocumentDataInput = {
   initialData: string;
 };
 
-export const resolveFileUploadUserId = async (c: Context<HonoEnv>): Promise<number | null> => {
-  const session = await getOptionalNonEmbedSession(c);
-
-  if (session.user?.id) {
-    return session.user.id;
-  }
-
+export const resolveFileUploadAuth = async (
+  c: Context<HonoEnv>,
+): Promise<{ userId: number; teamId?: number } | null> => {
   const authorizationHeader = c.req.header('authorization');
-
   const [bearerToken] = (authorizationHeader || '').split('Bearer ').filter((part) => part.length > 0);
-
   const queryToken = c.req.query('token');
   const presignToken = bearerToken || queryToken;
 
-  if (!presignToken) {
-    return null;
+  // Prefer explicit embedding presign token over an ambient browser session cookie so
+  // embedded authoring uploads always retain their validated `teamId` tenant prefix.
+  if (presignToken) {
+    const verifiedToken = await verifyEmbeddingPresignToken({ token: presignToken }).catch(() => undefined);
+
+    if (!verifiedToken?.userId) {
+      return null;
+    }
+
+    return {
+      userId: verifiedToken.userId,
+      teamId: verifiedToken.teamId,
+    };
   }
 
-  const verifiedToken = await verifyEmbeddingPresignToken({ token: presignToken }).catch(() => undefined);
+  const session = await getOptionalNonEmbedSession(c);
 
-  return verifiedToken?.userId ?? null;
+  if (session.user?.id) {
+    const rawTeamId = c.req.header('x-team-id') ?? c.req.query('teamId');
+    const parsedTeamId = rawTeamId && /^\d+$/.test(rawTeamId) ? Number(rawTeamId) : undefined;
+
+    if (parsedTeamId) {
+      const team = await getTeamById({
+        userId: session.user.id,
+        teamId: parsedTeamId,
+      }).catch(() => null);
+
+      return {
+        userId: session.user.id,
+        teamId: team?.id,
+      };
+    }
+
+    return {
+      userId: session.user.id,
+    };
+  }
+
+  return null;
+};
+
+export const resolveFileUploadUserId = async (c: Context<HonoEnv>): Promise<number | null> => {
+  const auth = await resolveFileUploadAuth(c);
+  return auth?.userId ?? null;
 };
 
 type EnvelopeForPendingDownload = {
@@ -271,6 +302,11 @@ type CheckEnvelopeFileAccessOptions = {
   teamId: number;
   envelopeType: EnvelopeType;
   templateType: TemplateType;
+  /**
+   * When authenticated via a team-scoped embedding presign token, constrain file
+   * access to `scopedTeamId` (or sibling ORGANISATION templates in the same org).
+   */
+  scopedTeamId?: number;
 };
 
 /**
@@ -285,7 +321,33 @@ export const checkEnvelopeFileAccess = async ({
   teamId,
   envelopeType,
   templateType,
+  scopedTeamId,
 }: CheckEnvelopeFileAccessOptions): Promise<boolean> => {
+  if (scopedTeamId !== undefined) {
+    if (teamId === scopedTeamId) {
+      const team = await getTeamById({ userId, teamId: scopedTeamId }).catch(() => null);
+      return Boolean(team);
+    }
+
+    if (envelopeType === EnvelopeTypeEnum.TEMPLATE && templateType === TemplateTypeEnum.ORGANISATION) {
+      const [scopedTeam, targetTeam] = await Promise.all([
+        getTeamById({ userId, teamId: scopedTeamId }).catch(() => null),
+        prisma.team.findUnique({
+          where: {
+            id: teamId,
+          },
+          select: {
+            organisationId: true,
+          },
+        }),
+      ]);
+
+      return Boolean(scopedTeam && targetTeam && scopedTeam.organisationId === targetTeam.organisationId);
+    }
+
+    return false;
+  }
+
   const team = await getTeamById({ userId, teamId }).catch(() => null);
 
   if (team) {

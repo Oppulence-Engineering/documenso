@@ -1,4 +1,6 @@
+import { assertNotEmbedSession } from '@documenso/auth/server/lib/session/embed-session-restrictions';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
+import { assertRecipientTokenAccess } from '@documenso/lib/server-only/document/assert-recipient-token-access';
 import { getEnvelopeWhereInput } from '@documenso/lib/server-only/envelope/get-envelope-by-id';
 import { getOrganisationTemplateWhereInput } from '@documenso/lib/server-only/template/get-organisation-template-by-id';
 import { prisma } from '@documenso/prisma';
@@ -13,6 +15,7 @@ import {
 // Not intended for V2 API usage.
 // NOTE: THIS IS A PUBLIC PROCEDURE
 export const getEnvelopeItemsByTokenRoute = maybeAuthenticatedProcedure
+  .meta({ allowEmbedSession: true })
   .input(ZGetEnvelopeItemsByTokenRequestSchema)
   .output(ZGetEnvelopeItemsByTokenResponseSchema)
   .query(async ({ input, ctx }) => {
@@ -28,6 +31,8 @@ export const getEnvelopeItemsByTokenRoute = maybeAuthenticatedProcedure
     });
 
     if (access.type === 'user') {
+      assertNotEmbedSession(ctx.session);
+
       if (!user || !teamId) {
         throw new AppError(AppErrorCode.UNAUTHORIZED, {
           message: 'User not found',
@@ -44,6 +49,12 @@ export const getEnvelopeItemsByTokenRoute = maybeAuthenticatedProcedure
         data,
       };
     }
+
+    await assertRecipientTokenAccess({
+      token: access.token,
+      cookieHeader: ctx.req.headers.get('cookie'),
+      userId: user?.id,
+    });
 
     const { envelopeItems: data } = await handleGetEnvelopeItemsByToken({
       envelopeId,

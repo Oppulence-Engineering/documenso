@@ -4,6 +4,7 @@ import { IS_BILLING_ENABLED } from '@documenso/lib/constants/app';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { captureServerEvent } from '@documenso/lib/server-only/analytics/capture-server-event';
 import { getDocumentAndSenderByToken } from '@documenso/lib/server-only/document/get-document-by-token';
+import { verifyRecipientOtpSessionCookie } from '@documenso/lib/server-only/document/recipient-access-otp-session';
 import { viewedDocument } from '@documenso/lib/server-only/document/viewed-document';
 import { resolveEmbedSignature } from '@documenso/lib/server-only/embedding/resolve-embed-signature';
 import { getEnvelopeForRecipientSigning } from '@documenso/lib/server-only/envelope/get-envelope-for-recipient-signing';
@@ -21,7 +22,7 @@ import { isDocumentCompleted } from '@documenso/lib/utils/document';
 import { extractDocumentAuthMethods } from '@documenso/lib/utils/document-auth';
 import { isRecipientExpired } from '@documenso/lib/utils/recipients';
 import { prisma } from '@documenso/prisma';
-import { RecipientRole, SigningStatus } from '@prisma/client';
+import { DocumentStatus, EnvelopeType, RecipientRole, SigningStatus } from '@prisma/client';
 import { data } from 'react-router';
 import { match } from 'ts-pattern';
 
@@ -32,6 +33,7 @@ import { DocumentSigningProvider } from '~/components/general/document-signing/d
 import { EnvelopeSigningProvider } from '~/components/general/document-signing/envelope-signing-provider';
 import { superLoaderJson, useSuperLoaderData } from '~/utils/super-json-loader';
 
+import { getEmbedAllowedOriginsForTeamId } from '../../../../server/embed-csp';
 import { getOptionalLoaderContext } from '../../../../server/utils/get-loader-session';
 import type { Route } from './+types/sign.$token';
 
@@ -65,7 +67,10 @@ async function handleV1Loader({ params, request }: Route.LoaderArgs) {
     throw new Response('Not found', { status: 404 });
   }
 
-  const organisationClaim = await getOrganisationClaimByTeamId({ teamId: document.teamId });
+  const [organisationClaim, embedAllowedOrigins] = await Promise.all([
+    getOrganisationClaimByTeamId({ teamId: document.teamId }),
+    getEmbedAllowedOriginsForTeamId(document.teamId),
+  ]);
 
   const allowEmbedSigningWhitelabel = organisationClaim.flags.embedSigningWhiteLabel;
   const hidePoweredBy = organisationClaim.flags.hidePoweredBy;
@@ -92,32 +97,10 @@ async function handleV1Loader({ params, request }: Route.LoaderArgs) {
     throw data(
       {
         type: 'embed-recipient-expired',
+        embedAllowedOrigins,
       },
       {
         status: 403,
-      },
-    );
-  }
-
-  const { derivedRecipientAccessAuth } = extractDocumentAuthMethods({
-    documentAuth: document.authOptions,
-  });
-
-  const isAccessAuthValid = derivedRecipientAccessAuth.every((accesssAuth) =>
-    match(accesssAuth)
-      .with(DocumentAccessAuth.ACCOUNT, () => user && user.email === recipient.email)
-      .with(DocumentAccessAuth.TWO_FACTOR_AUTH, DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH, () => true) // Allow without account requirement
-      .exhaustive(),
-  );
-
-  if (!isAccessAuthValid) {
-    throw data(
-      {
-        type: 'embed-authentication-required',
-        email: recipient.email,
-      },
-      {
-        status: 401,
       },
     );
   }
@@ -128,9 +111,74 @@ async function handleV1Loader({ params, request }: Route.LoaderArgs) {
     throw data(
       {
         type: 'embed-waiting-for-turn',
+        embedAllowedOrigins,
       },
       {
         status: 403,
+      },
+    );
+  }
+
+  const { derivedRecipientAccessAuth } = extractDocumentAuthMethods({
+    documentAuth: document.authOptions,
+    recipientAuth: recipient.authOptions,
+  });
+
+  const isTerminalRecipient =
+    document.status !== DocumentStatus.PENDING || hasRecipientActioned || isRecipientExpired(recipient);
+
+  const effectiveAccessAuth = isTerminalRecipient
+    ? derivedRecipientAccessAuth.map((method) =>
+        method === DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH ? DocumentAccessAuth.TWO_FACTOR_AUTH : method,
+      )
+    : derivedRecipientAccessAuth;
+
+  const hasVerifiedOtpSession = verifyRecipientOtpSessionCookie({
+    cookieHeader: request.headers.get('cookie'),
+    envelopeId: document.envelopeId,
+    recipientId: recipient.id,
+  });
+
+  const isAccessAuthValid = derivedRecipientAccessAuth.every((accesssAuth) =>
+    match(accesssAuth)
+      .with(DocumentAccessAuth.ACCOUNT, () => user && user.email === recipient.email)
+      .with(
+        DocumentAccessAuth.TWO_FACTOR_AUTH,
+        DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH,
+        () => hasVerifiedOtpSession,
+      )
+      .exhaustive(),
+  );
+
+  if (!isAccessAuthValid) {
+    const requiresAccess2FA =
+      !hasVerifiedOtpSession &&
+      effectiveAccessAuth.some(
+        (method) =>
+          method === DocumentAccessAuth.TWO_FACTOR_AUTH || method === DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH,
+      );
+
+    if (requiresAccess2FA) {
+      throw data(
+        {
+          type: 'embed-otp-required',
+          token,
+          email: recipient.email,
+          requiredAccessAuth: effectiveAccessAuth,
+        },
+        {
+          status: 403,
+        },
+      );
+    }
+
+    throw data(
+      {
+        type: 'embed-authentication-required',
+        email: recipient.email,
+      },
+      {
+        status: 401,
       },
     );
   }
@@ -201,6 +249,7 @@ async function handleV1Loader({ params, request }: Route.LoaderArgs) {
     allowEmbedSigningWhitelabel,
     clientUserId,
     persistedSignature,
+    embedAllowedOrigins,
   };
 }
 
@@ -217,9 +266,89 @@ async function handleV2Loader({ params, request }: Route.LoaderArgs) {
 
   const { user } = await getOptionalSession(request);
 
+  const recipientLookup = await prisma.recipient.findFirst({
+    where: {
+      token,
+      envelope: {
+        type: EnvelopeType.DOCUMENT,
+        status: {
+          not: DocumentStatus.DRAFT,
+        },
+      },
+    },
+    select: {
+      id: true,
+      envelopeId: true,
+      signingStatus: true,
+      expiresAt: true,
+      envelope: {
+        select: {
+          teamId: true,
+          status: true,
+        },
+      },
+    },
+  });
+
+  if (!recipientLookup) {
+    throw new Response('Not Found', { status: 404 });
+  }
+
+  const [preAuthOrgClaim, preAuthEmbedAllowedOrigins] = await Promise.all([
+    getOrganisationClaimByTeamId({ teamId: recipientLookup.envelope.teamId }),
+    getEmbedAllowedOriginsForTeamId(recipientLookup.envelope.teamId),
+  ]);
+
+  if (IS_BILLING_ENABLED() && !preAuthOrgClaim.flags.embedSigning) {
+    throw data(
+      {
+        type: 'embed-paywall',
+      },
+      {
+        status: 403,
+      },
+    );
+  }
+
+  const hasRecipientActioned =
+    recipientLookup.signingStatus === SigningStatus.SIGNED || recipientLookup.signingStatus === SigningStatus.REJECTED;
+
+  if (!hasRecipientActioned && isRecipientExpired(recipientLookup)) {
+    throw data(
+      {
+        type: 'embed-recipient-expired',
+        embedAllowedOrigins: preAuthEmbedAllowedOrigins,
+      },
+      {
+        status: 403,
+      },
+    );
+  }
+
+  const isRecipientsTurnBeforeAuth = hasRecipientActioned || (await getIsRecipientsTurnToSign({ token }));
+
+  if (!isRecipientsTurnBeforeAuth) {
+    throw data(
+      {
+        type: 'embed-waiting-for-turn',
+        embedAllowedOrigins: preAuthEmbedAllowedOrigins,
+      },
+      {
+        status: 403,
+      },
+    );
+  }
+
+  const hasVerifiedAccess2FASession = verifyRecipientOtpSessionCookie({
+    cookieHeader: request.headers.get('cookie'),
+    envelopeId: recipientLookup.envelopeId,
+    recipientId: recipientLookup.id,
+  });
+
   const envelopeForSigning = await getEnvelopeForRecipientSigning({
     token,
     userId: user?.id,
+    hasVerifiedAccess2FASession,
   })
     .then((envelopeForSigning) => {
       return {
@@ -231,7 +360,10 @@ async function handleV2Loader({ params, request }: Route.LoaderArgs) {
       const error = AppError.parseError(e);
 
       if (error.code === AppErrorCode.UNAUTHORIZED) {
-        const requiredAccessData = await getEnvelopeRequiredAccessData({ token });
+        const requiredAccessData = await getEnvelopeRequiredAccessData({
+          token,
+          hasVerifiedAccess2FASession,
+        });
 
         return {
           isDocumentAccessValid: false,
@@ -243,6 +375,20 @@ async function handleV2Loader({ params, request }: Route.LoaderArgs) {
     });
 
   if (!envelopeForSigning.isDocumentAccessValid) {
+    if (envelopeForSigning.requiresAccess2FA) {
+      throw data(
+        {
+          type: 'embed-otp-required',
+          token,
+          email: envelopeForSigning.recipientEmail,
+          requiredAccessAuth: envelopeForSigning.derivedRecipientAccessAuth,
+        },
+        {
+          status: 403,
+        },
+      );
+    }
+
     throw data(
       {
         type: 'embed-authentication-required',
@@ -256,7 +402,10 @@ async function handleV2Loader({ params, request }: Route.LoaderArgs) {
 
   const { envelope, recipient, isRecipientsTurn, isExpired, isCompleted, isRejected } = envelopeForSigning;
 
-  const organisationClaim = await getOrganisationClaimByTeamId({ teamId: envelope.teamId });
+  const [organisationClaim, embedAllowedOrigins] = await Promise.all([
+    getOrganisationClaimByTeamId({ teamId: envelope.teamId }),
+    getEmbedAllowedOriginsForTeamId(envelope.teamId),
+  ]);
 
   const allowEmbedSigningWhitelabel = organisationClaim.flags.embedSigningWhiteLabel;
   const hidePoweredBy = organisationClaim.flags.hidePoweredBy;
@@ -276,6 +425,7 @@ async function handleV2Loader({ params, request }: Route.LoaderArgs) {
     throw data(
       {
         type: 'embed-recipient-expired',
+        embedAllowedOrigins,
       },
       {
         status: 403,
@@ -287,6 +437,7 @@ async function handleV2Loader({ params, request }: Route.LoaderArgs) {
     throw data(
       {
         type: 'embed-waiting-for-turn',
+        embedAllowedOrigins,
       },
       {
         status: 403,
@@ -371,6 +522,7 @@ async function handleV2Loader({ params, request }: Route.LoaderArgs) {
     allowEmbedSigningWhitelabel,
     clientUserId,
     persistedSignature,
+    embedAllowedOrigins,
   };
 }
 
@@ -381,16 +533,24 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
     throw new Response('Not Found', { status: 404 });
   }
 
-  // Not efficient but works for now until we remove v1.
+  // Only active (non-draft) document recipients may enter embedded signing;
+  // template and unsent draft tokens must 404 before any sequential turn check.
   const foundRecipient = await prisma.recipient.findFirst({
     where: {
       token,
+      envelope: {
+        type: EnvelopeType.DOCUMENT,
+        status: {
+          not: DocumentStatus.DRAFT,
+        },
+      },
     },
     select: {
       envelope: {
         select: {
           internalVersion: true,
           userId: true,
+          teamId: true,
         },
       },
     },
@@ -404,9 +564,12 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
     await assertSenderNotDisabled({ userId: foundRecipient.envelope.userId });
   } catch (e) {
     if (AppError.parseError(e).code === AppErrorCode.SENDER_DISABLED) {
+      const embedAllowedOrigins = await getEmbedAllowedOriginsForTeamId(foundRecipient.envelope.teamId);
+
       throw data(
         {
           type: 'embed-sender-disabled',
+          embedAllowedOrigins,
         },
         {
           status: 403,
@@ -459,6 +622,7 @@ const EmbedSignDocumentPageV1 = ({ data }: { data: Awaited<ReturnType<typeof han
     allowEmbedSigningWhitelabel,
     clientUserId,
     persistedSignature,
+    embedAllowedOrigins,
   } = data;
 
   return (
@@ -486,6 +650,7 @@ const EmbedSignDocumentPageV1 = ({ data }: { data: Awaited<ReturnType<typeof han
           allowWhitelabelling={allowEmbedSigningWhitelabel}
           allRecipients={allRecipients}
           clientUserId={clientUserId}
+          embedAllowedOrigins={embedAllowedOrigins}
         />
       </DocumentSigningAuthProvider>
     </DocumentSigningProvider>
@@ -501,6 +666,7 @@ const EmbedSignDocumentPageV2 = ({ data }: { data: Awaited<ReturnType<typeof han
     allowEmbedSigningWhitelabel,
     clientUserId,
     persistedSignature,
+    embedAllowedOrigins,
   } = data;
 
   const { envelope, recipient } = envelopeForSigning;
@@ -524,6 +690,7 @@ const EmbedSignDocumentPageV2 = ({ data }: { data: Awaited<ReturnType<typeof han
             hidePoweredBy={hidePoweredBy}
             allowWhitelabelling={allowEmbedSigningWhitelabel}
             clientUserId={clientUserId}
+            embedAllowedOrigins={embedAllowedOrigins}
           />
         </EnvelopeRenderProvider>
       </DocumentSigningAuthProvider>

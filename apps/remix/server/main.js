@@ -11,7 +11,7 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import handle from 'hono-react-router-adapter/node';
 
 import { getLoadContext } from './hono/server/load-context.js';
-import server from './hono/server/router.js';
+import server, { closeBackgroundJobs } from './hono/server/router.js';
 import * as build from './index.js';
 
 // Sub-path the app is served under (e.g. "/ESign"). Empty = root.
@@ -46,4 +46,44 @@ const handler = handle(build, server, { getLoadContext });
 
 const port = parseInt(process.env.PORT || '3000', 10);
 
-serve({ fetch: handler.fetch, port });
+const httpServer = serve({ fetch: handler.fetch, port });
+
+const SHUTDOWN_TIMEOUT_MS = 25_000;
+let isShuttingDown = false;
+
+const gracefulShutdown = (signal) => {
+  if (isShuttingDown) {
+    return;
+  }
+
+  isShuttingDown = true;
+  console.log(`[SERVER]: Received ${signal}; draining HTTP connections and background workers`);
+
+  const forceTimer = setTimeout(() => {
+    console.error('[SERVER]: Shutdown timed out; exiting forcefully');
+    process.exit(1);
+  }, SHUTDOWN_TIMEOUT_MS);
+  forceTimer.unref();
+
+  const closeHttp = new Promise((resolve) => {
+    httpServer.close(() => resolve());
+  });
+
+  // Drain HTTP requests completely before closing background job producers/workers so
+  // in-flight HTTP mutations can still enqueue jobs cleanly during rolling deploys.
+  (async () => {
+    try {
+      await closeHttp;
+      await closeBackgroundJobs();
+      clearTimeout(forceTimer);
+      process.exit(0);
+    } catch (error) {
+      console.error('[SERVER]: Error during graceful shutdown', error);
+      clearTimeout(forceTimer);
+      process.exit(1);
+    }
+  })();
+};
+
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));

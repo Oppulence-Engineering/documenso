@@ -24,6 +24,7 @@ export type GetRecipientEnvelopeByTokenOptions = {
   token: string;
   userId?: number;
   accessAuth?: TDocumentAuthMethods;
+  hasVerifiedAccess2FASession?: boolean;
 };
 
 export const ZEnvelopeForSigningResponse = z.object({
@@ -164,6 +165,7 @@ export const getEnvelopeForRecipientSigning = async ({
   token,
   userId,
   accessAuth,
+  hasVerifiedAccess2FASession = false,
 }: GetRecipientEnvelopeByTokenOptions): Promise<EnvelopeForSigningResponse> => {
   if (!token) {
     throw new AppError(AppErrorCode.NOT_FOUND, {
@@ -243,6 +245,7 @@ export const getEnvelopeForRecipientSigning = async ({
     recipient,
     userId,
     authOptions: accessAuth,
+    hasVerifiedAccess2FASession,
   });
 
   if (!documentAccessValid) {

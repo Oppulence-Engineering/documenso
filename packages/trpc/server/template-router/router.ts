@@ -245,6 +245,9 @@ export const templateRouter = router({
         },
         {
           flattenForm: false,
+          tenant: {
+            teamId,
+          },
         },
       );
 
@@ -325,7 +328,9 @@ export const templateRouter = router({
 
       const fileName = title.endsWith('.pdf') ? title : `${title}.pdf`;
 
-      const { url, key } = await getPresignPostUrl(fileName, 'application/pdf');
+      const { url, key } = await getPresignPostUrl(fileName, 'application/pdf', {
+        teamId,
+      });
 
       const templateDocumentData = await createDocumentData({
         data: key,

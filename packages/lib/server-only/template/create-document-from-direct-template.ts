@@ -58,6 +58,7 @@ import {
   isRecipientBefore,
   sortRecipientsBySigningPosition,
 } from '../../utils/recipients';
+import { redactAuditFieldValue } from '../../utils/redact-audit-field';
 import { assertRecipientFieldsComplete } from '../../utils/signing-items';
 import { loadContentImages } from '../data-content/load-content-images';
 import { extractRecipientAutoInsertValues, sendDocument } from '../document/send-document';
@@ -608,8 +609,14 @@ export const createDocumentFromDirectTemplate = async ({
           type: 'application/pdf',
           arrayBuffer: async () => Promise.resolve(envelopeItemWithContents),
         },
-        // Kept as the initial data so the original PDF survives the rendered contents.
-        item.documentData.data,
+        {
+          // Kept as the initial data so the original PDF survives the rendered contents.
+          initialData: item.documentData.data,
+          tenant: {
+            organisationId: directTemplateEnvelope.team.organisationId,
+            teamId: directTemplateEnvelope.teamId,
+          },
+        },
       );
 
       const newEnvelopeItemId = prefixedId('envelope_item');
@@ -896,10 +903,13 @@ export const createDocumentFromDirectTemplate = async ({
             recipientRole: createdDirectRecipient.role,
             fieldId: field.secondaryId,
             field: match(field.type)
-              .with(FieldType.SIGNATURE, FieldType.FREE_SIGNATURE, (type) => ({
-                type,
-                data: field.signature?.signatureImageAsBase64 || field.signature?.typedSignature || '',
-              }))
+              .with(FieldType.SIGNATURE, FieldType.FREE_SIGNATURE, (type) =>
+                redactAuditFieldValue({
+                  fieldId: field.secondaryId,
+                  fieldType: type,
+                  value: field.signature?.signatureImageAsBase64 || field.signature?.typedSignature || '',
+                }),
+              )
               .with(
                 FieldType.DATE,
                 FieldType.EMAIL,
@@ -910,10 +920,12 @@ export const createDocumentFromDirectTemplate = async ({
                 FieldType.CHECKBOX,
                 FieldType.DROPDOWN,
                 FieldType.RADIO,
-                (type) => ({
-                  type,
-                  data: field.customText,
-                }),
+                (type) =>
+                  redactAuditFieldValue({
+                    fieldId: field.secondaryId,
+                    fieldType: type,
+                    value: field.customText,
+                  }),
               )
               .exhaustive(),
             fieldSecurity: derivedRecipientActionAuth

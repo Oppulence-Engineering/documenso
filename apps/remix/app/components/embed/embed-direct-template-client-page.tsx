@@ -43,6 +43,7 @@ import { useSearchParams } from 'react-router';
 
 import PDFViewerLazy from '~/components/general/pdf-viewer/pdf-viewer-lazy';
 import { injectCss } from '~/utils/css-vars';
+import { postEmbedParentMessage } from '~/utils/embed-post-message';
 import { getDirectTemplateErrorMessage } from '~/utils/toast-error-messages';
 
 import type { DirectTemplateLocalField } from '../general/direct-template/direct-template-signing-form';
@@ -62,7 +63,10 @@ export type EmbedDirectTemplateClientPageProps = {
   metadata?: DocumentMeta | null;
   hidePoweredBy?: boolean;
   allowWhiteLabelling?: boolean;
+  embedAllowedOrigins?: string[];
 };
+
+const EMPTY_ALLOWED_ORIGINS: string[] = [];
 
 export const EmbedDirectTemplateClientPage = ({
   token,
@@ -73,6 +77,7 @@ export const EmbedDirectTemplateClientPage = ({
   fields,
   metadata,
   allowWhiteLabelling = false,
+  embedAllowedOrigins = EMPTY_ALLOWED_ORIGINS,
 }: EmbedDirectTemplateClientPageProps) => {
   const { _ } = useLingui();
   const { toast } = useToast();
@@ -145,15 +150,13 @@ export const EmbedDirectTemplateClientPage = ({
       }),
     );
 
-    if (window.parent) {
-      window.parent.postMessage(
-        {
-          action: 'field-signed',
-          data: null,
-        },
-        '*',
-      );
-    }
+    postEmbedParentMessage(
+      {
+        action: 'field-signed',
+        data: null,
+      },
+      embedAllowedOrigins,
+    );
 
     setShowPendingFieldTooltip(false);
   };
@@ -175,15 +178,13 @@ export const EmbedDirectTemplateClientPage = ({
       }),
     );
 
-    if (window.parent) {
-      window.parent.postMessage(
-        {
-          action: 'field-unsigned',
-          data: null,
-        },
-        '*',
-      );
-    }
+    postEmbedParentMessage(
+      {
+        action: 'field-unsigned',
+        data: null,
+      },
+      embedAllowedOrigins,
+    );
 
     setShowPendingFieldTooltip(false);
   };
@@ -235,31 +236,27 @@ export const EmbedDirectTemplateClientPage = ({
           .map((field) => field.signedValue!),
       });
 
-      if (window.parent) {
-        window.parent.postMessage(
-          {
-            action: 'document-completed',
-            data: {
-              token: documentToken,
-              documentId,
-              recipientId,
-            },
+      postEmbedParentMessage(
+        {
+          action: 'document-completed',
+          data: {
+            token: documentToken,
+            documentId,
+            recipientId,
           },
-          '*',
-        );
-      }
+        },
+        embedAllowedOrigins,
+      );
 
       setHasCompletedDocument(true);
     } catch (err) {
-      if (window.parent) {
-        window.parent.postMessage(
-          {
-            action: 'document-error',
-            data: String(err),
-          },
-          '*',
-        );
-      }
+      postEmbedParentMessage(
+        {
+          action: 'document-error',
+          data: String(err),
+        },
+        embedAllowedOrigins,
+      );
 
       const error = AppError.parseError(err);
       const errorMessage = getDirectTemplateErrorMessage(error.code);
@@ -332,16 +329,16 @@ export const EmbedDirectTemplateClientPage = ({
   }, []);
 
   useEffect(() => {
-    if (hasFinishedInit && hasDocumentLoaded && window.parent) {
-      window.parent.postMessage(
+    if (hasFinishedInit && hasDocumentLoaded) {
+      postEmbedParentMessage(
         {
           action: 'document-ready',
           data: null,
         },
-        '*',
+        embedAllowedOrigins,
       );
     }
-  }, [hasFinishedInit, hasDocumentLoaded]);
+  }, [hasFinishedInit, hasDocumentLoaded, embedAllowedOrigins]);
 
   if (hasCompletedDocument) {
     return (

@@ -5,6 +5,7 @@ import { useOptionalSession } from '@documenso/lib/client-only/providers/session
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { loadRecipientBrandingByTeamId } from '@documenso/lib/server-only/branding/load-recipient-branding';
 import { getDocumentAndSenderByToken } from '@documenso/lib/server-only/document/get-document-by-token';
+import { verifyRecipientOtpSessionCookie } from '@documenso/lib/server-only/document/recipient-access-otp-session';
 import { viewedDocument } from '@documenso/lib/server-only/document/viewed-document';
 import { getEnvelopeForRecipientSigning } from '@documenso/lib/server-only/envelope/get-envelope-for-recipient-signing';
 import { getEnvelopeRequiredAccessData } from '@documenso/lib/server-only/envelope/get-envelope-required-access-data';
@@ -24,7 +25,7 @@ import { isRecipientExpired } from '@documenso/lib/utils/recipients';
 import { prisma } from '@documenso/prisma';
 import { SigningCard3D } from '@documenso/ui/components/signing-card';
 import { Trans } from '@lingui/react/macro';
-import { DocumentSigningOrder, DocumentStatus, RecipientRole, SigningStatus } from '@prisma/client';
+import { DocumentSigningOrder, DocumentStatus, EnvelopeType, RecipientRole, SigningStatus } from '@prisma/client';
 import { Clock8 } from 'lucide-react';
 import { Link, redirect } from 'react-router';
 import { getOptionalLoaderContext } from 'server/utils/get-loader-session';
@@ -33,6 +34,7 @@ import { match } from 'ts-pattern';
 import { Header as AuthenticatedHeader } from '~/components/general/app-header';
 import { DocumentSigningAuthPageView } from '~/components/general/document-signing/document-signing-auth-page';
 import { DocumentSigningAuthProvider } from '~/components/general/document-signing/document-signing-auth-provider';
+import { DocumentSigningOtpGate } from '~/components/general/document-signing/document-signing-otp-gate';
 import { DocumentSigningPageViewV1 } from '~/components/general/document-signing/document-signing-page-view-v1';
 import { DocumentSigningPageViewV2 } from '~/components/general/document-signing/document-signing-page-view-v2';
 import { DocumentSigningProvider } from '~/components/general/document-signing/document-signing-provider';
@@ -108,10 +110,20 @@ const handleV1Loader = async ({ params, request }: Route.LoaderArgs) => {
     recipientAuth: recipient.authOptions,
   });
 
+  const hasVerifiedOtpSession = verifyRecipientOtpSessionCookie({
+    cookieHeader: request.headers.get('cookie'),
+    envelopeId: document.envelopeId,
+    recipientId: recipient.id,
+  });
+
   const isAccessAuthValid = derivedRecipientAccessAuth.every((accesssAuth) =>
     match(accesssAuth)
       .with(DocumentAccessAuth.ACCOUNT, () => user && user.email === recipient.email)
-      .with(DocumentAccessAuth.TWO_FACTOR_AUTH, DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH, () => true) // Allow without account requirement
+      .with(
+        DocumentAccessAuth.TWO_FACTOR_AUTH,
+        DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH,
+        () => hasVerifiedOtpSession,
+      )
       .exhaustive(),
   );
 
@@ -122,10 +134,31 @@ const handleV1Loader = async ({ params, request }: Route.LoaderArgs) => {
       .then((user) => !!user)
       .catch(() => false);
 
+    const isTerminalRecipient =
+      document.status !== DocumentStatus.PENDING ||
+      recipient.signingStatus !== SigningStatus.NOT_SIGNED ||
+      isRecipientExpired(recipient);
+
+    const effectiveAccessAuth = isTerminalRecipient
+      ? derivedRecipientAccessAuth.map((method) =>
+          method === DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH ? DocumentAccessAuth.TWO_FACTOR_AUTH : method,
+        )
+      : derivedRecipientAccessAuth;
+
+    const requiresAccess2FA =
+      !hasVerifiedOtpSession &&
+      effectiveAccessAuth.some(
+        (method) =>
+          method === DocumentAccessAuth.TWO_FACTOR_AUTH || method === DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH,
+      );
+
     return {
       isDocumentAccessValid: false,
       recipientEmail: recipient.email,
       recipientHasAccount,
+      requiresAccess2FA,
+      derivedRecipientAccessAuth: effectiveAccessAuth,
+      token,
     } as const;
   }
 
@@ -182,9 +215,37 @@ const handleV2Loader = async ({ params, request }: Route.LoaderArgs) => {
 
   const { user } = await getOptionalSession(request);
 
+  const recipientLookup = await prisma.recipient.findFirst({
+    where: {
+      token,
+    },
+    select: {
+      id: true,
+      envelopeId: true,
+    },
+  });
+
+  // Check sequential signing turn BEFORE enforcing pre-view OTP so out-of-turn
+  // signers go straight to the waiting screen (zero document contents exposed,
+  // and avoids trapping EXTERNAL_TWO_FACTOR_AUTH recipients on RECIPIENT_OUT_OF_TURN).
+  const isRecipientsTurnBeforeAuth = await getIsRecipientsTurnToSign({ token });
+
+  if (!isRecipientsTurnBeforeAuth) {
+    throw redirect(`/sign/${token}/waiting`);
+  }
+
+  const hasVerifiedAccess2FASession = recipientLookup
+    ? verifyRecipientOtpSessionCookie({
+        cookieHeader: request.headers.get('cookie'),
+        envelopeId: recipientLookup.envelopeId,
+        recipientId: recipientLookup.id,
+      })
+    : false;
+
   const envelopeForSigning = await getEnvelopeForRecipientSigning({
     token,
     userId: user?.id,
+    hasVerifiedAccess2FASession,
   })
     .then((envelopeForSigning) => {
       return {
@@ -196,10 +257,14 @@ const handleV2Loader = async ({ params, request }: Route.LoaderArgs) => {
       const error = AppError.parseError(e);
 
       if (error.code === AppErrorCode.UNAUTHORIZED) {
-        const requiredAccessData = await getEnvelopeRequiredAccessData({ token });
+        const requiredAccessData = await getEnvelopeRequiredAccessData({
+          token,
+          hasVerifiedAccess2FASession,
+        });
 
         return {
           isDocumentAccessValid: false,
+          token,
           ...requiredAccessData,
         } as const;
       }
@@ -225,7 +290,11 @@ const handleV2Loader = async ({ params, request }: Route.LoaderArgs) => {
   const isAccessAuthValid = derivedRecipientAccessAuth.every((accesssAuth) =>
     match(accesssAuth)
       .with(DocumentAccessAuth.ACCOUNT, () => user && user.email === recipient.email)
-      .with(DocumentAccessAuth.TWO_FACTOR_AUTH, DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH, () => true) // Allow without account requirement
+      .with(
+        DocumentAccessAuth.TWO_FACTOR_AUTH,
+        DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH,
+        () => hasVerifiedAccess2FASession,
+      )
       .exhaustive(),
   );
 
@@ -236,10 +305,20 @@ const handleV2Loader = async ({ params, request }: Route.LoaderArgs) => {
       .then((user) => !!user)
       .catch(() => false);
 
+    const requiresAccess2FA =
+      !hasVerifiedAccess2FASession &&
+      derivedRecipientAccessAuth.some(
+        (method) =>
+          method === DocumentAccessAuth.TWO_FACTOR_AUTH || method === DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH,
+      );
+
     return {
       isDocumentAccessValid: false,
       recipientEmail: recipient.email,
       recipientHasAccount,
+      requiresAccess2FA,
+      derivedRecipientAccessAuth,
+      token,
     } as const;
   }
 
@@ -274,10 +353,17 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
     throw new Response('Not Found', { status: 404 });
   }
 
-  // Not efficient but works for now until we remove v1.
+  // Only active (non-draft) document recipients may enter the signing flow;
+  // template and unsent draft tokens must 404 before any sequential turn or branding lookup.
   const foundRecipient = await prisma.recipient.findFirst({
     where: {
       token,
+      envelope: {
+        type: EnvelopeType.DOCUMENT,
+        status: {
+          not: DocumentStatus.DRAFT,
+        },
+      },
     },
     select: {
       envelope: {
@@ -313,23 +399,47 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
 
   if (foundRecipient.envelope.internalVersion === 2) {
     const payloadV2 = await handleV2Loader(loaderArgs);
+    const responseInit =
+      !payloadV2.isDocumentAccessValid && payloadV2.requiresAccess2FA
+        ? {
+            status: 403,
+            headers: {
+              'Cache-Control': 'private, no-store',
+            },
+          }
+        : undefined;
 
-    return superLoaderJson({
-      isSenderDisabled: false,
-      version: 2,
-      payload: payloadV2,
-      branding,
-    } as const);
+    return superLoaderJson(
+      {
+        isSenderDisabled: false,
+        version: 2,
+        payload: payloadV2,
+        branding,
+      } as const,
+      responseInit,
+    );
   }
 
   const payloadV1 = await handleV1Loader(loaderArgs);
+  const responseInit =
+    !payloadV1.isDocumentAccessValid && payloadV1.requiresAccess2FA
+      ? {
+          status: 403,
+          headers: {
+            'Cache-Control': 'private, no-store',
+          },
+        }
+      : undefined;
 
-  return superLoaderJson({
-    isSenderDisabled: false,
-    version: 1,
-    payload: payloadV1,
-    branding,
-  } as const);
+  return superLoaderJson(
+    {
+      isSenderDisabled: false,
+      version: 1,
+      payload: payloadV1,
+      branding,
+    } as const,
+    responseInit,
+  );
 }
 
 export default function SigningPage() {
@@ -354,6 +464,16 @@ const SigningPageV1 = ({ data }: { data: Awaited<ReturnType<typeof handleV1Loade
   const user = sessionData?.user;
 
   if (!data.isDocumentAccessValid) {
+    if (data.requiresAccess2FA) {
+      return (
+        <DocumentSigningOtpGate
+          token={data.token}
+          email={data.recipientEmail}
+          requiredAccessAuth={data.derivedRecipientAccessAuth}
+        />
+      );
+    }
+
     return <DocumentSigningAuthPageView email={data.recipientEmail} emailHasAccount={!!data.recipientHasAccount} />;
   }
 
@@ -443,6 +563,16 @@ const SigningPageV2 = ({ data }: { data: Awaited<ReturnType<typeof handleV2Loade
   const user = sessionData?.user;
 
   if (!data.isDocumentAccessValid) {
+    if (data.requiresAccess2FA) {
+      return (
+        <DocumentSigningOtpGate
+          token={data.token}
+          email={data.recipientEmail}
+          requiredAccessAuth={data.derivedRecipientAccessAuth}
+        />
+      );
+    }
+
     return <DocumentSigningAuthPageView email={data.recipientEmail} emailHasAccount={!!data.recipientHasAccount} />;
   }
 

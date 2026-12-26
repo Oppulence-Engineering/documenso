@@ -46,11 +46,18 @@ export const createDocumentRoute = authenticatedProcedure
       });
     }
 
-    const { documentData } = await putNormalizedPdfFileServerSide({
-      name: file.name,
-      type: 'application/pdf',
-      arrayBuffer: async () => Promise.resolve(pdf),
-    });
+    const { documentData } = await putNormalizedPdfFileServerSide(
+      {
+        name: file.name,
+        type: 'application/pdf',
+        arrayBuffer: async () => Promise.resolve(pdf),
+      },
+      {
+        tenant: {
+          teamId,
+        },
+      },
+    );
 
     ctx.logger.info({
       input: {

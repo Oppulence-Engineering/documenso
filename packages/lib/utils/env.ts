@@ -48,6 +48,7 @@ export const requireEnv = <K extends EnvKey>(variable: K, error?: Error): NonNul
 
 export const createPublicEnv = () => ({
   ...Object.fromEntries(Object.entries(process.env).filter(([key]) => key.startsWith('NEXT_PUBLIC_'))),
+  NEXT_PUBLIC_APP_COMMIT_SHA: process.env.APP_COMMIT_SHA || process.env.NEXT_PUBLIC_APP_COMMIT_SHA || 'main',
   // Derived from the private URL so the public flag cannot drift from the
   // real server-side configuration. Placed last so it wins over any literal
   // env var with the same name.

@@ -12,15 +12,15 @@ export function meta({ params: { slug } }: Route.MetaArgs) {
   }
 
   return [
-    { title: 'Share - Hill Sign' },
-    { description: 'I just signed a document with Hill Sign.' },
+    { title: 'Share - Oppulence Sign' },
+    { description: 'I just signed a document with Oppulence Sign.' },
     {
       property: 'og:title',
-      content: 'Hill Sign',
+      content: 'Oppulence Sign',
     },
     {
       property: 'og:description',
-      content: 'I just signed a document with Hill Sign.',
+      content: 'I just signed a document with Oppulence Sign.',
     },
     {
       property: 'og:type',
@@ -40,7 +40,7 @@ export function meta({ params: { slug } }: Route.MetaArgs) {
     },
     {
       name: 'twitter:description',
-      content: 'I just signed a document with Hill Sign.',
+      content: 'I just signed a document with Oppulence Sign.',
     },
   ];
 }
@@ -65,8 +65,7 @@ export const loader = async ({ request, params: { slug } }: Route.LoaderArgs) =>
     return {};
   }
 
-  // Is hardcoded because this whole meta is hardcoded anyway for Documenso.
-  throw redirect('https://hill.com');
+  throw redirect(NEXT_PUBLIC_WEBAPP_URL());
 };
 
 export default function SharePage() {

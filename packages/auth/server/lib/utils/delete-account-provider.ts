@@ -1,4 +1,5 @@
 import { ORGANISATION_USER_ACCOUNT_TYPE } from '@documenso/lib/constants/organisations';
+import { createUserSecurityAuditLogData } from '@documenso/lib/utils/user-security-audit-logs';
 import { prisma } from '@documenso/prisma';
 import { UserSecurityAuditLogType } from '@prisma/client';
 import type { Context } from 'hono';
@@ -22,7 +23,7 @@ export const deleteAccountProvider = async (c: Context, accountId: string): Prom
     });
 
     await tx.userSecurityAuditLog.create({
-      data: {
+      data: createUserSecurityAuditLogData({
         userId: user.id,
         ipAddress: requestMeta.ipAddress,
         userAgent: requestMeta.userAgent,
@@ -30,7 +31,7 @@ export const deleteAccountProvider = async (c: Context, accountId: string): Prom
           deletedAccountProvider.type === ORGANISATION_USER_ACCOUNT_TYPE
             ? UserSecurityAuditLogType.ORGANISATION_SSO_UNLINK
             : UserSecurityAuditLogType.ACCOUNT_SSO_UNLINK,
-      },
+      }),
     });
   });
 };

@@ -13,8 +13,8 @@ import {
   WebhookTriggerEvents,
 } from '@prisma/client';
 import { z } from 'zod';
-
 import { mapSecondaryIdToDocumentId, mapSecondaryIdToTemplateId } from '../utils/envelope';
+import { ZEnvelopeSealProofSchema } from './seal-proof';
 
 /**
  * Schema for recipient data in webhook payloads.
@@ -87,6 +87,7 @@ export const ZWebhookDocumentSchema = z.object({
    * Legacy field for backwards compatibility.
    */
   Recipient: z.array(ZWebhookRecipientSchema),
+  sealProof: ZEnvelopeSealProofSchema.optional(),
 });
 
 /**

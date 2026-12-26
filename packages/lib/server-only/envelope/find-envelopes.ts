@@ -219,8 +219,8 @@ export const findEnvelopes = async ({
     ];
 
     if (teamEmail) {
-      // Docs sent by the team email user
-      accessBranches.push(senderEmailIs(eb, teamEmail));
+      // Docs sent by the team email user within this team
+      accessBranches.push(eb.and([eb('Envelope.teamId', '=', team.id), senderEmailIs(eb, teamEmail)]));
       // Docs received by the team email
       accessBranches.push(recipientExists(eb, teamEmail));
     }

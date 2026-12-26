@@ -609,11 +609,18 @@ const injectFormValuesIntoDocument = async (
     fileName = `${envelope.title}.pdf`;
   }
 
-  const { documentData: newDocumentData } = await putNormalizedPdfFileServerSide({
-    name: fileName,
-    type: 'application/pdf',
-    arrayBuffer: async () => Promise.resolve(prefilled),
-  });
+  const { documentData: newDocumentData } = await putNormalizedPdfFileServerSide(
+    {
+      name: fileName,
+      type: 'application/pdf',
+      arrayBuffer: async () => Promise.resolve(prefilled),
+    },
+    {
+      tenant: {
+        teamId: envelope.teamId,
+      },
+    },
+  );
 
   await prisma.envelopeItem.update({
     where: {

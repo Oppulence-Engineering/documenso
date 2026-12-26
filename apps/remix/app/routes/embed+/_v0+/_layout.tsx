@@ -10,6 +10,8 @@ import { EmbedDocumentWaitingForTurn } from '~/components/embed/embed-document-w
 import { EmbedPaywall } from '~/components/embed/embed-paywall';
 import { EmbedRecipientExpired } from '~/components/embed/embed-recipient-expired';
 import { EmbedSenderDisabled } from '~/components/embed/embed-sender-disabled';
+import { AppFooter } from '~/components/general/app-footer';
+import { DocumentSigningOtpGate } from '~/components/general/document-signing/document-signing-otp-gate';
 
 // Note: CSP (`frame-ancestors *`), `Referrer-Policy`, and
 // `X-Content-Type-Options` are now emitted globally by
@@ -21,7 +23,12 @@ import { EmbedSenderDisabled } from '~/components/embed/embed-sender-disabled';
 // no-op and have been dropped along with the rest of `headers()`.
 
 export default function Layout() {
-  return <Outlet />;
+  return (
+    <>
+      <Outlet />
+      <AppFooter />
+    </>
+  );
 }
 
 export function ErrorBoundary() {
@@ -35,6 +42,7 @@ export function ErrorBoundary() {
       isRouteErrorResponse(error) &&
       [
         'embed-authentication-required',
+        'embed-otp-required',
         'embed-paywall',
         'embed-waiting-for-turn',
         'embed-recipient-expired',
@@ -52,39 +60,90 @@ export function ErrorBoundary() {
 
   if (isRouteErrorResponse(error)) {
     if (error.status === 401 && error.data.type === 'embed-authentication-required') {
-      return <EmbedAuthenticationRequired email={error.data.email} />;
+      return (
+        <>
+          <EmbedAuthenticationRequired email={error.data.email} />
+          <AppFooter />
+        </>
+      );
+    }
+
+    if (error.status === 403 && error.data.type === 'embed-otp-required') {
+      return (
+        <>
+          <DocumentSigningOtpGate
+            token={error.data.token}
+            email={error.data.email}
+            requiredAccessAuth={error.data.requiredAccessAuth}
+          />
+          <AppFooter />
+        </>
+      );
     }
 
     if (error.status === 403 && error.data.type === 'embed-paywall') {
-      return <EmbedPaywall />;
+      return (
+        <>
+          <EmbedPaywall />
+          <AppFooter />
+        </>
+      );
     }
 
     if (error.status === 403 && error.data.type === 'embed-waiting-for-turn') {
-      return <EmbedDocumentWaitingForTurn />;
+      return (
+        <>
+          <EmbedDocumentWaitingForTurn embedAllowedOrigins={error.data.embedAllowedOrigins} />
+          <AppFooter />
+        </>
+      );
     }
 
     if (error.status === 403 && error.data.type === 'embed-recipient-expired') {
-      return <EmbedRecipientExpired />;
+      return (
+        <>
+          <EmbedRecipientExpired embedAllowedOrigins={error.data.embedAllowedOrigins} />
+          <AppFooter />
+        </>
+      );
     }
 
     if (error.status === 403 && error.data.type === 'embed-sender-disabled') {
-      return <EmbedSenderDisabled />;
+      return (
+        <>
+          <EmbedSenderDisabled embedAllowedOrigins={error.data.embedAllowedOrigins} />
+          <AppFooter />
+        </>
+      );
     }
 
     // !: Not used at the moment, may be removed in the future.
     if (error.status === 403 && error.data.type === 'embed-document-rejected') {
-      return <EmbedDocumentRejected />;
+      return (
+        <>
+          <EmbedDocumentRejected />
+          <AppFooter />
+        </>
+      );
     }
 
     // !: Not used at the moment, may be removed in the future.
     if (error.status === 403 && error.data.type === 'embed-document-completed') {
-      return <EmbedDocumentCompleted name={error.data.name} signature={error.data.signature} />;
+      return (
+        <>
+          <EmbedDocumentCompleted name={error.data.name} signature={error.data.signature} />
+          <AppFooter />
+        </>
+      );
     }
   }
 
   return (
-    <div>
-      <Trans>Not Found</Trans>
-    </div>
+    <>
+      <div>
+        <Trans>Not Found</Trans>
+      </div>
+      <AppFooter />
+    </>
   );
 }

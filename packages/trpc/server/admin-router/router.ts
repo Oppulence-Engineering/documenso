@@ -12,6 +12,7 @@ import { deleteAdminTeamMemberRoute } from './delete-team-member';
 import { deleteUserRoute } from './delete-user';
 import { disableUserRoute } from './disable-user';
 import { downloadDocumentAuditLogsRoute } from './download-document-audit-logs';
+import { dryRunSigningCertRoute } from './dry-run-signing-cert';
 import { createEmailTransportRoute } from './email-transport/create-email-transport';
 import { deleteEmailTransportRoute } from './email-transport/delete-email-transport';
 import { findEmailTransportsRoute } from './email-transport/find-email-transports';
@@ -112,6 +113,9 @@ export const adminRouter = router({
   },
   teamMember: {
     delete: deleteAdminTeamMemberRoute,
+  },
+  signingCert: {
+    dryRun: dryRunSigningCertRoute,
   },
   search: adminSearchRoute,
   updateSiteSetting: updateSiteSettingRoute,

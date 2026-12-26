@@ -54,9 +54,9 @@ export default function SupportPage() {
             </h2>
             <p className="mt-1 text-muted-foreground">
               <Trans>
-                For help with Hill Sign, email{' '}
-                <a href="mailto:support@hill.com" className="hover:underline">
-                  support@hill.com
+                For help with Oppulence Sign, email{' '}
+                <a href="mailto:support@oppulence.com" className="hover:underline">
+                  support@oppulence.com
                 </a>
                 .
               </Trans>

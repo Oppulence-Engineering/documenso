@@ -220,6 +220,7 @@ model Webhook {
 enum WebhookCallStatus {
   SUCCESS
   FAILED
+  DEAD_LETTER
 }
 
 model WebhookCall {
@@ -239,6 +240,9 @@ model WebhookCall {
   createdAt       DateTime              @default(now())
   webhookId       String
   webhook         Webhook               @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+  @@index([webhookId, status, createdAt])
 }
 
 enum ApiTokenAlgorithm {
@@ -513,6 +517,7 @@ model Envelope {
   contents      EnvelopeContent[]
   shareLinks    DocumentShareLink[]
   auditLogs     DocumentAuditLog[]
+  sealProof     EnvelopeSealProof?
 
   // Envelope settings
   authOptions Json? /// [DocumentAuthOptions] @zod.custom.use(ZDocumentAuthOptionsSchema)
@@ -545,6 +550,7 @@ model Envelope {
   @@index([status])
   @@index([userId])
   @@index([teamId])
+  @@index([teamId, externalId])
   @@index([folderId])
   @@index([createdAt])
 }
@@ -1091,6 +1097,9 @@ model OrganisationGlobalSettings {
 
   // AI features settings.
   aiFeaturesEnabled Boolean @default(false)
+
+  // Embedded signing security allowlist (strict origins for frame-ancestors CSP & postMessage targetOrigin).
+  embedAllowedOrigins String[] @default([])
 }
 
 /// @zod.import(["import { ZDocumentEmailSettingsSchema } from '@documenso/lib/types/document-email';", "import { ZDefaultRecipientsSchema } from '@documenso/lib/types/default-recipients';", "import { ZEnvelopeExpirationPeriod as ZEnvelopeExpirationPeriodSchema } from '@documenso/lib/constants/envelope-expiration';", "import { ZEnvelopeReminderSettings as ZEnvelopeReminderSettingsSchema } from '@documenso/lib/constants/envelope-reminder';", "import { ZCssVarsSchema } from '@documenso/lib/types/css-vars';"])
@@ -1471,4 +1480,40 @@ model AdminTag {
 
   @@index([userId])
   @@index([organisationId])
+}
+
+model ConsumedRecipientOtp {
+  id        String   @id @default(cuid())
+  digest    String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([expiresAt])
+}
+
+model ApiIdempotencyKey {
+  id             String   @id @default(cuid())
+  scopeKey       String
+  method         String
+  path           String
+  idempotencyKey String
+  requestHash    String
+  status         String
+  responseStatus Int?
+  responseBody   String?
+  contentType    String?
+  expiresAt      DateTime
+  createdAt      DateTime @default(now())
+
+  @@unique([scopeKey, method, path, idempotencyKey])
+  @@index([expiresAt])
+}
+
+model EnvelopeSealProof {
+  id         String   @id @default(cuid())
+  envelopeId String   @unique
+  envelope   Envelope @relation(fields: [envelopeId], references: [id], onDelete: Cascade)
+  proof      Json
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
 }

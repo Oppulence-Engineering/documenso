@@ -513,6 +513,9 @@ export const createDocumentFromTemplate = async ({
         },
         {
           initialData: documentDataToDuplicate.data,
+          tenant: {
+            teamId,
+          },
         },
       );
 

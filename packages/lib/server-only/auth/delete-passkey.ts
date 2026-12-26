@@ -2,6 +2,7 @@ import { prisma } from '@documenso/prisma';
 import { UserSecurityAuditLogType } from '@prisma/client';
 
 import type { RequestMetadata } from '../../universal/extract-request-metadata';
+import { createUserSecurityAuditLogData } from '../../utils/user-security-audit-logs';
 
 export interface DeletePasskeyOptions {
   userId: number;
@@ -26,12 +27,12 @@ export const deletePasskey = async ({ userId, passkeyId, requestMetadata }: Dele
     });
 
     await tx.userSecurityAuditLog.create({
-      data: {
+      data: createUserSecurityAuditLogData({
         userId,
         type: UserSecurityAuditLogType.PASSKEY_DELETED,
         userAgent: requestMetadata?.userAgent,
         ipAddress: requestMetadata?.ipAddress,
-      },
+      }),
     });
   });
 };

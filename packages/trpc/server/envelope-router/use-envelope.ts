@@ -3,6 +3,7 @@ import { sendDocument } from '@documenso/lib/server-only/document/send-document'
 import { getEnvelopeById } from '@documenso/lib/server-only/envelope/get-envelope-by-id';
 import { getServerLimits } from '@documenso/lib/server-only/limits/get-server-limits';
 import { createDocumentFromTemplate } from '@documenso/lib/server-only/template/create-document-from-template';
+import { getOrganisationTemplateById } from '@documenso/lib/server-only/template/get-organisation-template-by-id';
 import { putNormalizedPdfFileServerSide } from '@documenso/lib/universal/upload/put-file.server';
 import { formatSigningLink } from '@documenso/lib/utils/recipients';
 import { EnvelopeType } from '@prisma/client';
@@ -49,7 +50,7 @@ export const useEnvelopeRoute = authenticatedProcedure
       });
     }
 
-    // Verify the template exists and get envelope items
+    // Verify the template exists (including sibling ORGANISATION templates) and get envelope items.
     const envelope = await getEnvelopeById({
       id: {
         type: 'envelopeId',
@@ -58,6 +59,19 @@ export const useEnvelopeRoute = authenticatedProcedure
       type: EnvelopeType.TEMPLATE,
       userId: user.id,
       teamId,
+    }).catch(async (error) => {
+      if (AppError.parseError(error).code === AppErrorCode.NOT_FOUND) {
+        return await getOrganisationTemplateById({
+          id: {
+            type: 'envelopeId',
+            id: envelopeId,
+          },
+          userId: user.id,
+          teamId,
+        });
+      }
+
+      throw error;
     });
 
     if (files.length > envelope.envelopeItems.length) {
@@ -78,6 +92,9 @@ export const useEnvelopeRoute = authenticatedProcedure
         // We disable flattening here since `createDocumentFromTemplate` will handle it.
         const { documentData } = await putNormalizedPdfFileServerSide(file, {
           flattenForm: false,
+          tenant: {
+            teamId: ctx.teamId,
+          },
         });
 
         return {

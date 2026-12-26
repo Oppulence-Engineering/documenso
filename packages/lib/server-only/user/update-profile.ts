@@ -1,6 +1,7 @@
 import { prisma } from '@documenso/prisma';
 import { UserSecurityAuditLogType } from '@prisma/client';
 import type { ApiRequestMetadata } from '../../universal/extract-request-metadata';
+import { createUserSecurityAuditLogData } from '../../utils/user-security-audit-logs';
 
 export type UpdateProfileOptions = {
   userId: number;
@@ -19,12 +20,12 @@ export const updateProfile = async ({ userId, name, signature, requestMetadata }
 
   await prisma.$transaction(async (tx) => {
     await tx.userSecurityAuditLog.create({
-      data: {
+      data: createUserSecurityAuditLogData({
         userId,
         type: UserSecurityAuditLogType.ACCOUNT_PROFILE_UPDATE,
         userAgent: requestMetadata?.requestMetadata.userAgent,
         ipAddress: requestMetadata?.requestMetadata.ipAddress,
-      },
+      }),
     });
 
     await tx.user.update({

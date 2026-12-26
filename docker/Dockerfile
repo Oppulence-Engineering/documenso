@@ -44,6 +44,9 @@ WORKDIR /app
 # Disable husky from installing hooks
 ENV HUSKY=0
 ENV DOCKER_OUTPUT=1
+
+ARG APP_COMMIT_SHA="main"
+ENV APP_COMMIT_SHA="$APP_COMMIT_SHA"
 ENV NEXT_TELEMETRY_DISABLED=1
 
 # Encryption keys
@@ -58,13 +61,6 @@ ENV NEXT_PRIVATE_ENCRYPTION_SECONDARY_KEY="$NEXT_PRIVATE_ENCRYPTION_SECONDARY_KE
 # required at runtime for SSR so window.__ENV__ exposes it to the client.
 ARG NEXT_PUBLIC_BASE_PATH=""
 ENV NEXT_PUBLIC_BASE_PATH="$NEXT_PUBLIC_BASE_PATH"
-
-# Telemetry credentials (optional, baked into image at build time)
-ARG NEXT_PRIVATE_TELEMETRY_KEY=""
-ENV NEXT_PRIVATE_TELEMETRY_KEY="$NEXT_PRIVATE_TELEMETRY_KEY"
-
-ARG NEXT_PRIVATE_TELEMETRY_HOST=""
-ENV NEXT_PRIVATE_TELEMETRY_HOST="$NEXT_PRIVATE_TELEMETRY_HOST"
 
 
 # Uncomment and use build args to enable remote caching
@@ -97,15 +93,15 @@ RUN npx turbo run build --filter=@documenso/remix...
 ###########################
 FROM base AS runner
 
+ENV NODE_ENV=production
 ENV HUSKY=0
 ENV DOCKER_OUTPUT=1
 
-# Telemetry credentials (baked into image at build time, can be disabled at runtime)
-ARG NEXT_PRIVATE_TELEMETRY_KEY=""
-ENV NEXT_PRIVATE_TELEMETRY_KEY="$NEXT_PRIVATE_TELEMETRY_KEY"
+ARG APP_COMMIT_SHA="main"
+ENV APP_COMMIT_SHA="$APP_COMMIT_SHA"
 
-ARG NEXT_PRIVATE_TELEMETRY_HOST=""
-ENV NEXT_PRIVATE_TELEMETRY_HOST="$NEXT_PRIVATE_TELEMETRY_HOST"
+# Install poppler-utils so staged HSM dry-run verification (`pdfsig`) works inside production containers.
+RUN apk add --no-cache poppler-utils
 
 # Don't run production as root
 RUN addgroup --system --gid 1001 nodejs

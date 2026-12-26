@@ -5,9 +5,9 @@ import { generateAuditLogPdf } from '@documenso/lib/server-only/pdf/generate-aud
 import { generateCertificatePdf } from '@documenso/lib/server-only/pdf/generate-certificate-pdf';
 import { getLastPageDimensions } from '@documenso/lib/server-only/pdf/get-page-size';
 import { prisma } from '@documenso/prisma';
-import { signPdf } from '@documenso/signing';
+import { signPdfWithMetadata } from '@documenso/signing';
 import { PDF } from '@libpdf/core';
-import type { DocumentData, Envelope, EnvelopeContent, EnvelopeItem, Field } from '@prisma/client';
+import type { DocumentData, Envelope, EnvelopeContent, EnvelopeItem, Field, Prisma } from '@prisma/client';
 import { DocumentStatus, EnvelopeType, RecipientRole, SigningStatus, WebhookTriggerEvents } from '@prisma/client';
 import { nanoid } from 'nanoid';
 
@@ -22,6 +22,7 @@ import { legacy_insertFieldInPDF } from '../../../server-only/pdf/legacy-insert-
 import { getTeamSettings } from '../../../server-only/team/get-team-settings';
 import { triggerWebhook } from '../../../server-only/webhooks/trigger/trigger-webhook';
 import { DOCUMENT_AUDIT_LOG_TYPE, type TDocumentAuditLog } from '../../../types/document-audit-logs';
+import { buildDetachedSealProof, sha256Hex } from '../../../types/seal-proof';
 import { isTspEnvelope } from '../../../types/signature-level';
 import { mapEnvelopeToWebhookDocumentPayload, ZWebhookDocumentSchema } from '../../../types/webhook-payload';
 import { prefixedId } from '../../../universal/id';
@@ -59,6 +60,14 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
           },
         },
         envelopeItems: {
+          orderBy: [
+            {
+              order: 'asc',
+            },
+            {
+              id: 'asc',
+            },
+          ],
           include: {
             documentData: true,
             field: {
@@ -141,13 +150,17 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
       }));
     }
 
-    if (!envelope.qrToken) {
+    let qrToken = envelope.qrToken;
+
+    if (!qrToken) {
+      qrToken = prefixedId('qr');
+
       await prisma.envelope.update({
         where: {
           id: envelope.id,
         },
         data: {
-          qrToken: prefixedId('qr'),
+          qrToken,
         },
       });
     }
@@ -172,24 +185,55 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
       });
     }
 
-    // Pre-fetch all PDF data so we can read dimensions and pass it
-    // to decorateAndSignPdf without fetching again.
+    // Pre-fetch all PDF data (plus immutable initialData bytes for deterministic pre-seal hashing across reseals).
     const prefetchedItems = await Promise.all(
       envelopeItems.map(async (envelopeItem) => {
         const pdfData = await getFileServerSide(envelopeItem.documentData);
+        const initialPdfData =
+          envelopeItem.documentData.data === envelopeItem.documentData.initialData
+            ? pdfData
+            : await getFileServerSide({
+                ...envelopeItem.documentData,
+                data: envelopeItem.documentData.initialData,
+              });
+        const preSealDocumentSha256 = sha256Hex(initialPdfData);
 
-        return { envelopeItem, pdfData };
+        return { envelopeItem, pdfData, preSealDocumentSha256 };
       }),
     );
+
+    const envelopeAggregatePreSealSha256 =
+      prefetchedItems.length === 1
+        ? prefetchedItems[0].preSealDocumentSha256
+        : sha256Hex(
+            [...prefetchedItems]
+              .sort((a, b) => a.envelopeItem.id.localeCompare(b.envelopeItem.id))
+              .map((item) => item.preSealDocumentSha256)
+              .join(':'),
+          );
 
     const usePlaywrightPdf = NEXT_PRIVATE_USE_PLAYWRIGHT_PDF();
 
     const needsCertificate = settings.includeSigningCertificate;
     const needsAuditLog = settings.includeAuditLog;
 
-    const newDocumentData: Array<{ oldDocumentDataId: string; newDocumentDataId: string }> = [];
+    const newDocumentData: Array<{
+      oldDocumentDataId: string;
+      newDocumentDataId: string;
+      envelopeItemId: string;
+      title: string;
+      preSealSha256: string;
+      postSealSha256: string;
+      byteLength: number;
+      certThumbprintSha256: string | null;
+      certSubject: string | null;
+      tsaUrl: string | null;
+      sealedAt: string;
+    }> = [];
 
-    for (const { envelopeItem, pdfData } of prefetchedItems) {
+    const sealTimestamp = new Date();
+
+    for (const { envelopeItem, pdfData, preSealDocumentSha256 } of prefetchedItems) {
       const originalEnvelopeItem = envelope.envelopeItems.find((item) => item.id === envelopeItem.id);
 
       if (!originalEnvelopeItem) {
@@ -216,13 +260,14 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
           {
             ...envelopeCompletedAuditLog,
             id: '',
-            createdAt: new Date(),
+            createdAt: sealTimestamp,
           } as TDocumentAuditLog,
         ];
 
         const certificatePayload = {
           envelope: {
             ...envelope,
+            qrToken,
             status: finalEnvelopeStatus,
           },
           recipients: envelope.recipients,
@@ -235,6 +280,8 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
           envelopeItems: envelopeItems.map((item) => item.title),
           pageWidth,
           pageHeight,
+          preSealDocumentSha256: envelopeAggregatePreSealSha256,
+          completedAt: sealTimestamp,
           additionalAuditLogs,
         };
 
@@ -268,12 +315,30 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
         isRejected,
         rejectionReason,
         pdfData,
+        preSealDocumentSha256,
         certificateDoc,
         auditLogDoc,
       });
 
       newDocumentData.push(result);
     }
+
+    const sealProof = buildDetachedSealProof({
+      envelopeId: envelope.id,
+      externalId: envelope.externalId,
+      status: finalEnvelopeStatus,
+      sealedAt: newDocumentData[0]?.sealedAt ?? new Date().toISOString(),
+      aatlCertThumbprint: newDocumentData[0]?.certThumbprintSha256 ?? null,
+      certSubject: newDocumentData[0]?.certSubject ?? null,
+      tsaUrl: newDocumentData[0]?.tsaUrl ?? null,
+      items: newDocumentData.map((item) => ({
+        envelopeItemId: item.envelopeItemId,
+        title: item.title,
+        preSealSha256: item.preSealSha256,
+        postSealSha256: item.postSealSha256,
+        byteLength: item.byteLength,
+      })),
+    });
 
     await prisma.$transaction(async (tx) => {
       for (const { oldDocumentDataId, newDocumentDataId } of newDocumentData) {
@@ -294,7 +359,22 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
         },
         data: {
           status: finalEnvelopeStatus,
-          completedAt: new Date(),
+          completedAt: sealTimestamp,
+        },
+      });
+
+      await tx.envelopeSealProof.upsert({
+        where: {
+          envelopeId: envelope.id,
+        },
+        create: {
+          envelopeId: envelope.id,
+          // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+          proof: sealProof as unknown as Prisma.InputJsonValue,
+        },
+        update: {
+          // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+          proof: sealProof as unknown as Prisma.InputJsonValue,
         },
       });
 
@@ -317,12 +397,16 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
     include: {
       documentMeta: true,
       recipients: true,
+      sealProof: true,
     },
   });
 
   await triggerWebhook({
     event: isRejected ? WebhookTriggerEvents.DOCUMENT_REJECTED : WebhookTriggerEvents.DOCUMENT_COMPLETED,
-    data: ZWebhookDocumentSchema.parse(mapEnvelopeToWebhookDocumentPayload(updatedEnvelope)),
+    data: {
+      ...ZWebhookDocumentSchema.parse(mapEnvelopeToWebhookDocumentPayload(updatedEnvelope)),
+      ...(updatedEnvelope.sealProof ? { sealProof: updatedEnvelope.sealProof.proof } : {}),
+    },
     teamId: updatedEnvelope.teamId ?? undefined,
   });
 
@@ -344,13 +428,14 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
 };
 
 type DecorateAndSignPdfOptions = {
-  envelope: Pick<Envelope, 'id' | 'title' | 'useLegacyFieldInsertion' | 'internalVersion'>;
+  envelope: Pick<Envelope, 'id' | 'title' | 'teamId' | 'useLegacyFieldInsertion' | 'internalVersion'>;
   envelopeItem: EnvelopeItem & { documentData: DocumentData };
   envelopeItemFields: Field[];
   envelopeItemContents: EnvelopeContent[];
   isRejected: boolean;
   rejectionReason: string;
   pdfData: Uint8Array;
+  preSealDocumentSha256: string;
   certificateDoc: PDF | null;
   auditLogDoc: PDF | null;
 };
@@ -366,6 +451,7 @@ const decorateAndSignPdf = async ({
   isRejected,
   rejectionReason,
   pdfData,
+  preSealDocumentSha256,
   certificateDoc,
   auditLogDoc,
 }: DecorateAndSignPdfOptions) => {
@@ -437,7 +523,11 @@ const decorateAndSignPdf = async ({
 
   pdfDoc = await PDF.load(await pdfDoc.save({ useXRefStream: true }));
 
-  const pdfBytes = await signPdf({ pdf: pdfDoc });
+  const preSealSha256 = preSealDocumentSha256;
+
+  const signed = await signPdfWithMetadata({ pdf: pdfDoc });
+  const pdfBytes = signed.bytes;
+  const postSealSha256 = sha256Hex(pdfBytes);
 
   const { name } = path.parse(envelopeItem.title);
 
@@ -450,11 +540,25 @@ const decorateAndSignPdf = async ({
       type: 'application/pdf',
       arrayBuffer: async () => Promise.resolve(pdfBytes),
     },
-    envelopeItem.documentData.initialData,
+    {
+      initialData: envelopeItem.documentData.initialData,
+      tenant: {
+        teamId: envelope.teamId,
+      },
+    },
   );
 
   return {
     oldDocumentDataId: envelopeItem.documentData.id,
     newDocumentDataId: newDocumentData.id,
+    envelopeItemId: envelopeItem.id,
+    title: envelopeItem.title,
+    preSealSha256,
+    postSealSha256,
+    byteLength: pdfBytes.byteLength,
+    certThumbprintSha256: signed.certThumbprintSha256,
+    certSubject: signed.certSubject,
+    tsaUrl: signed.tsaUrl,
+    sealedAt: signed.sealedAt,
   };
 };

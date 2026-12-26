@@ -9,13 +9,13 @@ import { Stepper } from '@documenso/ui/primitives/stepper';
 import { useToast } from '@documenso/ui/primitives/use-toast';
 import { useLingui } from '@lingui/react';
 import { useLayoutEffect, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
-
+import { useNavigate, useOutletContext, useSearchParams } from 'react-router';
 import { ConfigureDocumentProvider } from '~/components/embed/authoring/configure-document-context';
 import { ConfigureDocumentView } from '~/components/embed/authoring/configure-document-view';
 import type { TConfigureEmbedFormSchema } from '~/components/embed/authoring/configure-document-view.types';
 import { ConfigureFieldsView } from '~/components/embed/authoring/configure-fields-view';
 import type { TConfigureFieldsFormSchema } from '~/components/embed/authoring/configure-fields-view.types';
+import { postEmbedParentMessage } from '~/utils/embed-post-message';
 
 export default function EmbeddingAuthoringDocumentCreatePage() {
   const { _ } = useLingui();
@@ -23,6 +23,7 @@ export default function EmbeddingAuthoringDocumentCreatePage() {
   const { toast } = useToast();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const { embedAllowedOrigins } = useOutletContext<{ embedAllowedOrigins: string[] }>();
 
   const presignToken = searchParams.get('token') ?? undefined;
 
@@ -108,16 +109,14 @@ export default function EmbeddingAuthoringDocumentCreatePage() {
       });
 
       // Send a message to the parent window with the document details
-      if (window.parent !== window) {
-        window.parent.postMessage(
-          {
-            type: 'document-created',
-            documentId: createResult.documentId,
-            externalId: documentExternalId,
-          },
-          '*',
-        );
-      }
+      postEmbedParentMessage(
+        {
+          type: 'document-created',
+          documentId: createResult.documentId,
+          externalId: documentExternalId,
+        },
+        embedAllowedOrigins,
+      );
 
       const hash = window.location.hash.slice(1);
 

@@ -1,5 +1,6 @@
 import { SALT_ROUNDS } from '@documenso/lib/constants/auth';
 import type { RequestMetadata } from '@documenso/lib/universal/extract-request-metadata';
+import { createUserSecurityAuditLogData } from '@documenso/lib/utils/user-security-audit-logs';
 import { prisma } from '@documenso/prisma';
 import { compare, hash } from '@node-rs/bcrypt';
 import { UserSecurityAuditLogType } from '@prisma/client';
@@ -76,12 +77,12 @@ export const updatePassword = async ({
 
   const updatedUser = await prisma.$transaction(async (tx) => {
     await tx.userSecurityAuditLog.create({
-      data: {
+      data: createUserSecurityAuditLogData({
         userId,
         type: UserSecurityAuditLogType.PASSWORD_UPDATE,
         userAgent: requestMetadata?.userAgent,
         ipAddress: requestMetadata?.ipAddress,
-      },
+      }),
     });
 
     await tx.passwordResetToken.deleteMany({

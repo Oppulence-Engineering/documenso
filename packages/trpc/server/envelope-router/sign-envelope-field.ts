@@ -1,6 +1,7 @@
 import { isFieldGroupValueShared } from '@documenso/lib/constants/field-groups';
 import { isBase64Image } from '@documenso/lib/constants/signatures';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
+import { assertRecipientTokenAccess } from '@documenso/lib/server-only/document/assert-recipient-token-access';
 import { validateFieldAuth } from '@documenso/lib/server-only/document/validate-field-auth';
 import { lockFieldForSigning } from '@documenso/lib/server-only/field/lock-field-for-signing';
 import { assertSenderNotDisabled } from '@documenso/lib/server-only/user/assert-user-not-disabled';
@@ -15,6 +16,7 @@ import {
 } from '@documenso/lib/utils/envelope-signing';
 import { getRecipientFieldsWhereInput } from '@documenso/lib/utils/recipient-queries';
 import { assertRecipientNotExpired } from '@documenso/lib/utils/recipients';
+import { redactAuditFieldValue } from '@documenso/lib/utils/redact-audit-field';
 import { prisma } from '@documenso/prisma';
 import { DocumentStatus, type Field, FieldType, type Recipient, RecipientRole, SigningStatus } from '@prisma/client';
 import { match } from 'ts-pattern';
@@ -38,6 +40,12 @@ export const signEnvelopeFieldRoute = procedure
       input: {
         fieldId,
       },
+    });
+
+    await assertRecipientTokenAccess({
+      token,
+      cookieHeader: ctx.req.headers.get('cookie'),
+      userId: user?.id,
     });
 
     const recipient = await prisma.recipient.findFirst({
@@ -324,18 +332,27 @@ export const signEnvelopeFieldRoute = procedure
               recipientRole: lockedRecipient.role,
               fieldId: insertedField.secondaryId,
               field: match(insertedField.type)
-                .with(FieldType.SIGNATURE, FieldType.FREE_SIGNATURE, (type) => ({
-                  type,
-                  data: signatureImageAsBase64 || typedSignature || '',
-                }))
-                .with(FieldType.DATE, FieldType.EMAIL, FieldType.NAME, FieldType.TEXT, FieldType.INITIALS, (type) => ({
-                  type,
-                  data: insertedField.customText,
-                }))
-                .with(FieldType.NUMBER, FieldType.RADIO, FieldType.CHECKBOX, FieldType.DROPDOWN, (type) => ({
-                  type,
-                  data: insertedField.customText,
-                }))
+                .with(FieldType.SIGNATURE, FieldType.FREE_SIGNATURE, (type) =>
+                  redactAuditFieldValue({
+                    fieldId: insertedField.secondaryId,
+                    fieldType: type,
+                    value: signatureImageAsBase64 || typedSignature || '',
+                  }),
+                )
+                .with(FieldType.DATE, FieldType.EMAIL, FieldType.NAME, FieldType.TEXT, FieldType.INITIALS, (type) =>
+                  redactAuditFieldValue({
+                    fieldId: insertedField.secondaryId,
+                    fieldType: type,
+                    value: insertedField.customText,
+                  }),
+                )
+                .with(FieldType.NUMBER, FieldType.RADIO, FieldType.CHECKBOX, FieldType.DROPDOWN, (type) =>
+                  redactAuditFieldValue({
+                    fieldId: insertedField.secondaryId,
+                    fieldType: type,
+                    value: insertedField.customText,
+                  }),
+                )
                 .exhaustive(),
               fieldSecurity: derivedRecipientActionAuth
                 ? {

@@ -34,6 +34,7 @@ import { deletedServiceAccountEmail } from '@documenso/lib/server-only/user/serv
 import { legacyServiceAccountEmail } from '@documenso/lib/server-only/user/service-accounts/legacy-service-account';
 import { updatePassword } from '@documenso/lib/server-only/user/update-password';
 import { verifyEmail } from '@documenso/lib/server-only/user/verify-email';
+import { createUserSecurityAuditLogData } from '@documenso/lib/utils/user-security-audit-logs';
 import { prisma } from '@documenso/prisma';
 import { sValidator } from '@hono/standard-validator';
 import { compare } from '@node-rs/bcrypt';
@@ -121,12 +122,12 @@ export const emailPasswordRoute = new Hono<HonoAuthContext>()
 
     if (!isPasswordsSame) {
       await prisma.userSecurityAuditLog.create({
-        data: {
+        data: createUserSecurityAuditLogData({
           userId: user.id,
           ipAddress: requestMetadata.ipAddress,
           userAgent: requestMetadata.userAgent,
           type: UserSecurityAuditLogType.SIGN_IN_FAIL,
-        },
+        }),
       });
 
       throw new AppError(AuthenticationErrorCode.InvalidCredentials, {
@@ -145,12 +146,12 @@ export const emailPasswordRoute = new Hono<HonoAuthContext>()
 
       if (!isValid) {
         await prisma.userSecurityAuditLog.create({
-          data: {
+          data: createUserSecurityAuditLogData({
             userId: user.id,
             ipAddress: requestMetadata.ipAddress,
             userAgent: requestMetadata.userAgent,
             type: UserSecurityAuditLogType.SIGN_IN_2FA_FAIL,
-          },
+          }),
         });
 
         throw new AppError(AuthenticationErrorCode.InvalidTwoFactorCode);

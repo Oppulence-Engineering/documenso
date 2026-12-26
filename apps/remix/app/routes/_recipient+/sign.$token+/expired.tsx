@@ -3,14 +3,20 @@ import { useOptionalSession } from '@documenso/lib/client-only/providers/session
 import { loadRecipientBrandingByTeamId } from '@documenso/lib/server-only/branding/load-recipient-branding';
 import { getDocumentAndSenderByToken } from '@documenso/lib/server-only/document/get-document-by-token';
 import { isRecipientAuthorized } from '@documenso/lib/server-only/document/is-recipient-authorized';
+import { verifyRecipientOtpSessionCookie } from '@documenso/lib/server-only/document/recipient-access-otp-session';
 import { getRecipientByToken } from '@documenso/lib/server-only/recipient/get-recipient-by-token';
+import { DocumentAccessAuth } from '@documenso/lib/types/document-auth';
+import { extractDocumentAuthMethods } from '@documenso/lib/utils/document-auth';
+import { isRecipientExpired } from '@documenso/lib/utils/recipients';
 import { Badge } from '@documenso/ui/primitives/badge';
 import { Button } from '@documenso/ui/primitives/button';
 import { Trans } from '@lingui/react/macro';
+import { DocumentStatus, SigningStatus } from '@prisma/client';
 import { TimerOffIcon } from 'lucide-react';
 import { Link } from 'react-router';
 
 import { DocumentSigningAuthPageView } from '~/components/general/document-signing/document-signing-auth-page';
+import { DocumentSigningOtpGate } from '~/components/general/document-signing/document-signing-otp-gate';
 import { RecipientBranding } from '~/components/general/recipient-branding';
 import { useCspNonce } from '~/utils/nonce';
 import { truncateTitle } from '~/utils/truncate-title';
@@ -45,11 +51,23 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     throw new Response('Not Found', { status: 404 });
   }
 
+  const hasVerifiedAccess2FASession = verifyRecipientOtpSessionCookie({
+    cookieHeader: request.headers.get('cookie'),
+    envelopeId: document.envelopeId,
+    recipientId: recipient.id,
+  });
+
+  const { derivedRecipientAccessAuth } = extractDocumentAuthMethods({
+    documentAuth: document.authOptions,
+    recipientAuth: recipient.authOptions,
+  });
+
   const isDocumentAccessValid = await isRecipientAuthorized({
     type: 'ACCESS',
     documentAuthOptions: document.authOptions,
     recipient,
     userId: user?.id,
+    hasVerifiedAccess2FASession,
   });
 
   const recipientEmail = recipient.email;
@@ -60,14 +78,37 @@ export async function loader({ params, request }: Route.LoaderArgs) {
       recipientEmail,
       title,
       branding,
-    };
+    } as const;
   }
+
+  const requiresAccount = derivedRecipientAccessAuth.includes(DocumentAccessAuth.ACCOUNT);
+  const isAccountValid =
+    !requiresAccount || (Boolean(user) && user?.email.toLowerCase() === recipient.email.toLowerCase());
+  const requiresAccess2FA =
+    isAccountValid &&
+    !hasVerifiedAccess2FASession &&
+    derivedRecipientAccessAuth.some(
+      (method) =>
+        method === DocumentAccessAuth.TWO_FACTOR_AUTH || method === DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH,
+    );
+
+  const isTerminalRecipient =
+    document.status !== DocumentStatus.PENDING ||
+    recipient.signingStatus !== SigningStatus.NOT_SIGNED ||
+    isRecipientExpired(recipient);
 
   return {
     isDocumentAccessValid: false,
+    requiresAccess2FA,
+    requiredAccessAuth: isTerminalRecipient
+      ? derivedRecipientAccessAuth.map((method) =>
+          method === DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH ? DocumentAccessAuth.TWO_FACTOR_AUTH : method,
+        )
+      : derivedRecipientAccessAuth,
+    token,
     recipientEmail,
     branding,
-  };
+  } as const;
 }
 
 export default function ExpiredSigningPage({ loaderData }: Route.ComponentProps) {
@@ -75,16 +116,24 @@ export default function ExpiredSigningPage({ loaderData }: Route.ComponentProps)
   const user = sessionData?.user;
   const cspNonce = useCspNonce();
 
-  const { isDocumentAccessValid, recipientEmail, title, branding } = loaderData;
-
-  if (!isDocumentAccessValid) {
+  if (!loaderData.isDocumentAccessValid) {
     return (
       <>
-        <RecipientBranding branding={branding} cspNonce={cspNonce} />
-        <DocumentSigningAuthPageView email={recipientEmail} />
+        <RecipientBranding branding={loaderData.branding} cspNonce={cspNonce} />
+        {loaderData.requiresAccess2FA ? (
+          <DocumentSigningOtpGate
+            token={loaderData.token}
+            email={loaderData.recipientEmail}
+            requiredAccessAuth={loaderData.requiredAccessAuth}
+          />
+        ) : (
+          <DocumentSigningAuthPageView email={loaderData.recipientEmail} />
+        )}
       </>
     );
   }
+
+  const { title, branding } = loaderData;
 
   return (
     <>

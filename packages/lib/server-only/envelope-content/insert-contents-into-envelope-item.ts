@@ -75,6 +75,11 @@ export const renderContentsIntoEnvelopeItem = async ({
     },
     include: {
       documentData: true,
+      envelope: {
+        select: {
+          teamId: true,
+        },
+      },
     },
   });
 
@@ -98,7 +103,12 @@ export const renderContentsIntoEnvelopeItem = async ({
       type: 'application/pdf',
       arrayBuffer: async () => Promise.resolve(renderedPdf),
     },
-    envelopeItem.documentData.initialData,
+    {
+      initialData: envelopeItem.documentData.initialData,
+      tenant: {
+        teamId: envelopeItem.envelope.teamId,
+      },
+    },
   );
 
   return {

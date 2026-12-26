@@ -1,15 +1,32 @@
 import { getOptionalNonEmbedSession } from '@documenso/auth/server/lib/session/embed-session-restrictions';
+import { getOptionalSession } from '@documenso/auth/server/lib/utils/get-session';
 import { APP_DOCUMENT_UPLOAD_SIZE_LIMIT } from '@documenso/lib/constants/app';
-import { AppError } from '@documenso/lib/errors/app-error';
+import { shouldUseSecureCookies } from '@documenso/lib/constants/auth';
+import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
+import { validateTwoFactorTokenFromEmail } from '@documenso/lib/server-only/2fa/email/validate-2fa-token-from-email';
+import { assertRecipientAccess2FA } from '@documenso/lib/server-only/document/assert-recipient-access-2fa';
+import {
+  buildRecipientOtpSetCookieHeader,
+  createRecipientOtpSessionCookieValue,
+} from '@documenso/lib/server-only/document/recipient-access-otp-session';
 import { verifyEmbeddingPresignToken } from '@documenso/lib/server-only/embedding-presign/verify-embedding-presign-token';
+import { assertRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limit-middleware';
+import { verifyAccess2FACodeRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limits';
+import { DOCUMENT_AUDIT_LOG_TYPE } from '@documenso/lib/types/document-audit-logs';
+import { DocumentAuth } from '@documenso/lib/types/document-auth';
 import { putNormalizedPdfFileServerSide } from '@documenso/lib/universal/upload/put-file.server';
+import { createDocumentAuditLogData } from '@documenso/lib/utils/document-audit-logs';
+import { extractDocumentAuthMethods } from '@documenso/lib/utils/document-auth';
+import { isRecipientExpired } from '@documenso/lib/utils/recipients';
 import { prisma } from '@documenso/prisma';
 import { sValidator } from '@hono/standard-validator';
-import type { Prisma } from '@prisma/client';
+import { DocumentStatus, type Prisma, SigningStatus } from '@prisma/client';
 import { Hono } from 'hono';
+import { z } from 'zod';
 
 import type { HonoEnv } from '../../router';
-import { checkEnvelopeFileAccess, handleEnvelopeItemFileRequest, resolveFileUploadUserId } from './files.helpers';
+import { assertTokenFileAccess } from './assert-token-file-access';
+import { checkEnvelopeFileAccess, handleEnvelopeItemFileRequest, resolveFileUploadAuth } from './files.helpers';
 import {
   ZGetEnvelopeItemFileDownloadRequestParamsSchema,
   ZGetEnvelopeItemFileRequestParamsSchema,
@@ -31,9 +48,9 @@ export const filesRoute = new Hono<HonoEnv>()
    */
   .post('/upload-pdf', sValidator('form', ZUploadPdfRequestSchema), async (c) => {
     try {
-      const userId = await resolveFileUploadUserId(c);
+      const uploadAuth = await resolveFileUploadAuth(c);
 
-      if (!userId) {
+      if (!uploadAuth) {
         return c.json({ error: 'Unauthorized' }, 401);
       }
 
@@ -52,7 +69,16 @@ export const filesRoute = new Hono<HonoEnv>()
         return c.json({ error: 'File too large' }, 400);
       }
 
-      const { documentData } = await putNormalizedPdfFileServerSide(file);
+      const { documentData } = await putNormalizedPdfFileServerSide(
+        file,
+        uploadAuth.teamId
+          ? {
+              tenant: {
+                teamId: uploadAuth.teamId,
+              },
+            }
+          : undefined,
+      );
 
       // Parsed so the response cannot drift from the shape `putPdfFile` reads
       // on the client, and so the file bytes are stripped rather than sent back.
@@ -73,6 +99,7 @@ export const filesRoute = new Hono<HonoEnv>()
       const session = await getOptionalNonEmbedSession(c);
 
       let userId = session.user?.id;
+      let scopedTeamId: number | undefined;
 
       if (token) {
         const presignToken = await verifyEmbeddingPresignToken({
@@ -80,6 +107,7 @@ export const filesRoute = new Hono<HonoEnv>()
         }).catch(() => undefined);
 
         userId = presignToken?.userId;
+        scopedTeamId = presignToken?.teamId;
       }
 
       if (!userId) {
@@ -117,6 +145,7 @@ export const filesRoute = new Hono<HonoEnv>()
         teamId: envelope.teamId,
         envelopeType: envelope.type,
         templateType: envelope.templateType,
+        scopedTeamId,
       });
 
       if (!hasAccess) {
@@ -238,11 +267,174 @@ export const filesRoute = new Hono<HonoEnv>()
       }
     },
   )
+  .post(
+    '/token/:token/verify-otp',
+    sValidator(
+      'param',
+      z.object({
+        token: z.string().min(1),
+      }),
+    ),
+    sValidator(
+      'json',
+      z.object({
+        code: z.string().min(1).max(32),
+        method: z.enum(['email', 'authenticator', 'external']).default('email'),
+      }),
+    ),
+    async (c) => {
+      const { token } = c.req.valid('param');
+      const { code, method } = c.req.valid('json');
+      const { requestMetadata } = c.get('context');
+
+      const recipient = await prisma.recipient.findFirst({
+        where: {
+          token,
+        },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          envelopeId: true,
+          authOptions: true,
+          signingStatus: true,
+          expiresAt: true,
+          envelope: {
+            select: {
+              id: true,
+              status: true,
+              authOptions: true,
+            },
+          },
+        },
+      });
+
+      if (!recipient) {
+        return c.json({ error: 'Not found' }, 404);
+      }
+
+      const session = await getOptionalSession(c);
+      const { derivedRecipientAccessAuth } = extractDocumentAuthMethods({
+        documentAuth: recipient.envelope.authOptions,
+        recipientAuth: recipient.authOptions,
+      });
+
+      const isTerminalExternal2FA =
+        derivedRecipientAccessAuth.includes(DocumentAuth.EXTERNAL_TWO_FACTOR_AUTH) &&
+        !derivedRecipientAccessAuth.includes(DocumentAuth.TWO_FACTOR_AUTH) &&
+        (recipient.envelope.status !== DocumentStatus.PENDING ||
+          recipient.signingStatus !== SigningStatus.NOT_SIGNED ||
+          isRecipientExpired(recipient));
+
+      try {
+        if (method === 'email' && isTerminalExternal2FA) {
+          assertRateLimit(
+            await verifyAccess2FACodeRateLimit.check({
+              ip: requestMetadata?.ipAddress ?? 'unknown',
+              identifier: String(recipient.id),
+            }),
+          );
+
+          const isValidEmailFallback = await validateTwoFactorTokenFromEmail({
+            envelopeId: recipient.envelope.id,
+            email: recipient.email,
+            code,
+            window: 20,
+          });
+
+          const auditLogData = {
+            recipientId: recipient.id,
+            recipientName: recipient.name,
+            recipientEmail: recipient.email,
+            method: 'email' as const,
+          };
+
+          if (!isValidEmailFallback) {
+            await prisma.documentAuditLog.create({
+              data: createDocumentAuditLogData({
+                type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_ACCESS_AUTH_2FA_FAILED,
+                envelopeId: recipient.envelope.id,
+                user: {
+                  email: recipient.email,
+                  name: recipient.name,
+                },
+                requestMetadata,
+                data: auditLogData,
+              }),
+            });
+
+            throw new AppError(AppErrorCode.TWO_FACTOR_AUTH_FAILED, {
+              message: 'Invalid 2FA authentication',
+            });
+          }
+
+          await prisma.documentAuditLog.create({
+            data: createDocumentAuditLogData({
+              type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_ACCESS_AUTH_2FA_VALIDATED,
+              envelopeId: recipient.envelope.id,
+              user: {
+                email: recipient.email,
+                name: recipient.name,
+              },
+              requestMetadata,
+              data: auditLogData,
+            }),
+          });
+        } else {
+          const accessAuthOptions =
+            method === 'external'
+              ? {
+                  type: DocumentAuth.EXTERNAL_TWO_FACTOR_AUTH,
+                  token: code,
+                }
+              : {
+                  type: DocumentAuth.TWO_FACTOR_AUTH,
+                  token: code,
+                  method,
+                };
+
+          await assertRecipientAccess2FA({
+            envelope: recipient.envelope,
+            recipient,
+            accessAuthOptions,
+            userId: session.isAuthenticated ? session.user.id : undefined,
+            requestMetadata,
+          });
+        }
+      } catch (error) {
+        if (error instanceof AppError) {
+          const { status, body } = AppError.toRestAPIError(error);
+          return c.json({ error: body.message, code: error.code }, status);
+        }
+
+        return c.json({ error: 'OTP verification failed' }, 403);
+      }
+
+      const cookieValue = createRecipientOtpSessionCookieValue({
+        envelopeId: recipient.envelopeId,
+        recipientId: recipient.id,
+        existingCookieHeader: c.req.header('cookie'),
+      });
+
+      const isSecure = shouldUseSecureCookies();
+
+      c.header('Set-Cookie', buildRecipientOtpSetCookieHeader(cookieValue, { isSecure }));
+      c.header('Cache-Control', 'private, no-store');
+
+      return c.json({ verified: true }, 200);
+    },
+  )
   .get(
     '/token/:token/envelopeItem/:envelopeItemId',
     sValidator('param', ZGetEnvelopeItemFileTokenRequestParamsSchema),
     async (c) => {
       const { token, envelopeItemId } = c.req.valid('param');
+
+      const accessCheck = await assertTokenFileAccess(c, token);
+
+      if (!accessCheck.allowed) {
+        return accessCheck.response;
+      }
 
       let envelopeWhereQuery: Prisma.EnvelopeItemWhereUniqueInput = {
         id: envelopeItemId,
@@ -280,7 +472,7 @@ export const filesRoute = new Hono<HonoEnv>()
         return c.json({ error: 'Document data not found' }, 404);
       }
 
-      return await handleEnvelopeItemFileRequest({
+      const response = await handleEnvelopeItemFileRequest({
         title: envelopeItem.title,
         status: envelopeItem.envelope.status,
         documentData: envelopeItem.documentData,
@@ -288,6 +480,12 @@ export const filesRoute = new Hono<HonoEnv>()
         isDownload: false,
         context: c,
       });
+
+      if (accessCheck.requiresAuth) {
+        response.headers.set('Cache-Control', 'private, no-store');
+      }
+
+      return response;
     },
   )
   .get(
@@ -296,6 +494,12 @@ export const filesRoute = new Hono<HonoEnv>()
     async (c) => {
       const { token, envelopeItemId, version } = c.req.valid('param');
 
+      const accessCheck = await assertTokenFileAccess(c, token);
+
+      if (!accessCheck.allowed) {
+        return accessCheck.response;
+      }
+
       let envelopeWhereQuery: Prisma.EnvelopeItemWhereUniqueInput = {
         id: envelopeItemId,
         envelope: {
@@ -332,7 +536,7 @@ export const filesRoute = new Hono<HonoEnv>()
         return c.json({ error: 'Document data not found' }, 404);
       }
 
-      return await handleEnvelopeItemFileRequest({
+      const response = await handleEnvelopeItemFileRequest({
         title: envelopeItem.title,
         status: envelopeItem.envelope.status,
         documentData: envelopeItem.documentData,
@@ -340,6 +544,12 @@ export const filesRoute = new Hono<HonoEnv>()
         isDownload: true,
         context: c,
       });
+
+      if (accessCheck.requiresAuth) {
+        response.headers.set('Cache-Control', 'private, no-store');
+      }
+
+      return response;
     },
   );
 

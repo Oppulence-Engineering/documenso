@@ -3,6 +3,7 @@ import { DEFAULT_DOCUMENT_TIME_ZONE } from '@documenso/lib/constants/time-zones'
 import { DOCUMENT_AUDIT_LOG_TYPE, RECIPIENT_DIFF_TYPE } from '@documenso/lib/types/document-audit-logs';
 import type { RequestMetadata } from '@documenso/lib/universal/extract-request-metadata';
 import { createDocumentAuditLogData } from '@documenso/lib/utils/document-audit-logs';
+import { redactAuditFieldValue } from '@documenso/lib/utils/redact-audit-field';
 import { assertRecipientFieldsComplete } from '@documenso/lib/utils/signing-items';
 import { prisma } from '@documenso/prisma';
 import {
@@ -17,7 +18,7 @@ import { DateTime } from 'luxon';
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
 import { jobs } from '../../jobs/client';
-import type { TRecipientAccessAuth } from '../../types/document-auth';
+import { DocumentAccessAuth, type TRecipientAccessAuth } from '../../types/document-auth';
 import { isTspEnvelope } from '../../types/signature-level';
 import { mapEnvelopeToWebhookDocumentPayload, ZWebhookDocumentSchema } from '../../types/webhook-payload';
 import { extractDocumentAuthMethods } from '../../utils/document-auth';
@@ -31,12 +32,14 @@ import { assertSenderNotDisabled } from '../user/assert-user-not-disabled';
 import { triggerWebhook } from '../webhooks/trigger/trigger-webhook';
 import { assertRecipientAccess2FA } from './assert-recipient-access-2fa';
 import { assertRecipientCanComplete } from './assert-recipient-can-complete';
+import { isRecipientAuthorized } from './is-recipient-authorized';
 
 export type CompleteDocumentWithTokenOptions = {
   token: string;
   id: EnvelopeIdOptions;
   userId?: number;
   accessAuthOptions?: TRecipientAccessAuth;
+  hasVerifiedAccess2FASession?: boolean;
   requestMetadata?: RequestMetadata;
   nextSigner?: {
     email: string;
@@ -57,6 +60,7 @@ export const completeDocumentWithToken = async ({
   id,
   userId,
   accessAuthOptions,
+  hasVerifiedAccess2FASession,
   requestMetadata,
   nextSigner: dictatedNextSigner,
   recipientOverride,
@@ -118,7 +122,36 @@ export const completeDocumentWithToken = async ({
     }
   }
 
-  await assertRecipientAccess2FA({ envelope, recipient, accessAuthOptions, userId, requestMetadata });
+  const { derivedRecipientAccessAuth } = extractDocumentAuthMethods({
+    documentAuth: envelope.authOptions,
+    recipientAuth: recipient.authOptions,
+  });
+
+  if (derivedRecipientAccessAuth.includes(DocumentAccessAuth.ACCOUNT)) {
+    const isAccountAuthorized = await isRecipientAuthorized({
+      type: 'ACCESS',
+      documentAuthOptions: envelope.authOptions,
+      recipient,
+      userId,
+      hasVerifiedAccess2FASession: true,
+    });
+
+    if (!isAccountAuthorized) {
+      throw new AppError(AppErrorCode.UNAUTHORIZED, {
+        message: 'Account authentication required',
+        statusCode: 403,
+      });
+    }
+  }
+
+  await assertRecipientAccess2FA({
+    envelope,
+    recipient,
+    accessAuthOptions,
+    hasVerifiedAccess2FASession,
+    userId,
+    requestMetadata,
+  });
 
   // Signing a field takes the same lock, so no field can change between the checks below and
   // the recipient being marked as signed.
@@ -219,10 +252,11 @@ export const completeDocumentWithToken = async ({
               recipientName: recipientName,
               recipientRole: lockedRecipient.role,
               fieldId: field.secondaryId,
-              field: {
-                type: FieldType.DATE,
-                data: formattedDate,
-              },
+              field: redactAuditFieldValue({
+                fieldId: field.secondaryId,
+                fieldType: FieldType.DATE,
+                value: formattedDate,
+              }),
             },
           }),
         ),

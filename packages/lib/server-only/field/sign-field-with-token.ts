@@ -13,6 +13,7 @@ import { createDocumentAuditLogData } from '../../utils/document-audit-logs';
 import { assertLegacyFieldValueAllowed } from '../../utils/legacy-field-signing';
 import { getRecipientFieldsWhereInput } from '../../utils/recipient-queries';
 import { assertRecipientNotExpired } from '../../utils/recipients';
+import { redactAuditFieldValue } from '../../utils/redact-audit-field';
 import { validateFieldAuth } from '../document/validate-field-auth';
 import { assertSenderNotDisabled } from '../user/assert-user-not-disabled';
 import { lockFieldForSigning } from './lock-field-for-signing';
@@ -225,18 +226,27 @@ export const signFieldWithToken = async ({
           recipientRole: recipient.role,
           fieldId: updatedField.secondaryId,
           field: match(updatedField.type)
-            .with(FieldType.SIGNATURE, FieldType.FREE_SIGNATURE, (type) => ({
-              type,
-              data: signatureImageAsBase64 || typedSignature || '',
-            }))
-            .with(FieldType.DATE, FieldType.EMAIL, FieldType.NAME, FieldType.TEXT, FieldType.INITIALS, (type) => ({
-              type,
-              data: updatedField.customText,
-            }))
-            .with(FieldType.NUMBER, FieldType.RADIO, FieldType.CHECKBOX, FieldType.DROPDOWN, (type) => ({
-              type,
-              data: updatedField.customText,
-            }))
+            .with(FieldType.SIGNATURE, FieldType.FREE_SIGNATURE, (type) =>
+              redactAuditFieldValue({
+                fieldId: updatedField.secondaryId,
+                fieldType: type,
+                value: signatureImageAsBase64 || typedSignature || '',
+              }),
+            )
+            .with(FieldType.DATE, FieldType.EMAIL, FieldType.NAME, FieldType.TEXT, FieldType.INITIALS, (type) =>
+              redactAuditFieldValue({
+                fieldId: updatedField.secondaryId,
+                fieldType: type,
+                value: updatedField.customText,
+              }),
+            )
+            .with(FieldType.NUMBER, FieldType.RADIO, FieldType.CHECKBOX, FieldType.DROPDOWN, (type) =>
+              redactAuditFieldValue({
+                fieldId: updatedField.secondaryId,
+                fieldType: type,
+                value: updatedField.customText,
+              }),
+            )
             .exhaustive(),
           fieldSecurity: derivedRecipientActionAuth
             ? {

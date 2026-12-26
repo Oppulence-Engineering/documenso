@@ -7,6 +7,7 @@ import type { TrpcApiLog } from '@documenso/lib/types/api-logs';
 import type { ApiRequestMetadata } from '@documenso/lib/universal/extract-request-metadata';
 import { alphaid } from '@documenso/lib/universal/id';
 import { isAdmin } from '@documenso/lib/utils/is-admin';
+import type { Session } from '@prisma/client';
 import { TRPCError } from '@trpc/server';
 
 import type { TrpcContext } from './context';
@@ -89,7 +90,7 @@ const buildApiTokenContext = async ({
       ...ctx,
       logger,
       user,
-      session: null,
+      session: null as Session | null,
       scope,
       // -1 matches the sentinel the session branch uses for "no team".
       teamId: scope.teamId ?? -1,

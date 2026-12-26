@@ -11,6 +11,8 @@ import { Spinner } from '@documenso/ui/primitives/spinner';
 import { useLayoutEffect, useState } from 'react';
 import { Outlet, redirect, useLoaderData } from 'react-router';
 
+import { getEmbedAllowedOriginsForTeamId } from '~/../server/embed-csp';
+import { AppFooter } from '~/components/general/app-footer';
 import { injectCss } from '~/utils/css-vars';
 import { getEmbedAuthoringErrorPath } from '~/utils/embed-authoring-error';
 
@@ -31,9 +33,12 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
     throw redirect(getEmbedAuthoringErrorPath('v1', 'invalid-token'));
   }
 
-  const organisationClaim = await getOrganisationClaimByTeamId({
-    teamId: result.teamId,
-  });
+  const [organisationClaim, embedAllowedOrigins] = await Promise.all([
+    getOrganisationClaimByTeamId({
+      teamId: result.teamId,
+    }),
+    getEmbedAllowedOriginsForTeamId(result.teamId),
+  ]);
 
   const allowEmbedAuthoringWhiteLabel = organisationClaim.flags.embedAuthoringWhiteLabel ?? false;
 
@@ -74,11 +79,12 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
   return {
     token,
     allowEmbedAuthoringWhiteLabel,
+    embedAllowedOrigins,
   };
 };
 
 export default function AuthoringLayout() {
-  const { token, allowEmbedAuthoringWhiteLabel } = useLoaderData<typeof loader>();
+  const { token, allowEmbedAuthoringWhiteLabel, embedAllowedOrigins } = useLoaderData<typeof loader>();
 
   const [hasFinishedInit, setHasFinishedInit] = useState(false);
 
@@ -129,7 +135,8 @@ export default function AuthoringLayout() {
 
   return (
     <TrpcProvider headers={{ authorization: `Bearer ${token}` }}>
-      <Outlet />
+      <Outlet context={{ embedAllowedOrigins }} />
+      <AppFooter />
     </TrpcProvider>
   );
 }

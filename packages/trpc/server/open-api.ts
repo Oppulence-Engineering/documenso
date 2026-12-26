@@ -5,9 +5,9 @@ import { appRouter } from './router';
 
 export const openApiDocument = {
   ...generateOpenApiDocument(appRouter, {
-    title: 'Hill Sign API',
+    title: 'Oppulence Sign API',
     description: [
-      'Welcome to the Hill Sign API.',
+      'Welcome to the Oppulence Sign API.',
       '',
       'This API provides access to our system, which you can use to integrate applications, automate workflows, or build custom tools.',
       '',

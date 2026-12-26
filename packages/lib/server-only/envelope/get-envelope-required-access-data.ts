@@ -1,9 +1,18 @@
 import { prisma } from '@documenso/prisma';
-import { DocumentStatus, EnvelopeType } from '@prisma/client';
+import { DocumentStatus, EnvelopeType, SigningStatus } from '@prisma/client';
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
+import { DocumentAccessAuth } from '../../types/document-auth';
+import { extractDocumentAuthMethods } from '../../utils/document-auth';
+import { isRecipientExpired } from '../../utils/recipients';
 
-export const getEnvelopeRequiredAccessData = async ({ token }: { token: string }) => {
+export const getEnvelopeRequiredAccessData = async ({
+  token,
+  hasVerifiedAccess2FASession = false,
+}: {
+  token: string;
+  hasVerifiedAccess2FASession?: boolean;
+}) => {
   const envelope = await prisma.envelope.findFirst({
     where: {
       type: EnvelopeType.DOCUMENT,
@@ -48,8 +57,36 @@ export const getEnvelopeRequiredAccessData = async ({ token }: { token: string }
     },
   });
 
+  const { derivedRecipientAccessAuth } = extractDocumentAuthMethods({
+    documentAuth: envelope.authOptions,
+    recipientAuth: recipient.authOptions,
+  });
+
+  // External 2FA webhooks only issue codes for active pending recipients.
+  // For terminal recipients (signed/rejected/expired/completed), fall back to email OTP
+  // so recipients are not permanently locked out after their 30m OTP cookie expires.
+  const isTerminalRecipient =
+    envelope.status !== DocumentStatus.PENDING ||
+    recipient.signingStatus !== SigningStatus.NOT_SIGNED ||
+    isRecipientExpired(recipient);
+
+  const effectiveAccessAuth = isTerminalRecipient
+    ? derivedRecipientAccessAuth.map((method) =>
+        method === DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH ? DocumentAccessAuth.TWO_FACTOR_AUTH : method,
+      )
+    : derivedRecipientAccessAuth;
+
+  const requiresAccess2FA =
+    !hasVerifiedAccess2FASession &&
+    effectiveAccessAuth.some(
+      (method) =>
+        method === DocumentAccessAuth.TWO_FACTOR_AUTH || method === DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH,
+    );
+
   return {
     recipientEmail: recipient.email,
     recipientHasAccount: Boolean(recipientUserAccount),
+    requiresAccess2FA,
+    derivedRecipientAccessAuth: effectiveAccessAuth,
   } as const;
 };

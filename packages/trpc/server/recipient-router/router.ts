@@ -1,5 +1,12 @@
+import { shouldUseSecureCookies } from '@documenso/lib/constants/auth';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
+import { assertRecipientTokenAccess } from '@documenso/lib/server-only/document/assert-recipient-token-access';
 import { completeDocumentWithToken } from '@documenso/lib/server-only/document/complete-document-with-token';
+import {
+  buildRecipientOtpSetCookieHeader,
+  createRecipientOtpSessionCookieValue,
+  verifyRecipientOtpSessionCookie,
+} from '@documenso/lib/server-only/document/recipient-access-otp-session';
 import { rejectDocumentWithToken } from '@documenso/lib/server-only/document/reject-document-with-token';
 import { createEnvelopeRecipients } from '@documenso/lib/server-only/recipient/create-envelope-recipients';
 import { deleteEnvelopeRecipient } from '@documenso/lib/server-only/recipient/delete-envelope-recipient';
@@ -635,6 +642,15 @@ export const recipientRouter = router({
           });
         }
 
+        const matchingRecipient = envelope.recipients[0];
+        const hasVerifiedAccess2FASession = matchingRecipient
+          ? verifyRecipientOtpSessionCookie({
+              cookieHeader: ctx.req.headers.get('cookie'),
+              envelopeId: envelope.id,
+              recipientId: matchingRecipient.id,
+            })
+          : false;
+
         await completeDocumentWithToken({
           token,
           id: {
@@ -642,11 +658,23 @@ export const recipientRouter = router({
             id: documentId,
           },
           accessAuthOptions,
+          hasVerifiedAccess2FASession,
           nextSigner,
           recipientOverride,
           userId: ctx.user?.id,
           requestMetadata: ctx.metadata.requestMetadata,
         });
+
+        if (matchingRecipient && accessAuthOptions && ctx.resHeaders) {
+          const refreshedCookie = createRecipientOtpSessionCookieValue({
+            envelopeId: envelope.id,
+            recipientId: matchingRecipient.id,
+            existingCookieHeader: ctx.req.headers.get('cookie'),
+          });
+          const isSecure = shouldUseSecureCookies();
+
+          ctx.resHeaders.append('Set-Cookie', buildRecipientOtpSetCookieHeader(refreshedCookie, { isSecure }));
+        }
 
         return { status: 'SIGNED' as const };
       } catch (err) {
@@ -685,6 +713,12 @@ export const recipientRouter = router({
       input: {
         documentId,
       },
+    });
+
+    await assertRecipientTokenAccess({
+      token,
+      cookieHeader: ctx.req.headers.get('cookie'),
+      userId: ctx.user?.id,
     });
 
     return await rejectDocumentWithToken({

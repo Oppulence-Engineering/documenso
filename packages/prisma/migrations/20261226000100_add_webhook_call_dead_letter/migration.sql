@@ -1,0 +1,2 @@
+-- AlterEnum
+ALTER TYPE "WebhookCallStatus" ADD VALUE IF NOT EXISTS 'DEAD_LETTER';

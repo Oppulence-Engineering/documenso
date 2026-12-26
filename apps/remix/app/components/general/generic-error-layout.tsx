@@ -8,6 +8,8 @@ import { motion } from 'framer-motion';
 import { ChevronLeft } from 'lucide-react';
 import { Link, useNavigate } from 'react-router';
 
+import { AppFooter } from './app-footer';
+
 type ErrorCodeMap = Record<
   number,
   { subHeading: MessageDescriptor; heading: MessageDescriptor; message: MessageDescriptor }
@@ -58,7 +60,7 @@ export const GenericErrorLayout = ({
   const { subHeading, heading, message } = errorCodeMap[errorCode || 500] ?? defaultErrorCodeMap[500];
 
   return (
-    <div className="fixed inset-0 z-0 flex h-screen w-screen items-center justify-center">
+    <div className="fixed inset-0 z-0 flex h-screen w-screen flex-col items-center justify-center">
       <div className="absolute -inset-24 -z-10">
         <motion.div
           className="flex h-full w-full items-center justify-center"
@@ -113,6 +115,8 @@ export const GenericErrorLayout = ({
           </div>
         </div>
       </div>
+
+      <AppFooter />
     </div>
   );
 };
