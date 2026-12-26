@@ -10,7 +10,7 @@ import { DOCUMENT_AUDIT_LOG_TYPE } from '../../types/document-audit-logs';
 import type { TRecipientActionAuth } from '../../types/document-auth';
 import type { RequestMetadata } from '../../universal/extract-request-metadata';
 import { createDocumentAuditLogData } from '../../utils/document-audit-logs';
-import { assertLegacyFieldValueAllowed } from '../../utils/legacy-field-signing';
+import { assertLegacyFieldValueAllowed, normalizeLegacyFieldValue } from '../../utils/legacy-field-signing';
 import { getRecipientFieldsWhereInput } from '../../utils/recipient-queries';
 import { assertRecipientNotExpired } from '../../utils/recipients';
 import { redactAuditFieldValue } from '../../utils/redact-audit-field';
@@ -151,7 +151,7 @@ export const signFieldWithToken = async ({
 
   const isSignatureField = field.type === FieldType.SIGNATURE || field.type === FieldType.FREE_SIGNATURE;
 
-  let customText = !isSignatureField ? value : undefined;
+  let customText = !isSignatureField ? normalizeLegacyFieldValue(field, value) : undefined;
 
   const signatureImageAsBase64 = isSignatureField && isBase64 ? value : undefined;
   const typedSignature = isSignatureField && !isBase64 ? value : undefined;

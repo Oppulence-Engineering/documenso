@@ -45,7 +45,10 @@ import {
 } from '../../types/field-meta';
 import { ZSignatureLevelSchema } from '../../types/signature-level';
 import { mapEnvelopeToWebhookDocumentPayload, ZWebhookDocumentSchema } from '../../types/webhook-payload';
+import { validateConditionalRuleGraph } from '../../universal/conditional-fields';
 import type { ApiRequestMetadata } from '../../universal/extract-request-metadata';
+import { extractFormulaConfigFromMeta, validateFormulaFieldGraph } from '../../universal/formula-ast';
+import { validateTypedFieldValue } from '../../universal/typed-fields';
 import { getFileServerSide } from '../../universal/upload/get-file.server';
 import { putFileServerSide, putNormalizedPdfFileServerSide } from '../../universal/upload/put-file.server';
 import { extractDerivedDocumentMeta } from '../../utils/document';
@@ -64,6 +67,7 @@ import { assertOrgEncryptionKeyNotRevoked } from '../crypto/cmek-envelope';
 import { encryptExistingEnvelopeDocumentDataIfCmekEnabled } from '../crypto/encrypt-existing-envelope-data';
 import { getEnvelopeWhereInput } from '../envelope/get-envelope-by-id';
 import { incrementDocumentId } from '../envelope/increment-id';
+import { assertFieldMetaValid } from '../field/validate-field-meta';
 import { insertFormValuesInPdf } from '../pdf/insert-form-values-in-pdf';
 import { assertOrganisationRatesAndLimits } from '../rate-limit/assert-organisation-rates-and-limits';
 import { assignOmittedRecipientSigningOrders } from '../recipient/assign-omitted-recipient-signing-orders';
@@ -167,6 +171,13 @@ const getUpdatedFieldMeta = (field: Field, prefillField?: TFieldMetaPrefillField
     });
   }
 
+  if (extractFormulaConfigFromMeta(field.fieldMeta)) {
+    throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+      message: 'Formula fields are computed server-side and cannot be prefilled',
+      statusCode: 422,
+    });
+  }
+
   // We've already validated that the field types match at a higher level
   // Start with the existing field meta or an empty object
   const existingMeta = field.fieldMeta || {};
@@ -174,37 +185,106 @@ const getUpdatedFieldMeta = (field: Field, prefillField?: TFieldMetaPrefillField
 
   // Apply type-specific updates based on the prefill field type using ts-pattern
   return match(prefillField)
-    .with({ type: 'text' }, (field) => {
-      if (typeof field.value !== 'string') {
+    .with({ type: 'text' }, (prefill) => {
+      if (typeof prefill.value !== 'string') {
         throw new AppError(AppErrorCode.INVALID_BODY, {
-          message: `Invalid value for TEXT field ${field.id}: expected string, got ${typeof field.value}`,
+          message: `Invalid value for TEXT field ${prefill.id}: expected string, got ${typeof prefill.value}`,
         });
+      }
+
+      const existingTextMeta =
+        existingMeta && typeof existingMeta === 'object' ? (existingMeta as Partial<TTextFieldMeta>) : {};
+
+      if (existingTextMeta.lineItemTable) {
+        throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+          message: 'Line item table fields cannot be prefilled as raw text',
+          statusCode: 422,
+        });
+      }
+
+      let normalizedText = prefill.value;
+
+      if (existingTextMeta.typedFormat && prefill.value.length > 0 && prefill.value.trim().length === 0) {
+        throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+          message: 'Value cannot be whitespace only',
+          statusCode: 422,
+        });
+      }
+
+      if (existingTextMeta.typedFormat && prefill.value.trim().length > 0) {
+        const typedResult = validateTypedFieldValue(prefill.value, existingTextMeta.typedFormat);
+
+        if (!typedResult.valid) {
+          throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+            message: typedResult.errors.join('. '),
+            statusCode: 422,
+          });
+        }
+
+        normalizedText = typedResult.normalizedValue;
       }
 
       const meta: TTextFieldMeta = {
         ...existingMeta,
         type: 'text',
-        label: field.label ?? existingBaseMeta?.label,
-        placeholder: field.placeholder ?? existingBaseMeta?.placeholder,
-        text: field.value,
+        label: prefill.label ?? existingBaseMeta?.label,
+        placeholder: prefill.placeholder ?? existingBaseMeta?.placeholder,
+        text: normalizedText,
       };
+
+      assertFieldMetaValid({
+        type: field.type,
+        fieldMeta: meta,
+        groupId: field.groupId,
+      });
 
       return meta;
     })
-    .with({ type: 'number' }, (field) => {
-      if (typeof field.value !== 'string') {
+    .with({ type: 'number' }, (prefill) => {
+      if (typeof prefill.value !== 'string') {
         throw new AppError(AppErrorCode.INVALID_BODY, {
-          message: `Invalid value for NUMBER field ${field.id}: expected string, got ${typeof field.value}`,
+          message: `Invalid value for NUMBER field ${prefill.id}: expected string, got ${typeof prefill.value}`,
         });
+      }
+
+      const existingNumberMeta =
+        existingMeta && typeof existingMeta === 'object' ? (existingMeta as Partial<TNumberFieldMeta>) : {};
+
+      let normalizedValue = prefill.value;
+
+      if (existingNumberMeta.typedFormat && prefill.value.length > 0 && prefill.value.trim().length === 0) {
+        throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+          message: 'Value cannot be whitespace only',
+          statusCode: 422,
+        });
+      }
+
+      if (existingNumberMeta.typedFormat && prefill.value.trim().length > 0) {
+        const typedResult = validateTypedFieldValue(prefill.value, existingNumberMeta.typedFormat);
+
+        if (!typedResult.valid) {
+          throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+            message: typedResult.errors.join('. '),
+            statusCode: 422,
+          });
+        }
+
+        normalizedValue = typedResult.normalizedValue;
       }
 
       const meta: TNumberFieldMeta = {
         ...existingMeta,
         type: 'number',
-        label: field.label ?? existingBaseMeta?.label,
-        placeholder: field.placeholder ?? existingBaseMeta?.placeholder,
-        value: field.value,
+        label: prefill.label ?? existingBaseMeta?.label,
+        placeholder: prefill.placeholder ?? existingBaseMeta?.placeholder,
+        value: normalizedValue,
       };
+
+      assertFieldMetaValid({
+        type: field.type,
+        fieldMeta: meta,
+        groupId: field.groupId,
+      });
 
       return meta;
     })
@@ -914,6 +994,8 @@ export const createDocumentFromTemplate = async ({
     });
 
     assertFieldGroupsValid(fieldsToCreate);
+    validateFormulaFieldGraph(fieldsToCreate);
+    validateConditionalRuleGraph(fieldsToCreate);
 
     await tx.field.createMany({
       data: fieldsToCreate.map((field) => ({

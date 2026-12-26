@@ -3,6 +3,7 @@ import { FieldType } from '@prisma/client';
 import type Konva from 'konva';
 import { match } from 'ts-pattern';
 
+import type { LineItemTableSummaryLabels } from '../line-item-table';
 import type { FieldCanvasStyleCache } from './field-canvas-style';
 import { resolveFieldCanvasStyle } from './field-canvas-style';
 import type { FieldRenderMode, FieldToRender } from './field-renderer';
@@ -21,6 +22,7 @@ type RenderFieldOptions = {
   color?: TRecipientColor;
 
   translations: Record<FieldType, string> | null;
+  lineItemSummaryLabels?: LineItemTableSummaryLabels;
 
   mode: FieldRenderMode;
 
@@ -32,6 +34,7 @@ type RenderFieldOptions = {
 export const renderField = ({
   field,
   translations,
+  lineItemSummaryLabels,
   pageLayer,
   pageWidth,
   pageHeight,
@@ -46,6 +49,7 @@ export const renderField = ({
     pageWidth,
     pageHeight,
     translations,
+    lineItemSummaryLabels,
     mode,
     color,
     editable,

@@ -1,6 +1,7 @@
 import { numberFormatValues } from '@documenso/ui/primitives/document-flow/field-items-advanced-settings/constants';
 
 import type { TNumberFieldMeta as NumberFieldMeta } from '../types/field-meta';
+import { validateTypedFieldFormatDefinition, validateTypedFieldValue } from '../universal/typed-fields';
 
 /**
  * The smallest and largest number a value can be read as, or null when it is not a number.
@@ -35,7 +36,11 @@ export const validateNumberField = (
 ): string[] => {
   const errors = validateNumberFieldValue(value, fieldMeta, isSigningPage);
 
-  const { minValue, maxValue, readOnly, required, fontSize } = fieldMeta || {};
+  const { minValue, maxValue, readOnly, required, fontSize, typedFormat } = fieldMeta || {};
+
+  if (typedFormat) {
+    errors.push(...validateTypedFieldFormatDefinition(typedFormat));
+  }
 
   if (typeof minValue === 'number' && typeof maxValue === 'number' && minValue > maxValue) {
     errors.push('Minimum value cannot be greater than maximum value');
@@ -63,7 +68,27 @@ export const validateNumberFieldValue = (
 ): string[] => {
   const errors = [];
 
-  const { minValue, maxValue, readOnly, required, numberFormat } = fieldMeta || {};
+  const { minValue, maxValue, readOnly, required, numberFormat, typedFormat } = fieldMeta || {};
+
+  if (typedFormat) {
+    if (isSigningPage && required && !value.trim()) {
+      errors.push('Value is required');
+    }
+
+    if (readOnly && value.trim().length === 0) {
+      errors.push('A read-only field must have a value');
+    }
+
+    if (value.trim().length > 0) {
+      const typedResult = validateTypedFieldValue(value, typedFormat);
+
+      if (!typedResult.valid) {
+        errors.push(...typedResult.errors);
+      }
+    }
+
+    return errors;
+  }
 
   const readings = parseNumberFieldValue(value, numberFormat);
 

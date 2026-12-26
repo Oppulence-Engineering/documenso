@@ -1,6 +1,7 @@
 import { useCurrentEnvelopeRender } from '@documenso/lib/client-only/providers/envelope-render-provider';
 import { PDF_VIEWER_CONTENT_SELECTOR } from '@documenso/lib/constants/pdf-viewer';
 import { ZFullFieldSchema } from '@documenso/lib/types/field';
+import { extractFormulaConfigFromMeta } from '@documenso/lib/universal/formula-ast';
 import {
   buildAccessibleFieldLabel,
   type EnvelopeItemOrderLike,
@@ -208,7 +209,8 @@ const AccessibleFieldSummaryShell = <T extends OrderableFieldLike>({
             <ol className="space-y-2 overflow-y-auto pr-1">
               {orderedFields.map((field, index) => {
                 const required = isFieldMetaRequired(field.fieldMeta, field.type);
-                const readOnly = isFieldMetaReadOnly(field.fieldMeta);
+                const readOnly =
+                  isFieldMetaReadOnly(field.fieldMeta) || extractFormulaConfigFromMeta(field.fieldMeta) !== null;
                 const isIncompleteGroup = Boolean(incompleteFieldIds?.has(field.id));
                 const documentTitle = field.envelopeItemId ? itemTitleById.get(field.envelopeItemId) : undefined;
                 const choiceOptions = !readOnly && getChoiceOptions ? getChoiceOptions(field) : null;
@@ -441,7 +443,7 @@ export const AccessibleFieldSummaryV2 = () => {
 
     const parsedField = parsed.data;
 
-    if (parsedField.fieldMeta?.readOnly) {
+    if (parsedField.fieldMeta?.readOnly || extractFormulaConfigFromMeta(parsedField.fieldMeta) !== null) {
       announcePolite(t`${formatFieldTypeName(parsedField.type)} field on page ${parsedField.page} is read-only.`);
       return;
     }
@@ -643,7 +645,7 @@ export const AccessibleFieldSummaryV1 = ({
     clearPendingPoll();
     setValidationError(null);
 
-    if (isFieldMetaReadOnly(field.fieldMeta)) {
+    if (isFieldMetaReadOnly(field.fieldMeta) || extractFormulaConfigFromMeta(field.fieldMeta) !== null) {
       announcePolite(t`${formatFieldTypeName(field.type)} field on page ${field.page} is read-only.`);
       return;
     }

@@ -8,6 +8,18 @@ import { FieldType } from '@prisma/client';
 import { match } from 'ts-pattern';
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
+import { extractConditionalRulesFromMeta } from '../../universal/conditional-fields';
+import { extractFormulaConfigFromMeta, parseFormulaAst } from '../../universal/formula-ast';
+import { validateLineItemTableConfig, ZLineItemTableConfigSchema } from '../../universal/line-item-table';
+
+const UNCONDITIONALLY_REQUIRED_FIELD_TYPES = new Set<FieldType>([
+  FieldType.SIGNATURE,
+  FieldType.FREE_SIGNATURE,
+  FieldType.INITIALS,
+  FieldType.NAME,
+  FieldType.EMAIL,
+  FieldType.DATE,
+]);
 
 const FIELD_META_REQUIRED_LABELS: Partial<Record<FieldType, string>> = {
   [FieldType.CHECKBOX]: 'Checkbox',
@@ -65,6 +77,38 @@ export const assertFieldMetaValid = ({
   fieldId,
   allowTypeMismatch = false,
 }: ValidateFieldMetaOptions): void => {
+  const rules = extractConditionalRulesFromMeta(fieldMeta);
+
+  if (rules.requiredRule && UNCONDITIONALLY_REQUIRED_FIELD_TYPES.has(type)) {
+    throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+      message:
+        'requiredRule is only supported on optional-capable field types; use visibilityRule to conditionally show or hide this field',
+      statusCode: 422,
+    });
+  }
+
+  const formulaConfig = extractFormulaConfigFromMeta(fieldMeta);
+
+  if (formulaConfig) {
+    parseFormulaAst(formulaConfig.expression);
+  }
+
+  const rawLineItemTable =
+    fieldMeta && typeof fieldMeta === 'object' ? (fieldMeta as Record<string, unknown>).lineItemTable : undefined;
+
+  if (rawLineItemTable !== undefined && rawLineItemTable !== null) {
+    const parsedTable = ZLineItemTableConfigSchema.safeParse(rawLineItemTable);
+
+    if (!parsedTable.success) {
+      throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+        message: parsedTable.error.issues[0]?.message ?? 'Invalid line item table configuration',
+        statusCode: 422,
+      });
+    }
+
+    validateLineItemTableConfig(parsedTable.data);
+  }
+
   if (fieldMeta.type !== type.toLowerCase()) {
     if (allowTypeMismatch) {
       return;
@@ -91,10 +135,12 @@ export const assertFieldMetaValid = ({
 
   if (errors.length > 0) {
     const fieldDescription = fieldId === undefined ? `${type} field` : `${type} field ${fieldId}`;
+    const hasTypedFormat = (fieldMeta.type === 'text' || fieldMeta.type === 'number') && Boolean(fieldMeta.typedFormat);
 
-    throw new AppError(AppErrorCode.INVALID_REQUEST, {
+    throw new AppError(hasTypedFormat ? AppErrorCode.UNPROCESSABLE_ENTITY : AppErrorCode.INVALID_REQUEST, {
       message: `Invalid field meta for ${fieldDescription}: ${errors.join('. ')}`,
       userMessage: errors.join('. '),
+      statusCode: hasTypedFormat ? 422 : 400,
     });
   }
 };

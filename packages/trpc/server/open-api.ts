@@ -197,7 +197,73 @@ const adminAuditLogsExportPath = {
   },
 };
 
-export const openApiDocument = {
+const hoistConditionalRuleSchemas = <T extends Record<string, unknown>>(doc: T): T => {
+  let sharedRuleSchema: Record<string, unknown> | null = null;
+
+  const visit = (node: unknown): void => {
+    if (!node || typeof node !== 'object') {
+      return;
+    }
+
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        visit(item);
+      }
+      return;
+    }
+
+    const record = node as Record<string, unknown>;
+
+    if (record.properties && typeof record.properties === 'object' && !Array.isArray(record.properties)) {
+      const props = record.properties as Record<string, unknown>;
+
+      for (const ruleKey of ['visibilityRule', 'requiredRule']) {
+        const propSchema = props[ruleKey];
+
+        if (
+          propSchema &&
+          typeof propSchema === 'object' &&
+          !Array.isArray(propSchema) &&
+          !('$ref' in (propSchema as Record<string, unknown>))
+        ) {
+          if (!sharedRuleSchema) {
+            sharedRuleSchema = propSchema as Record<string, unknown>;
+          }
+
+          props[ruleKey] = {
+            $ref: '#/components/schemas/FieldConditionRule',
+          };
+        }
+      }
+    }
+
+    for (const value of Object.values(record)) {
+      visit(value);
+    }
+  };
+
+  visit(doc.paths);
+
+  if (!sharedRuleSchema) {
+    return doc;
+  }
+
+  const existingComponents = (doc.components as Record<string, unknown> | undefined) ?? {};
+  const existingSchemas = (existingComponents.schemas as Record<string, unknown> | undefined) ?? {};
+
+  return {
+    ...doc,
+    components: {
+      ...existingComponents,
+      schemas: {
+        ...existingSchemas,
+        FieldConditionRule: sharedRuleSchema,
+      },
+    },
+  };
+};
+
+export const openApiDocument = hoistConditionalRuleSchemas({
   ...generatedDocument,
   paths: {
     ...generatedDocument.paths,
@@ -213,4 +279,4 @@ export const openApiDocument = {
       apiKey: [],
     },
   ],
-};
+});

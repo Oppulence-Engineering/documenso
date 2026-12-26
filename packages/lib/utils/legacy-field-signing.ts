@@ -19,6 +19,9 @@ import {
   ZTextFieldMeta,
 } from '../types/field-meta';
 import { fromCheckboxValue, toCheckboxValue } from '../universal/field-checkbox';
+import { extractFormulaConfigFromMeta } from '../universal/formula-ast';
+import { parseAndRecomputeLineItemTableValue } from '../universal/line-item-table';
+import { validateTypedFieldValue } from '../universal/typed-fields';
 
 type LegacyOption = {
   id: number;
@@ -41,14 +44,49 @@ export const assertLegacyFieldValueAllowed = ({
 }: AssertLegacyFieldValueAllowedOptions) => {
   const { type, fieldMeta } = field;
 
-  // A read only value must equal the sender's value (checked below), which is signed as stored
-  // even if it no longer passes the number rules.
-  if (type === FieldType.NUMBER && fieldMeta && !fieldMeta.readOnly) {
-    assertNoErrors(validateNumberField(value, ZNumberFieldMeta.parse(fieldMeta), true));
+  if (extractFormulaConfigFromMeta(fieldMeta)) {
+    throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+      message: 'Formula fields are computed server-side and cannot be manually edited',
+      statusCode: 422,
+    });
+  }
+
+  // A read-only non-typed value must equal the sender's value (checked below), which is signed as
+  // stored even if it no longer passes legacy number rules; typedFormat rules always apply.
+  if (type === FieldType.NUMBER && fieldMeta) {
+    const parsedMeta = ZNumberFieldMeta.parse(fieldMeta);
+
+    if (parsedMeta.typedFormat) {
+      if (value.trim().length === 0) {
+        throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+          message: 'Value is required',
+          statusCode: 422,
+        });
+      }
+
+      assertNoErrors(validateNumberField(value, parsedMeta, true), true);
+    } else if (!fieldMeta.readOnly) {
+      assertNoErrors(validateNumberField(value, parsedMeta, true), false);
+    }
   }
 
   if (type === FieldType.TEXT && fieldMeta) {
-    assertNoErrors(validateTextField(value, ZTextFieldMeta.parse(fieldMeta), true));
+    const parsedMeta = ZTextFieldMeta.parse(fieldMeta);
+
+    if (parsedMeta.lineItemTable) {
+      parseAndRecomputeLineItemTableValue(parsedMeta.lineItemTable, value, {
+        allowExistingComputed: false,
+      });
+    } else {
+      if (parsedMeta.typedFormat && value.trim().length === 0) {
+        throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+          message: 'Value is required',
+          statusCode: 422,
+        });
+      }
+
+      assertNoErrors(validateTextField(value, parsedMeta, true), Boolean(parsedMeta.typedFormat));
+    }
   }
 
   if (type === FieldType.CHECKBOX && fieldMeta) {
@@ -140,6 +178,10 @@ export const assertLegacyFieldValueAllowed = ({
 export const getLegacyReadOnlyFieldValue = (field: Pick<Field, 'type' | 'fieldMeta'>): string | null => {
   const { type, fieldMeta } = field;
 
+  if (extractFormulaConfigFromMeta(fieldMeta)) {
+    return null;
+  }
+
   if (!fieldMeta?.readOnly || AUTO_SIGNABLE_FIELD_TYPES.includes(type)) {
     return null;
   }
@@ -170,10 +212,53 @@ export const getLegacyReadOnlyFieldValue = (field: Pick<Field, 'type' | 'fieldMe
   return value || null;
 };
 
-const assertNoErrors = (errors: string[]) => {
+/**
+ * Returns the canonical persisted representation for V1 fields carrying `typedFormat`
+ * or `lineItemTable` metadata. Must be called after `assertLegacyFieldValueAllowed`.
+ */
+export const normalizeLegacyFieldValue = (field: Pick<Field, 'type' | 'fieldMeta'>, value: string): string => {
+  const { type, fieldMeta } = field;
+
+  if (type === FieldType.TEXT && fieldMeta) {
+    const parsedMeta = ZTextFieldMeta.parse(fieldMeta);
+
+    if (parsedMeta.lineItemTable) {
+      const computed = parseAndRecomputeLineItemTableValue(parsedMeta.lineItemTable, value, {
+        allowExistingComputed: false,
+      });
+
+      return JSON.stringify(computed);
+    }
+
+    if (parsedMeta.typedFormat && value.trim().length > 0) {
+      const typedResult = validateTypedFieldValue(value, parsedMeta.typedFormat);
+
+      if (typedResult.valid) {
+        return typedResult.normalizedValue;
+      }
+    }
+  }
+
+  if (type === FieldType.NUMBER && fieldMeta) {
+    const parsedMeta = ZNumberFieldMeta.parse(fieldMeta);
+
+    if (parsedMeta.typedFormat && value.trim().length > 0) {
+      const typedResult = validateTypedFieldValue(value, parsedMeta.typedFormat);
+
+      if (typedResult.valid) {
+        return typedResult.normalizedValue;
+      }
+    }
+  }
+
+  return value;
+};
+
+const assertNoErrors = (errors: string[], isUnprocessable = false) => {
   if (errors.length > 0) {
-    throw new AppError(AppErrorCode.INVALID_BODY, {
+    throw new AppError(isUnprocessable ? AppErrorCode.UNPROCESSABLE_ENTITY : AppErrorCode.INVALID_BODY, {
       message: errors.join(', '),
+      statusCode: isUnprocessable ? 422 : 400,
     });
   }
 };

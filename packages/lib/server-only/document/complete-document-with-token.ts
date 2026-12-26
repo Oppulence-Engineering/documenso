@@ -21,8 +21,12 @@ import { DateTime } from 'luxon';
 import { AppError, AppErrorCode } from '../../errors/app-error';
 import { jobs } from '../../jobs/client';
 import { DocumentAccessAuth, type TRecipientAccessAuth } from '../../types/document-auth';
+import { ZFieldMetaSchema } from '../../types/field-meta';
 import { isTspEnvelope } from '../../types/signature-level';
 import { mapEnvelopeToWebhookDocumentPayload, ZWebhookDocumentSchema } from '../../types/webhook-payload';
+import { evaluateEnvelopeSmartFields } from '../../universal/conditional-fields';
+import { extractFormulaConfigFromMeta, extractFormulaDependencies, parseFormulaAst } from '../../universal/formula-ast';
+import { validateTypedFieldValue } from '../../universal/typed-fields';
 import { extractDocumentAuthMethods } from '../../utils/document-auth';
 import type { EnvelopeIdOptions } from '../../utils/envelope';
 import { mapSecondaryIdToDocumentId, unsafeBuildEnvelopeIdQuery } from '../../utils/envelope';
@@ -484,26 +488,141 @@ export const completeDocumentWithToken = async ({
         }
       }
 
-      // This should be scoped to the current recipient.
-      const uninsertedDateFields = fields.filter((field) => field.type === FieldType.DATE && !field.inserted);
+      const allEnvelopeRecipients = await tx.recipient.findMany({
+        where: {
+          envelopeId: envelope.id,
+        },
+        select: {
+          id: true,
+          email: true,
+          name: true,
+          role: true,
+          signingStatus: true,
+        },
+      });
+
+      const recipientMetaById = new Map(allEnvelopeRecipients.map((rec) => [rec.id, rec]));
+
+      const skippedRecipientIds = new Set(
+        allEnvelopeRecipients
+          .filter((rec) => rec.signingStatus === SigningStatus.SKIPPED_BY_CONDITION)
+          .map((rec) => rec.id),
+      );
+
+      const signedRecipientIds = new Set(
+        allEnvelopeRecipients.filter((rec) => rec.signingStatus === SigningStatus.SIGNED).map((rec) => rec.id),
+      );
+
+      const unsignedOtherRecipientIds = new Set(
+        allEnvelopeRecipients
+          .filter(
+            (rec) =>
+              rec.id !== lockedRecipient.id &&
+              rec.role !== RecipientRole.CC &&
+              rec.signingStatus === SigningStatus.NOT_SIGNED,
+          )
+          .map((rec) => rec.id),
+      );
+
+      let activeEnvelopeFields = await tx.field.findMany({
+        where: {
+          envelopeId: envelope.id,
+          ...(skippedRecipientIds.size > 0
+            ? {
+                recipientId: {
+                  notIn: Array.from(skippedRecipientIds),
+                },
+              }
+            : {}),
+        },
+        orderBy: {
+          id: 'asc',
+        },
+      });
+
+      const activeFieldByExternalId = new Map(
+        activeEnvelopeFields
+          .filter((field): field is typeof field & { externalId: string } => Boolean(field.externalId))
+          .map((field) => [field.externalId, field]),
+      );
+
+      const formulaDependsOnUnsignedOther = (
+        field: (typeof activeEnvelopeFields)[number],
+        visited = new Set<string>(),
+      ): boolean => {
+        const config = extractFormulaConfigFromMeta(field.fieldMeta);
+
+        if (!config) {
+          return false;
+        }
+
+        const deps = extractFormulaDependencies(parseFormulaAst(config.expression));
+
+        for (const depExtId of deps) {
+          if (visited.has(depExtId)) {
+            continue;
+          }
+
+          visited.add(depExtId);
+          const depField = activeFieldByExternalId.get(depExtId);
+
+          if (!depField) {
+            continue;
+          }
+
+          if (unsignedOtherRecipientIds.has(depField.recipientId)) {
+            return true;
+          }
+
+          if (formulaDependsOnUnsignedOther(depField, visited)) {
+            return true;
+          }
+        }
+
+        return false;
+      };
+
+      const shouldEvaluateFormulaForCurrentStep = (field: (typeof activeEnvelopeFields)[number]): boolean => {
+        if (field.recipientId === lockedRecipient.id) {
+          return true;
+        }
+
+        // Recompute formulas owned by already-SIGNED peers once all of their dependencies belong
+        // to signed recipients or the completing signer (prevents stale downstream rules/routing
+        // without triggering division-by-zero on still-unsigned future signers or parallel 409s).
+        if (signedRecipientIds.has(field.recipientId)) {
+          return !formulaDependsOnUnsignedOther(field);
+        }
+
+        return false;
+      };
+
+      // Preliminary visibility pass so recipient identity derivation and V2 DATE auto-insertion
+      // skip conditionally hidden fields before the authoritative smart-field pass runs.
+      const preDateEval = evaluateEnvelopeSmartFields(activeEnvelopeFields, {
+        shouldEvaluateFormula: shouldEvaluateFormulaForCurrentStep,
+        tolerateFormulaErrors: true,
+      });
 
       let recipientName = lockedRecipient.name;
       let recipientEmail = lockedRecipient.email;
 
-      // Only trim the name if it's been derived.
       if (!recipientName) {
         recipientName = (
           recipientOverride?.name ||
-          fields.find((field) => field.type === FieldType.NAME)?.customText ||
+          fields.find(
+            (field) => field.type === FieldType.NAME && preDateEval.ruleStates.get(field.id)?.visible !== false,
+          )?.customText ||
           ''
         ).trim();
       }
 
-      // Only trim the email if it's been derived.
       if (!lockedRecipient.email) {
         recipientEmail = (
           recipientOverride?.email ||
-          fields.find((field) => field.type === FieldType.EMAIL)?.customText ||
+          fields.find(
+            (field) => field.type === FieldType.EMAIL && preDateEval.ruleStates.get(field.id)?.visible !== false,
+          )?.customText ||
           ''
         )
           .trim()
@@ -516,7 +635,11 @@ export const completeDocumentWithToken = async ({
         });
       }
 
-      // Auto-insert all un-inserted date fields for V2 envelopes at completion time.
+      const uninsertedDateFields = fields.filter(
+        (field) =>
+          field.type === FieldType.DATE && !field.inserted && preDateEval.ruleStates.get(field.id)?.visible !== false,
+      );
+
       if (envelope.internalVersion === 2 && uninsertedDateFields.length > 0) {
         const formattedDate = DateTime.now()
           .setZone(envelope.documentMeta?.timezone ?? DEFAULT_DOCUMENT_TIME_ZONE)
@@ -538,7 +661,6 @@ export const completeDocumentWithToken = async ({
           },
         });
 
-        // Create audit log entries for each auto-inserted date field.
         await tx.documentAuditLog.createMany({
           data: uninsertedDateFields.map((field) =>
             createDocumentAuditLogData({
@@ -565,24 +687,277 @@ export const completeDocumentWithToken = async ({
           ),
         });
 
-        // Update the local fields array so the subsequent validation check passes.
-        fields = fields.map((field) => {
-          if (field.type === FieldType.DATE && !field.inserted) {
-            return {
-              ...field,
-              ...newDateFieldValues,
-            };
+        const autoInsertedDateIds = new Set(uninsertedDateFields.map((field) => field.id));
+        const applyDateUpdate = <TField extends { id: number; customText: string; inserted: boolean }>(
+          list: TField[],
+        ): TField[] =>
+          list.map((field) => {
+            if (autoInsertedDateIds.has(field.id)) {
+              return {
+                ...field,
+                ...newDateFieldValues,
+              };
+            }
+
+            return field;
+          });
+
+        fields = applyDateUpdate(fields);
+        activeEnvelopeFields = applyDateUpdate(activeEnvelopeFields);
+      }
+
+      // Single-pass topological evaluation covering this recipient and eligible already-signed peers
+      // so cross-recipient formulas stay fresh for conditional rules and sequential routing.
+      const smartEval = evaluateEnvelopeSmartFields(activeEnvelopeFields, {
+        shouldEvaluateFormula: shouldEvaluateFormulaForCurrentStep,
+      });
+      const fieldRuleStates = smartEval.ruleStates;
+
+      const hiddenRecipientFields = fields.filter((field) => fieldRuleStates.get(field.id)?.visible === false);
+
+      if (hiddenRecipientFields.length > 0) {
+        const hiddenRecipientFieldIds = hiddenRecipientFields.map((field) => field.id);
+        const previouslyInsertedHiddenFields = hiddenRecipientFields.filter((field) => field.inserted);
+
+        await tx.signature.deleteMany({
+          where: {
+            fieldId: {
+              in: hiddenRecipientFieldIds,
+            },
+          },
+        });
+
+        await tx.field.updateMany({
+          where: {
+            id: {
+              in: hiddenRecipientFieldIds,
+            },
+          },
+          data: {
+            customText: '',
+            inserted: false,
+          },
+        });
+
+        if (previouslyInsertedHiddenFields.length > 0) {
+          await tx.documentAuditLog.createMany({
+            data: previouslyInsertedHiddenFields.map((field) =>
+              createDocumentAuditLogData({
+                type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_FIELD_UNINSERTED,
+                envelopeId: envelope.id,
+                user: {
+                  email: recipientEmail,
+                  name: recipientName,
+                },
+                requestMetadata,
+                data: {
+                  field: field.type,
+                  fieldId: field.secondaryId,
+                },
+              }),
+            ),
+          });
+        }
+
+        const hiddenIdSet = new Set(hiddenRecipientFieldIds);
+        const clearHidden = <TField extends { id: number; customText: string; inserted: boolean }>(
+          list: TField[],
+        ): TField[] =>
+          list.map((field) => {
+            if (hiddenIdSet.has(field.id)) {
+              return {
+                ...field,
+                customText: '',
+                inserted: false,
+              };
+            }
+
+            return field;
+          });
+
+        fields = clearHidden(fields);
+        activeEnvelopeFields = clearHidden(activeEnvelopeFields);
+      }
+
+      const recipientSmartUpdates = new Map<number, string>();
+
+      for (const [tableFieldId, canonicalJson] of smartEval.recomputedLineItemValues.entries()) {
+        const target = fields.find((field) => field.id === tableFieldId);
+
+        if (target && target.customText !== canonicalJson) {
+          recipientSmartUpdates.set(tableFieldId, canonicalJson);
+        }
+      }
+
+      for (const [formulaFieldId, computedValue] of smartEval.recomputedFormulaValues.entries()) {
+        const target = activeEnvelopeFields.find((field) => field.id === formulaFieldId);
+
+        if (target && (!target.inserted || target.customText !== computedValue)) {
+          recipientSmartUpdates.set(formulaFieldId, computedValue);
+        }
+      }
+
+      if (recipientSmartUpdates.size > 0) {
+        const auditEntries = [];
+
+        for (const [updatedFieldId, updatedValue] of recipientSmartUpdates.entries()) {
+          const target = activeEnvelopeFields.find((field) => field.id === updatedFieldId);
+
+          if (!target) {
+            continue;
           }
 
-          return field;
-        });
+          let finalUpdatedValue = updatedValue;
+          const parsedTargetMeta = ZFieldMetaSchema.safeParse(target.fieldMeta);
+
+          if (
+            parsedTargetMeta.success &&
+            parsedTargetMeta.data &&
+            (parsedTargetMeta.data.type === 'text' || parsedTargetMeta.data.type === 'number') &&
+            parsedTargetMeta.data.typedFormat
+          ) {
+            const typedResult = validateTypedFieldValue(finalUpdatedValue, parsedTargetMeta.data.typedFormat);
+
+            if (!typedResult.valid) {
+              throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+                message: `Invalid value for typed field ${target.externalId ?? target.id}: ${typedResult.errors.join('. ')}`,
+                statusCode: 422,
+              });
+            }
+
+            finalUpdatedValue = typedResult.normalizedValue;
+            recipientSmartUpdates.set(updatedFieldId, finalUpdatedValue);
+          }
+
+          await tx.field.update({
+            where: {
+              id: updatedFieldId,
+            },
+            data: {
+              customText: finalUpdatedValue,
+              inserted: true,
+            },
+          });
+
+          const fieldOwner = recipientMetaById.get(target.recipientId);
+
+          auditEntries.push(
+            createDocumentAuditLogData({
+              type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_FIELD_INSERTED,
+              envelopeId: envelope.id,
+              user: {
+                email: recipientEmail,
+                name: recipientName,
+              },
+              requestMetadata,
+              data: {
+                recipientEmail: fieldOwner?.email ?? recipientEmail,
+                recipientId: target.recipientId,
+                recipientName: fieldOwner?.name ?? recipientName,
+                recipientRole: fieldOwner?.role ?? lockedRecipient.role,
+                fieldId: target.secondaryId,
+                field: redactAuditFieldValue({
+                  fieldId: target.secondaryId,
+                  fieldType: target.type,
+                  value: finalUpdatedValue,
+                }),
+              },
+            }),
+          );
+        }
+
+        if (auditEntries.length > 0) {
+          await tx.documentAuditLog.createMany({
+            data: auditEntries,
+          });
+        }
+
+        const applySmartUpdates = <TField extends { id: number; customText: string; inserted: boolean }>(
+          list: TField[],
+        ): TField[] =>
+          list.map((field) => {
+            const updatedValue = recipientSmartUpdates.get(field.id);
+
+            if (updatedValue !== undefined) {
+              return {
+                ...field,
+                customText: updatedValue,
+                inserted: true,
+              };
+            }
+
+            return field;
+          });
+
+        fields = applySmartUpdates(fields);
+        activeEnvelopeFields = applySmartUpdates(activeEnvelopeFields);
+      }
+
+      // Reject missing conditionally-required visible fields with 422 while letting static
+      // required fields fall through to `assertRecipientFieldsComplete` (400).
+      const visibleRecipientFields = fields.filter((field) => fieldRuleStates.get(field.id)?.visible !== false);
+
+      for (const field of visibleRecipientFields) {
+        const ruleState = fieldRuleStates.get(field.id);
+        const isEmptyTextOrNumber =
+          (field.type === FieldType.TEXT || field.type === FieldType.NUMBER) && !field.customText.trim();
+
+        if (ruleState?.conditionallyRequired && (!field.inserted || isEmptyTextOrNumber)) {
+          throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+            message: `Conditionally required field ${field.externalId ?? field.id} must be completed`,
+            statusCode: 422,
+          });
+        }
       }
 
       assertRecipientFieldsComplete({
         internalVersion: envelope.internalVersion,
         recipientId: lockedRecipient.id,
-        fields,
+        fields: visibleRecipientFields,
       });
+
+      // Server-authoritative re-validation & normalization of all inserted visible typed fields.
+      for (let i = 0; i < visibleRecipientFields.length; i += 1) {
+        const field = visibleRecipientFields[i];
+
+        if (!field.inserted || !field.fieldMeta) {
+          continue;
+        }
+
+        const parsedMeta = ZFieldMetaSchema.safeParse(field.fieldMeta);
+
+        if (
+          parsedMeta.success &&
+          parsedMeta.data &&
+          (parsedMeta.data.type === 'text' || parsedMeta.data.type === 'number') &&
+          parsedMeta.data.typedFormat
+        ) {
+          const typedResult = validateTypedFieldValue(field.customText, parsedMeta.data.typedFormat);
+
+          if (!typedResult.valid) {
+            throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+              message: `Invalid value for typed field ${field.externalId ?? field.id}: ${typedResult.errors.join('. ')}`,
+              statusCode: 422,
+            });
+          }
+
+          if (typedResult.normalizedValue !== field.customText) {
+            await tx.field.update({
+              where: {
+                id: field.id,
+              },
+              data: {
+                customText: typedResult.normalizedValue,
+              },
+            });
+
+            visibleRecipientFields[i] = {
+              ...field,
+              customText: typedResult.normalizedValue,
+            };
+          }
+        }
+      }
 
       await tx.recipient.update({
         where: {
@@ -700,15 +1075,22 @@ export const completeDocumentWithToken = async ({
       if (pendingRecipients.length > 0 && envelope.documentMeta?.signingOrder === DocumentSigningOrder.SEQUENTIAL) {
         const sequencing = { strictlySequential: isTspEnvelope(envelope) };
 
-        const allEnvelopeFields = await tx.field.findMany({
-          where: {
-            envelopeId: envelope.id,
-          },
-          select: {
-            externalId: true,
-            customText: true,
-            inserted: true,
-          },
+        // Evaluate sequential routing conditions against active recipients' visible fields only
+        // (excluding skipped recipients and masking conditionally hidden fields).
+        const routingFields = activeEnvelopeFields.map((field) => {
+          if (fieldRuleStates.get(field.id)?.visible === false) {
+            return {
+              externalId: field.externalId,
+              customText: '',
+              inserted: false,
+            };
+          }
+
+          return {
+            externalId: field.externalId,
+            customText: field.customText,
+            inserted: field.inserted,
+          };
         });
 
         while (pendingRecipients.length > 0) {
@@ -728,7 +1110,7 @@ export const completeDocumentWithToken = async ({
               continue;
             }
 
-            const evaluation = evaluateRecipientRoutingCondition(candidate.routingConditionJson, allEnvelopeFields);
+            const evaluation = evaluateRecipientRoutingCondition(candidate.routingConditionJson, routingFields);
 
             if (!evaluation.matched && evaluation.condition) {
               const matchedCondition = evaluation.condition;
@@ -869,6 +1251,181 @@ export const completeDocumentWithToken = async ({
           id: true,
         },
       });
+
+      if (haveAllRecipientsSigned) {
+        // Final envelope-wide smart-field pass across all non-skipped recipients so cross-recipient
+        // formulas and cross-recipient visibility rules converge deterministically before sealing.
+        const finalRecipients = await tx.recipient.findMany({
+          where: {
+            envelopeId: envelope.id,
+          },
+          select: {
+            id: true,
+            email: true,
+            name: true,
+            role: true,
+            signingStatus: true,
+          },
+        });
+
+        const finalSkippedIds = new Set(
+          finalRecipients
+            .filter((rec) => rec.signingStatus === SigningStatus.SKIPPED_BY_CONDITION)
+            .map((rec) => rec.id),
+        );
+
+        const finalActiveFields = await tx.field.findMany({
+          where: {
+            envelopeId: envelope.id,
+            ...(finalSkippedIds.size > 0
+              ? {
+                  recipientId: {
+                    notIn: Array.from(finalSkippedIds),
+                  },
+                }
+              : {}),
+          },
+          orderBy: {
+            id: 'asc',
+          },
+        });
+
+        const finalEval = evaluateEnvelopeSmartFields(finalActiveFields);
+
+        const finalHiddenFields = finalActiveFields.filter(
+          (field) => finalEval.ruleStates.get(field.id)?.visible === false && (field.inserted || field.customText),
+        );
+
+        if (finalHiddenFields.length > 0) {
+          const finalHiddenIds = finalHiddenFields.map((field) => field.id);
+
+          await tx.signature.deleteMany({
+            where: {
+              fieldId: {
+                in: finalHiddenIds,
+              },
+            },
+          });
+
+          await tx.field.updateMany({
+            where: {
+              id: {
+                in: finalHiddenIds,
+              },
+            },
+            data: {
+              customText: '',
+              inserted: false,
+            },
+          });
+
+          const insertedHidden = finalHiddenFields.filter((field) => field.inserted);
+
+          if (insertedHidden.length > 0) {
+            await tx.documentAuditLog.createMany({
+              data: insertedHidden.map((field) =>
+                createDocumentAuditLogData({
+                  type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_FIELD_UNINSERTED,
+                  envelopeId: envelope.id,
+                  user: {
+                    email: recipientEmail,
+                    name: recipientName,
+                  },
+                  requestMetadata,
+                  data: {
+                    field: field.type,
+                    fieldId: field.secondaryId,
+                  },
+                }),
+              ),
+            });
+          }
+        }
+
+        const recipientById = new Map(finalRecipients.map((rec) => [rec.id, rec]));
+        const finalUpdates = new Map<number, string>();
+
+        for (const [fieldId, val] of finalEval.recomputedLineItemValues.entries()) {
+          const target = finalActiveFields.find((field) => field.id === fieldId);
+
+          if (target && target.customText !== val) {
+            finalUpdates.set(fieldId, val);
+          }
+        }
+
+        for (const [fieldId, val] of finalEval.recomputedFormulaValues.entries()) {
+          const target = finalActiveFields.find((field) => field.id === fieldId);
+
+          if (target && (!target.inserted || target.customText !== val)) {
+            finalUpdates.set(fieldId, val);
+          }
+        }
+
+        for (const [fieldId, val] of finalUpdates.entries()) {
+          const target = finalActiveFields.find((field) => field.id === fieldId);
+
+          if (!target) {
+            continue;
+          }
+
+          let finalValue = val;
+          const parsedMeta = ZFieldMetaSchema.safeParse(target.fieldMeta);
+
+          if (
+            parsedMeta.success &&
+            parsedMeta.data &&
+            (parsedMeta.data.type === 'text' || parsedMeta.data.type === 'number') &&
+            parsedMeta.data.typedFormat
+          ) {
+            const typedResult = validateTypedFieldValue(finalValue, parsedMeta.data.typedFormat);
+
+            if (!typedResult.valid) {
+              throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+                message: `Invalid value for typed field ${target.externalId ?? target.id}: ${typedResult.errors.join('. ')}`,
+                statusCode: 422,
+              });
+            }
+
+            finalValue = typedResult.normalizedValue;
+          }
+
+          await tx.field.update({
+            where: {
+              id: fieldId,
+            },
+            data: {
+              customText: finalValue,
+              inserted: true,
+            },
+          });
+
+          const fieldOwner = recipientById.get(target.recipientId);
+
+          await tx.documentAuditLog.create({
+            data: createDocumentAuditLogData({
+              type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_FIELD_INSERTED,
+              envelopeId: envelope.id,
+              user: {
+                email: recipientEmail,
+                name: recipientName,
+              },
+              requestMetadata,
+              data: {
+                recipientEmail: fieldOwner?.email ?? recipientEmail,
+                recipientId: target.recipientId,
+                recipientName: fieldOwner?.name ?? recipientName,
+                recipientRole: fieldOwner?.role ?? lockedRecipient.role,
+                fieldId: target.secondaryId,
+                field: redactAuditFieldValue({
+                  fieldId: target.secondaryId,
+                  fieldType: target.type,
+                  value: finalValue,
+                }),
+              },
+            }),
+          });
+        }
+      }
 
       return {
         recipientName,

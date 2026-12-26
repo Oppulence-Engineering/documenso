@@ -4,6 +4,8 @@ import { APP_I18N_OPTIONS } from '@documenso/lib/constants/i18n';
 import { PDF_VIEWER_PAGE_SELECTOR } from '@documenso/lib/constants/pdf-viewer';
 import { AppError } from '@documenso/lib/errors/app-error';
 import { ZSignDocumentEmbedDataSchema } from '@documenso/lib/types/embed-document-sign-schema';
+import { evaluateEnvelopeSmartFields } from '@documenso/lib/universal/conditional-fields';
+import { extractFormulaConfigFromMeta } from '@documenso/lib/universal/formula-ast';
 import { isFieldUnsignedAndRequired } from '@documenso/lib/utils/advanced-fields-helpers';
 import { getDocumentDataUrlForPdfViewer } from '@documenso/lib/utils/envelope-download';
 import {
@@ -124,19 +126,65 @@ export const EmbedSignDocumentV1ClientPage = ({
 
   const [throttledOnCompleteClick, isThrottled] = useThrottleFn(() => void onCompleteClick(), 500);
 
+  const evaluatedFields = useMemo(() => {
+    try {
+      const smartEval = evaluateEnvelopeSmartFields([...fields, ...completedFields], {
+        tolerateFormulaErrors: true,
+      });
+
+      return fields
+        .filter((field) => smartEval.ruleStates.get(field.id)?.visible !== false)
+        .map((field) => {
+          const ruleState = smartEval.ruleStates.get(field.id);
+          const computed = smartEval.recomputedFormulaValues.get(field.id);
+          const isFormula = extractFormulaConfigFromMeta(field.fieldMeta) !== null;
+          const needsRequired = Boolean(ruleState?.required) && !field.fieldMeta?.required;
+          const needsReadOnly = isFormula && !field.fieldMeta?.readOnly;
+
+          if (computed === undefined && !needsRequired && !needsReadOnly) {
+            return field;
+          }
+
+          return {
+            ...field,
+            ...(computed !== undefined
+              ? {
+                  customText: computed,
+                  inserted: true,
+                }
+              : {}),
+            ...(field.fieldMeta && (needsRequired || needsReadOnly)
+              ? {
+                  fieldMeta: {
+                    ...field.fieldMeta,
+                    ...(needsRequired ? { required: true } : {}),
+                    ...(needsReadOnly ? { readOnly: true } : {}),
+                  },
+                }
+              : {}),
+          };
+        });
+    } catch {
+      return fields;
+    }
+  }, [fields, completedFields]);
+
   const [pendingFields, _completedFields] = [
     sortFieldsByPosition(
-      fields.filter((field) => field.recipientId === recipient.id && isFieldUnsignedAndRequired(field)),
+      evaluatedFields.filter((field) => field.recipientId === recipient.id && isFieldUnsignedAndRequired(field)),
     ),
-    fields.filter((field) => field.inserted),
+    evaluatedFields.filter((field) => field.inserted),
   ];
 
   const { mutateAsync: completeDocumentWithToken, isPending: isSubmitting } =
     trpc.recipient.completeDocumentWithToken.useMutation();
 
-  const fieldsRequiringValidation = useMemo(() => fields.filter(isFieldUnsignedAndRequired), [fields]);
+  const fieldsRequiringValidation = useMemo(
+    () => evaluatedFields.filter(isFieldUnsignedAndRequired),
+    [evaluatedFields],
+  );
 
-  const hasSignatureField = fields.some((field) => isSignatureFieldType(field.type));
+  const hasSignatureField = evaluatedFields.some((field) => isSignatureFieldType(field.type));
 
   const signatureValid = !hasSignatureField || (signature && signature.trim() !== '');
 
@@ -607,7 +655,7 @@ export const EmbedSignDocumentV1ClientPage = ({
           )}
 
           {/* Fields */}
-          <EmbedDocumentFields fields={fields} metadata={metadata} onSignatureChanged={persistSignature} />
+          <EmbedDocumentFields fields={evaluatedFields} metadata={metadata} onSignatureChanged={persistSignature} />
 
           {/* Completed fields */}
           <DocumentReadOnlyFields documentMeta={metadata} fields={completedFields} />

@@ -2,6 +2,10 @@ import { FieldType } from '@prisma/client';
 import { z } from 'zod';
 
 import { DEFAULT_SIGNATURE_TEXT_FONT_SIZE } from '../constants/pdf';
+import { ZFieldRuleSchema } from '../universal/conditional-fields';
+import { ZFormulaFieldConfigSchema } from '../universal/formula-ast';
+import { ZLineItemTableConfigSchema } from '../universal/line-item-table';
+import { ZTypedFieldFormatSchema } from '../universal/typed-fields';
 
 export const FIELD_DEFAULT_GENERIC_VERTICAL_ALIGN = 'middle';
 export const FIELD_DEFAULT_GENERIC_ALIGN = 'left';
@@ -92,6 +96,9 @@ export const ZBaseFieldMeta = z.object({
   placeholder: z.string().optional(),
   required: z.boolean().optional(),
   readOnly: z.boolean().optional(),
+  redactPii: z.boolean().optional(),
+  visibilityRule: ZFieldRuleSchema.optional(),
+  requiredRule: ZFieldRuleSchema.optional(),
   fontSize: z.number().min(8).max(96).default(DEFAULT_FIELD_FONT_SIZE).optional(),
   overflow: ZFieldOverflowMode.optional(),
 });
@@ -137,6 +144,9 @@ export const ZTextFieldMeta = ZBaseFieldMeta.extend({
   type: z.literal('text'),
   text: z.string().optional(),
   characterLimit: z.coerce.number({ invalid_type_error: 'Value must be a number' }).min(0).optional(),
+  typedFormat: ZTypedFieldFormatSchema.optional(),
+  formula: ZFormulaFieldConfigSchema.optional(),
+  lineItemTable: ZLineItemTableConfigSchema.optional(),
   textAlign: ZFieldTextAlignSchema.optional(),
   lineHeight: ZFieldMetaLineHeight.nullish(),
   letterSpacing: ZFieldMetaLetterSpacing.nullish(),
@@ -151,6 +161,8 @@ export const ZNumberFieldMeta = ZBaseFieldMeta.extend({
   value: z.string().optional(),
   minValue: z.coerce.number().nullish(),
   maxValue: z.coerce.number().nullish(),
+  typedFormat: ZTypedFieldFormatSchema.optional(),
+  formula: ZFormulaFieldConfigSchema.optional(),
   textAlign: ZFieldTextAlignSchema.optional(),
   lineHeight: ZFieldMetaLineHeight.nullish(),
   letterSpacing: ZFieldMetaLetterSpacing.nullish(),

@@ -4,6 +4,7 @@ import type Konva from 'konva';
 
 import type { TFieldMetaSchema } from '../../types/field-meta';
 import { toPercentageBox, toPixelRect } from '../../utils/geometry';
+import type { LineItemTableSummaryLabels } from '../line-item-table';
 
 export const MIN_FIELD_HEIGHT_PX = 12;
 export const MIN_FIELD_WIDTH_PX = 36;
@@ -43,6 +44,7 @@ export type RenderFieldElementOptions = {
   color?: TRecipientColor;
   fieldCanvasStyle?: FieldCanvasStyle;
   translations: Record<FieldType, string> | null;
+  lineItemSummaryLabels?: LineItemTableSummaryLabels;
 };
 
 export type FieldCanvasStyle = {

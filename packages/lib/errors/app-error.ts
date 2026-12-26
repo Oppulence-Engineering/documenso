@@ -9,6 +9,7 @@ export enum AppErrorCode {
   EXPIRED_CODE = 'EXPIRED_CODE',
   INVALID_BODY = 'INVALID_BODY',
   INVALID_REQUEST = 'INVALID_REQUEST',
+  UNPROCESSABLE_ENTITY = 'UNPROCESSABLE_ENTITY',
   RECIPIENT_EXPIRED = 'RECIPIENT_EXPIRED',
   LIMIT_EXCEEDED = 'LIMIT_EXCEEDED',
   NOT_FOUND = 'NOT_FOUND',
@@ -114,6 +115,7 @@ export const genericErrorCodeToTrpcErrorCodeMap: Record<string, { code: string; 
   [AppErrorCode.EXPIRED_CODE]: { code: 'BAD_REQUEST', status: 400 },
   [AppErrorCode.INVALID_BODY]: { code: 'BAD_REQUEST', status: 400 },
   [AppErrorCode.INVALID_REQUEST]: { code: 'BAD_REQUEST', status: 400 },
+  [AppErrorCode.UNPROCESSABLE_ENTITY]: { code: 'UNPROCESSABLE_CONTENT', status: 422 },
   [AppErrorCode.INVALID_CAPTCHA]: { code: 'BAD_REQUEST', status: 400 },
   [AppErrorCode.NOT_FOUND]: { code: 'NOT_FOUND', status: 404 },
   [AppErrorCode.NOT_IMPLEMENTED]: { code: 'INTERNAL_SERVER_ERROR', status: 501 },
@@ -407,6 +409,7 @@ export class AppError extends Error {
       .with(AppErrorCode.FORBIDDEN, AppErrorCode.SENDER_DISABLED, AppErrorCode.CSC_UNLICENSED, () => 403 as const)
       .with(AppErrorCode.NOT_FOUND, () => 404 as const)
       .with(AppErrorCode.ENVELOPE_LEGAL_HOLD_ACTIVE, () => 409 as const)
+      .with(AppErrorCode.UNPROCESSABLE_ENTITY, () => 422 as const)
       .with(AppErrorCode.TOO_MANY_REQUESTS, AppErrorCode.LIMIT_EXCEEDED, () => 429 as const)
       .with(AppErrorCode.NOT_IMPLEMENTED, () => 501 as const)
       .otherwise(() => 500 as const);

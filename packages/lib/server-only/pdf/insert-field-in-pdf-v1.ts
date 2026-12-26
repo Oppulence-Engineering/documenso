@@ -8,6 +8,10 @@ import {
   MIN_STANDARD_FONT_SIZE,
 } from '@documenso/lib/constants/pdf';
 import { fromCheckboxValue } from '@documenso/lib/universal/field-checkbox';
+import {
+  formatLineItemTableSummaryText,
+  parseAndRecomputeLineItemTableValue,
+} from '@documenso/lib/universal/line-item-table';
 import { isSignatureFieldType } from '@documenso/prisma/guards/is-signature-field';
 import type { FieldWithSignature } from '@documenso/prisma/types/field-with-signature';
 import fontkit from '@pdf-lib/fontkit';
@@ -365,8 +369,23 @@ export const insertFieldInPDFV1 = async (pdf: PDFDocument, field: FieldWithSigna
       const customFontSize = meta?.success && meta.data.fontSize ? meta.data.fontSize : null;
       const textAlign = meta?.success && meta.data.textAlign ? meta.data.textAlign : 'left';
 
+      let displayText = field.customText;
+
+      if (field.type === FieldType.TEXT && meta?.success && meta.data.type === 'text' && meta.data.lineItemTable) {
+        try {
+          displayText = formatLineItemTableSummaryText(
+            parseAndRecomputeLineItemTableValue(meta.data.lineItemTable, field.customText, {
+              allowExistingComputed: true,
+            }),
+          );
+        } catch {
+          displayText = field.customText;
+        }
+      }
+
       let fontSize = customFontSize || maxFontSize;
-      const textWidth = font.widthOfTextAtSize(field.customText, fontSize);
+      const longestLineForMeasure = displayText.split('\n').sort((a, b) => b.length - a.length)[0] ?? '';
+      const textWidth = font.widthOfTextAtSize(longestLineForMeasure, fontSize);
       const textHeight = font.heightAtSize(fontSize);
 
       // Scale font only if no custom font and height exceeds field height.
@@ -381,7 +400,7 @@ export const insertFieldInPDFV1 = async (pdf: PDFDocument, field: FieldWithSigna
        * - True = text will overflow downwards.
        * - False = text will overflow sideways.
        */
-      const isMultiline = field.type === FieldType.TEXT && (textWidth > fieldWidth || field.customText.includes('\n'));
+      const isMultiline = field.type === FieldType.TEXT && (textWidth > fieldWidth || displayText.includes('\n'));
 
       // Add padding similar to web display (roughly 0.5rem equivalent in PDF units)
       const padding = 8;
@@ -404,7 +423,7 @@ export const insertFieldInPDFV1 = async (pdf: PDFDocument, field: FieldWithSigna
       let adjustedFieldX = textFieldBoxX;
       let adjustedFieldY = textFieldBoxY;
 
-      let textToInsert = field.customText;
+      let textToInsert = displayText;
 
       // The padding to use when fields go off the page.
       const pagePadding = 4;

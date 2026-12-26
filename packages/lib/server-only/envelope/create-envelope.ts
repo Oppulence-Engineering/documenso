@@ -35,6 +35,8 @@ import { assertValidEnvelopeMetadata, type EnvelopeMetadata } from '../../types/
 import type { TFieldAndMeta } from '../../types/field-meta';
 import type { TSignatureLevel } from '../../types/signature-level';
 import { mapEnvelopeToWebhookDocumentPayload, ZWebhookDocumentSchema } from '../../types/webhook-payload';
+import { validateConditionalRuleGraph } from '../../universal/conditional-fields';
+import { validateFormulaFieldGraph } from '../../universal/formula-ast';
 import { getFileServerSide } from '../../universal/upload/get-file.server';
 import { putPdfFileServerSide } from '../../universal/upload/put-file.server';
 import { type EnvelopeAccessPolicy, ZEnvelopeAccessPolicySchema } from '../../utils/access-policy';
@@ -49,6 +51,7 @@ import { assertStepUpAuthCounselCleared } from '../auth/step-up-assertion';
 import { assertOrgEncryptionKeyNotRevoked } from '../crypto/cmek-envelope';
 import { encryptExistingEnvelopeDocumentDataIfCmekEnabled } from '../crypto/encrypt-existing-envelope-data';
 import { incrementDocumentId, incrementTemplateId } from '../envelope/increment-id';
+import { assertFieldMetaValid } from '../field/validate-field-meta';
 import { assertOrganisationRatesAndLimits } from '../rate-limit/assert-organisation-rates-and-limits';
 import { assignOmittedRecipientSigningOrders } from '../recipient/assign-omitted-recipient-signing-orders';
 import { assertCompatibleRecipientGrouping } from '../signature-level/assert-compatible-recipient-grouping';
@@ -412,6 +415,15 @@ export const createEnvelope = async ({
       if (field.groupId && internalVersion !== 2) {
         throw new AppError(AppErrorCode.INVALID_REQUEST, {
           message: 'Field groups are only supported for V2 envelopes',
+        });
+      }
+
+      if (field.fieldMeta) {
+        assertFieldMetaValid({
+          type: field.type,
+          fieldMeta: field.fieldMeta,
+          groupId: field.groupId,
+          allowTypeMismatch: internalVersion !== 2,
         });
       }
 
@@ -790,6 +802,9 @@ export const createEnvelope = async ({
         message: 'Envelope not found',
       });
     }
+
+    validateFormulaFieldGraph(createdEnvelope.fields);
+    validateConditionalRuleGraph(createdEnvelope.fields);
 
     // Only create audit logs for documents.
     if (type === EnvelopeType.DOCUMENT) {

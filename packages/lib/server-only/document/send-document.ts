@@ -33,6 +33,8 @@ import {
 } from '../../types/field-meta';
 import { isTspEnvelope } from '../../types/signature-level';
 import { mapEnvelopeToWebhookDocumentPayload, ZWebhookDocumentSchema } from '../../types/webhook-payload';
+import { extractFormulaConfigFromMeta } from '../../universal/formula-ast';
+import { validateTypedFieldValue } from '../../universal/typed-fields';
 import { getFileServerSide } from '../../universal/upload/get-file.server';
 import { putNormalizedPdfFileServerSide } from '../../universal/upload/put-file.server';
 import { isDocumentCompleted } from '../../utils/document';
@@ -861,11 +863,46 @@ const extractFieldAutoInsertValues = (
     };
   }
 
-  // Auto insert text fields with prefilled values.
+  if (extractFormulaConfigFromMeta(field.fieldMeta)) {
+    return null;
+  }
+
+  // Auto insert text fields with prefilled values (never auto-insert raw text onto lineItemTable fields).
   if (field.type === FieldType.TEXT) {
-    const { text } = ZTextFieldMeta.parse(field.fieldMeta);
+    const { text, typedFormat, lineItemTable } = ZTextFieldMeta.parse(field.fieldMeta);
+
+    if (lineItemTable) {
+      return null;
+    }
 
     if (text) {
+      if (text.trim().length === 0) {
+        if (typedFormat) {
+          throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+            message: 'Value cannot be whitespace only',
+            statusCode: 422,
+          });
+        }
+
+        return null;
+      }
+
+      if (typedFormat) {
+        const typedResult = validateTypedFieldValue(text, typedFormat);
+
+        if (!typedResult.valid) {
+          throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+            message: typedResult.errors.join('. '),
+            statusCode: 422,
+          });
+        }
+
+        return {
+          fieldId,
+          customText: typedResult.normalizedValue,
+        };
+      }
+
       return {
         fieldId,
         customText: text,
@@ -875,9 +912,36 @@ const extractFieldAutoInsertValues = (
 
   // Auto insert number fields with prefilled values.
   if (field.type === FieldType.NUMBER) {
-    const { value } = ZNumberFieldMeta.parse(field.fieldMeta);
+    const { value, typedFormat } = ZNumberFieldMeta.parse(field.fieldMeta);
 
     if (value) {
+      if (value.trim().length === 0) {
+        if (typedFormat) {
+          throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+            message: 'Value cannot be whitespace only',
+            statusCode: 422,
+          });
+        }
+
+        return null;
+      }
+
+      if (typedFormat) {
+        const typedResult = validateTypedFieldValue(value, typedFormat);
+
+        if (!typedResult.valid) {
+          throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+            message: typedResult.errors.join('. '),
+            statusCode: 422,
+          });
+        }
+
+        return {
+          fieldId,
+          customText: typedResult.normalizedValue,
+        };
+      }
+
       return {
         fieldId,
         customText: value,

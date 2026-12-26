@@ -7,6 +7,8 @@ import { prisma } from '@documenso/prisma';
 import { EnvelopeType, type Field, type FieldType } from '@prisma/client';
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
+import { validateConditionalRuleGraph } from '../../universal/conditional-fields';
+import { validateFormulaFieldGraph } from '../../universal/formula-ast';
 import type { EnvelopeIdOptions } from '../../utils/envelope';
 import {
   assertFieldGroupAllowedForType,
@@ -295,6 +297,24 @@ export const updateEnvelopeFields = async ({
         Array.from(finalFieldStates.values()).filter((field) => field.groupId && affectedGroupIds.has(field.groupId)),
       );
     }
+
+    const updatedExternalIdById = new Map(
+      fieldsToUpdate.map(({ updateData }) => [updateData.id, updateData.externalId]),
+    );
+    const finalGraphFields = envelope.fields.map((existingField) => {
+      const state = finalFieldStates.get(existingField.id);
+
+      return {
+        id: existingField.id,
+        externalId: updatedExternalIdById.has(existingField.id)
+          ? (updatedExternalIdById.get(existingField.id) ?? null)
+          : existingField.externalId,
+        fieldMeta: state ? state.fieldMeta : existingField.fieldMeta,
+      };
+    });
+
+    validateFormulaFieldGraph(finalGraphFields);
+    validateConditionalRuleGraph(finalGraphFields);
 
     const createFieldUpdatedAuditLog = async (originalField: Field, updatedField: Field, recipientEmail: string) => {
       if (envelope.type !== EnvelopeType.DOCUMENT) {

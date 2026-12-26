@@ -11,6 +11,8 @@ import { EnvelopeType, type Field, type FieldType } from '@prisma/client';
 import { isDeepEqual } from 'remeda';
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
+import { validateConditionalRuleGraph } from '../../universal/conditional-fields';
+import { validateFormulaFieldGraph } from '../../universal/formula-ast';
 import type { EnvelopeIdOptions } from '../../utils/envelope';
 import { assertFieldGroupAllowedForType, assertFieldGroupsValid } from '../../utils/field-groups';
 import { assertFieldIdsUnique, mapFieldToLegacyField } from '../../utils/fields';
@@ -212,6 +214,15 @@ export const setFieldsForDocument = async ({
         fieldMeta: field._parsedFieldMeta,
       })),
     );
+
+    const graphFields = linkedFields.map((field) => ({
+      id: field.id ?? undefined,
+      externalId: field.externalId,
+      fieldMeta: field._parsedFieldMeta,
+    }));
+
+    validateFormulaFieldGraph(graphFields);
+    validateConditionalRuleGraph(graphFields);
 
     const persistedFields = await Promise.all(
       linkedFields.map(async (field) => {

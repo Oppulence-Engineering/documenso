@@ -42,6 +42,8 @@ const BASE_SHARED_META_DEFAULTS = {
   required: false,
   readOnly: false,
   label: '',
+  visibilityRule: null,
+  requiredRule: null,
 } as const;
 
 /**

@@ -5,6 +5,7 @@ import { sortBy, unique } from 'remeda';
 import { validateCheckboxLength } from '../advanced-fields-validation/validate-checkbox';
 import { AppError, AppErrorCode } from '../errors/app-error';
 import { ZCheckboxFieldMeta } from '../types/field-meta';
+import { extractFormulaConfigFromMeta } from '../universal/formula-ast';
 import { fieldsContainUnsignedRequiredField, isRequiredField } from './advanced-fields-helpers';
 import { groupFieldsByGroupId } from './field-groups';
 import { parseCheckboxCustomText } from './fields';
@@ -119,13 +120,14 @@ export const getRemainingFields = (fields: Field[]): Field[] => {
 };
 
 const createSigningItem = (fields: Field[], groupId: string | null): SigningItem => {
-  const isInserted = fields.some((field) => field.inserted);
+  const isFormulaItem = fields.every((field) => extractFormulaConfigFromMeta(field.fieldMeta) !== null);
+  const isInserted = isFormulaItem || fields.some((field) => field.inserted);
 
   return {
     fields,
     primaryField: fields[0],
     groupId,
-    isRequired: fields.some((field) => isRequiredField(field)),
+    isRequired: isFormulaItem ? false : fields.some((field) => isRequiredField(field)),
     isInserted,
     validationError: isInserted ? resolveSigningItemValidationError(fields) : null,
   };

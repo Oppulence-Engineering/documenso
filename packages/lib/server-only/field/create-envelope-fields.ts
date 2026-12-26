@@ -9,6 +9,8 @@ import { PDF } from '@libpdf/core';
 import { EnvelopeType } from '@prisma/client';
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
+import { validateConditionalRuleGraph } from '../../universal/conditional-fields';
+import { validateFormulaFieldGraph } from '../../universal/formula-ast';
 import type { EnvelopeIdOptions } from '../../utils/envelope';
 import { normalizeFieldCoordinates, type TFieldCoordinateSpace } from '../../utils/field-coordinates';
 import { assertFieldGroupAllowedForType, assertFieldGroupsValid } from '../../utils/field-groups';
@@ -374,6 +376,9 @@ export const createEnvelopeFields = async ({
 
       assertFieldGroupsValid([...existingGroupedFields, ...validatedFields]);
     }
+
+    validateFormulaFieldGraph([...lockedEnvelope.fields, ...validatedFields]);
+    validateConditionalRuleGraph([...lockedEnvelope.fields, ...validatedFields]);
 
     const newlyCreatedFields = await tx.field.createManyAndReturn({
       data: validatedFields.map((field) => ({

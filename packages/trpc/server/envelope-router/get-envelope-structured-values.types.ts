@@ -47,6 +47,7 @@ export const ZStructuredFieldValueSchema = z.object({
   groupId: z.string().nullable(),
   type: z.nativeEnum(FieldType),
   value: z.union([z.string(), z.boolean(), z.array(z.string()), z.null()]),
+  typedValue: z.record(z.string(), z.unknown()).nullable().optional(),
   redacted: z.boolean(),
   valueSha256: z.string().nullable(),
   recipientId: z.number().int(),

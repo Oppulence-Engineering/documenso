@@ -6,6 +6,8 @@ import { DEFAULT_DOCUMENT_TIME_ZONE } from '@documenso/lib/constants/time-zones'
 import { DO_NOT_INVALIDATE_QUERY_ON_MUTATION } from '@documenso/lib/constants/trpc';
 import type { EnvelopeForSigningResponse } from '@documenso/lib/server-only/envelope/get-envelope-for-recipient-signing';
 import type { TRecipientActionAuth } from '@documenso/lib/types/document-auth';
+import { evaluateEnvelopeSmartFields } from '@documenso/lib/universal/conditional-fields';
+import { extractFormulaConfigFromMeta } from '@documenso/lib/universal/formula-ast';
 import {
   extractFieldInsertionValues,
   extractGroupedCheckboxInsertionValues,
@@ -77,6 +79,7 @@ export type EnvelopeSigningContextValue = {
   })[];
   assistantRecipients: EnvelopeForSigningResponse['envelope']['recipients'];
   assistantFields: Field[];
+  hiddenFieldIds: Set<number>;
   setSelectedAssistantRecipientId: (_value: number | null) => void;
   selectedAssistantRecipient: EnvelopeForSigningResponse['envelope']['recipients'][number] | null;
 
@@ -136,7 +139,12 @@ const prefillDateFields = (data: EnvelopeForSigningResponse): EnvelopeForSigning
   const prefillField = <T extends { type: FieldType; inserted: boolean; customText: string; fieldMeta: unknown }>(
     field: T,
   ): T => {
-    if (field.type !== FieldType.DATE || field.inserted) {
+    const hasVisibilityRule =
+      Boolean(field.fieldMeta) &&
+      typeof field.fieldMeta === 'object' &&
+      Boolean((field.fieldMeta as { visibilityRule?: unknown }).visibilityRule);
+
+    if (field.type !== FieldType.DATE || field.inserted || hasVisibilityRule) {
       return field;
     }
 
@@ -155,10 +163,14 @@ const prefillDateFields = (data: EnvelopeForSigningResponse): EnvelopeForSigning
     ...data,
     envelope: {
       ...data.envelope,
-      recipients: data.envelope.recipients.map((recipient) => ({
-        ...recipient,
-        fields: recipient.fields.map(prefillField),
-      })),
+      recipients: data.envelope.recipients.map((recipient) =>
+        recipient.id === data.recipient.id
+          ? {
+              ...recipient,
+              fields: recipient.fields.map(prefillField),
+            }
+          : recipient,
+      ),
     },
     recipient: {
       ...data.recipient,
@@ -250,12 +262,83 @@ export const EnvelopeSigningProvider = ({
     })(),
   );
 
+  const smartFieldEval = useMemo(() => {
+    const allFields = envelope.recipients
+      .filter((r) => r.signingStatus !== SigningStatus.SKIPPED_BY_CONDITION)
+      .flatMap((r) => r.fields);
+
+    try {
+      return evaluateEnvelopeSmartFields(allFields, {
+        tolerateFormulaErrors: true,
+      });
+    } catch {
+      return {
+        ruleStates: new Map<number, { visible: boolean; required: boolean; conditionallyRequired: boolean }>(),
+        recomputedLineItemValues: new Map<number, string>(),
+        recomputedFormulaValues: new Map<number, string>(),
+      };
+    }
+  }, [envelope.recipients]);
+
+  const fieldRuleStates = smartFieldEval.ruleStates;
+  const liveFormulaValues = smartFieldEval.recomputedFormulaValues;
+
+  const hiddenFieldIds = useMemo(() => {
+    const ids = new Set<number>();
+
+    for (const [fieldId, state] of fieldRuleStates.entries()) {
+      if (!state.visible) {
+        ids.add(fieldId);
+      }
+    }
+
+    return ids;
+  }, [fieldRuleStates]);
+
+  const applySmartFieldState = <T extends Field>(field: T): T => {
+    const ruleState = fieldRuleStates.get(field.id);
+    const computed = liveFormulaValues.get(field.id);
+    const isFormulaField = extractFormulaConfigFromMeta(field.fieldMeta) !== null;
+    const needsRequiredOverride = Boolean(ruleState?.required) && !field.fieldMeta?.required;
+    const needsReadOnlyOverride = isFormulaField && !field.fieldMeta?.readOnly;
+
+    if (computed === undefined && !needsRequiredOverride && !needsReadOnlyOverride) {
+      return field;
+    }
+
+    return {
+      ...field,
+      ...(computed !== undefined
+        ? {
+            customText: computed,
+            inserted: true,
+          }
+        : {}),
+      ...(field.fieldMeta && (needsRequiredOverride || needsReadOnlyOverride)
+        ? {
+            fieldMeta: {
+              ...field.fieldMeta,
+              ...(needsRequiredOverride ? { required: true } : {}),
+              ...(needsReadOnlyOverride ? { readOnly: true } : {}),
+            },
+          }
+        : {}),
+    };
+  };
+
+  /**
+   * All visible fields for the actual recipient, with dynamic required state and live formula previews applied.
+   */
+  const recipientFields = useMemo(() => {
+    return envelopeData.recipient.fields.filter((field) => !hiddenFieldIds.has(field.id)).map(applySmartFieldState);
+  }, [envelopeData.recipient.fields, hiddenFieldIds, fieldRuleStates, liveFormulaValues]);
+
   /**
    * Every signing item for the actual recipient, sorted by document order.
    */
   const recipientSigningItems = useMemo(
-    () => getSigningItems(envelopeData.recipient.fields, envelope.envelopeItems),
-    [envelopeData.recipient.fields, envelope.envelopeItems],
+    () => getSigningItems(recipientFields, envelope.envelopeItems),
+    [recipientFields, envelope.envelopeItems],
   );
 
   const pendingRecipientSigningItems = useMemo(
@@ -278,13 +361,6 @@ export const EnvelopeSigningProvider = ({
   );
 
   /**
-   * All the fields for the actual recipient.
-   */
-  const recipientFields = useMemo(() => {
-    return envelopeData.recipient.fields;
-  }, [envelopeData.recipient.fields]);
-
-  /**
    * Assistant recipients are those positioned strictly after the assistant —
    * never their own group peers.
    */
@@ -305,8 +381,12 @@ export const EnvelopeSigningProvider = ({
   const assistantFields = useMemo(() => {
     return assistantRecipients
       .filter((r) => r.signingStatus !== SigningStatus.SIGNED)
-      .flatMap((r) => r.fields.filter((field) => field.type !== FieldType.SIGNATURE));
-  }, [assistantRecipients]);
+      .flatMap((r) =>
+        r.fields
+          .filter((field) => field.type !== FieldType.SIGNATURE && !hiddenFieldIds.has(field.id))
+          .map(applySmartFieldState),
+      );
+  }, [assistantRecipients, hiddenFieldIds, fieldRuleStates, liveFormulaValues]);
 
   /**
    * The recipient that the assistant has currently selected to sign on behalf of.
@@ -329,15 +409,17 @@ export const EnvelopeSigningProvider = ({
   const otherRecipientCompletedFields = envelope.recipients
     .filter(({ signingStatus }) => signingStatus === SigningStatus.SIGNED)
     .flatMap((recipient) =>
-      recipient.fields.map((field) => ({
-        ...field,
-        recipient: {
-          name: recipient.name,
-          email: recipient.email,
-          signingStatus: recipient.signingStatus,
-          role: recipient.role,
-        },
-      })),
+      recipient.fields
+        .filter((field) => !hiddenFieldIds.has(field.id))
+        .map((field) => ({
+          ...applySmartFieldState(field),
+          recipient: {
+            name: recipient.name,
+            email: recipient.email,
+            signingStatus: recipient.signingStatus,
+            role: recipient.role,
+          },
+        })),
     )
     .filter((field) => field.inserted);
 
@@ -533,6 +615,7 @@ export const EnvelopeSigningProvider = ({
         otherRecipientCompletedFields,
         assistantRecipients,
         assistantFields,
+        hiddenFieldIds,
         setSelectedAssistantRecipientId,
         selectedAssistantRecipient,
         selectedAssistantRecipientFields,

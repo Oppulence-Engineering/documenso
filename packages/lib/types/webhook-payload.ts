@@ -13,6 +13,7 @@ import {
   WebhookTriggerEvents,
 } from '@prisma/client';
 import { z } from 'zod';
+import { ZComputedLineItemTableSchema } from '../universal/line-item-table';
 import { mapSecondaryIdToDocumentId, mapSecondaryIdToTemplateId } from '../utils/envelope';
 import { ZEnvelopeSealProofSchema } from './seal-proof';
 
@@ -88,6 +89,31 @@ export const ZWebhookDocumentSchema = z.object({
    */
   Recipient: z.array(ZWebhookRecipientSchema),
   sealProof: ZEnvelopeSealProofSchema.optional(),
+  signerAttachments: z
+    .array(
+      z.object({
+        id: z.string(),
+        recipientId: z.number(),
+        label: z.string(),
+        fileName: z.string(),
+        mimeType: z.string(),
+        byteLength: z.number().int().min(0),
+        sha256: z.string(),
+        storageType: z.string(),
+        storageKey: z.string().nullable(),
+        mergeIntoSealedPdf: z.boolean(),
+        createdAt: z.string(),
+      }),
+    )
+    .optional(),
+  lineItemTables: z
+    .array(
+      ZComputedLineItemTableSchema.extend({
+        fieldId: z.string(),
+        externalId: z.string().nullable(),
+      }),
+    )
+    .optional(),
 });
 
 /**

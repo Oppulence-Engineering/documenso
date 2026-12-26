@@ -1,5 +1,6 @@
 import type { TRecipientActionAuth } from '@documenso/lib/types/document-auth';
 import { ZFieldMetaSchema } from '@documenso/lib/types/field-meta';
+import { extractFormulaConfigFromMeta } from '@documenso/lib/universal/formula-ast';
 import { formatFieldTypeName, isFieldMetaRequired } from '@documenso/lib/utils/accessible-field-order';
 import type { FieldWithSignature } from '@documenso/prisma/types/field-with-signature';
 import { FieldRootContainer } from '@documenso/ui/components/field/field';
@@ -57,7 +58,7 @@ export const DocumentSigningFieldContainer = ({
   const { executeActionAuthProcedure, isAuthRedirectRequired } = useRequiredDocumentSigningAuthContext();
 
   const parsedFieldMeta = field.fieldMeta ? ZFieldMetaSchema.parse(field.fieldMeta) : undefined;
-  const readOnlyField = parsedFieldMeta?.readOnly || false;
+  const readOnlyField = Boolean(parsedFieldMeta?.readOnly || extractFormulaConfigFromMeta(parsedFieldMeta));
   const fieldTypeLabel = type ?? formatFieldTypeName(field.type);
   const fieldRequiredLabel = isFieldMetaRequired(parsedFieldMeta, field.type) ? t`Required` : t`Optional`;
   const fieldInsertAriaLabel = t`${fieldTypeLabel} field on page ${field.page} (${fieldRequiredLabel})`;
@@ -124,7 +125,7 @@ export const DocumentSigningFieldContainer = ({
   };
 
   return (
-    <FieldRootContainer color={getRecipientColorStyles(field.fieldMeta?.readOnly ? 'readOnly' : 0)} field={field}>
+    <FieldRootContainer color={getRecipientColorStyles(readOnlyField ? 'readOnly' : 0)} field={field}>
       {!field.inserted && !loading && !readOnlyField && !isDirectInteractiveControl && (
         <button
           type="button"

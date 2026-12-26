@@ -37,6 +37,7 @@ type ValidationErrors = {
   maxValue: string[];
   numberFormat: string[];
   ambiguous: string[];
+  typedFormat: string[];
 };
 
 export type DocumentSigningNumberFieldProps = {
@@ -57,6 +58,7 @@ export const DocumentSigningNumberField = ({ field, onSignField, onUnsignField }
 
   const safeFieldMeta = ZNumberFieldMeta.safeParse(field.fieldMeta);
   const parsedFieldMeta = safeFieldMeta.success ? safeFieldMeta.data : null;
+  const isFormulaField = Boolean(parsedFieldMeta?.formula);
 
   const defaultValue = parsedFieldMeta?.value;
   const [localNumber, setLocalNumber] = useState(() => (parsedFieldMeta?.value ? String(parsedFieldMeta.value) : ''));
@@ -68,6 +70,35 @@ export const DocumentSigningNumberField = ({ field, onSignField, onUnsignField }
     maxValue: [],
     numberFormat: [],
     ambiguous: [],
+    typedFormat: [],
+  };
+
+  const splitValidationErrors = (validationErrors: string[]): ValidationErrors => {
+    const isNumber = validationErrors.filter((error) => error.includes('valid number'));
+    const required = validationErrors.filter((error) => error.includes('required'));
+    const minValue = validationErrors.filter((error) => error.includes('minimum value'));
+    const maxValue = validationErrors.filter((error) => error.includes('maximum value'));
+    const numberFormat = validationErrors.filter((error) => error.includes('number format'));
+    const ambiguous = validationErrors.filter((error) => error.includes('could be read as'));
+    const typedFormat = validationErrors.filter(
+      (error) =>
+        !error.includes('valid number') &&
+        !error.includes('required') &&
+        !error.includes('minimum value') &&
+        !error.includes('maximum value') &&
+        !error.includes('number format') &&
+        !error.includes('could be read as'),
+    );
+
+    return {
+      isNumber,
+      required,
+      minValue,
+      maxValue,
+      numberFormat,
+      ambiguous,
+      typedFormat,
+    };
   };
 
   const [errors, setErrors] = useState(initialErrors);
@@ -88,14 +119,7 @@ export const DocumentSigningNumberField = ({ field, onSignField, onUnsignField }
 
     if (parsedFieldMeta) {
       const validationErrors = validateNumberField(text, parsedFieldMeta, true);
-      setErrors({
-        isNumber: validationErrors.filter((error) => error.includes('valid number')),
-        required: validationErrors.filter((error) => error.includes('required')),
-        minValue: validationErrors.filter((error) => error.includes('minimum value')),
-        maxValue: validationErrors.filter((error) => error.includes('maximum value')),
-        numberFormat: validationErrors.filter((error) => error.includes('number format')),
-        ambiguous: validationErrors.filter((error) => error.includes('could be read as')),
-      });
+      setErrors(splitValidationErrors(validationErrors));
     } else {
       const validationErrors = validateNumberField(text);
       setErrors((prevErrors) => ({
@@ -106,6 +130,15 @@ export const DocumentSigningNumberField = ({ field, onSignField, onUnsignField }
   };
 
   const onDialogSignClick = () => {
+    if (parsedFieldMeta) {
+      const validationErrors = validateNumberField(localNumber, parsedFieldMeta, true);
+
+      if (validationErrors.length > 0) {
+        setErrors(splitValidationErrors(validationErrors));
+        return;
+      }
+    }
+
     setShowNumberModal(false);
 
     void executeActionAuthProcedure({
@@ -165,6 +198,10 @@ export const DocumentSigningNumberField = ({ field, onSignField, onUnsignField }
   };
 
   const onPreSign = () => {
+    if (isFormulaField) {
+      return false;
+    }
+
     if (isAssistantMode) {
       return true;
     }
@@ -173,20 +210,17 @@ export const DocumentSigningNumberField = ({ field, onSignField, onUnsignField }
 
     if (localNumber && parsedFieldMeta) {
       const validationErrors = validateNumberField(localNumber, parsedFieldMeta, true);
-      setErrors({
-        isNumber: validationErrors.filter((error) => error.includes('valid number')),
-        required: validationErrors.filter((error) => error.includes('required')),
-        minValue: validationErrors.filter((error) => error.includes('minimum value')),
-        maxValue: validationErrors.filter((error) => error.includes('maximum value')),
-        numberFormat: validationErrors.filter((error) => error.includes('number format')),
-        ambiguous: validationErrors.filter((error) => error.includes('could be read as')),
-      });
+      setErrors(splitValidationErrors(validationErrors));
     }
 
     return false;
   };
 
   const onRemove = async () => {
+    if (isFormulaField) {
+      return;
+    }
+
     try {
       const payload: TRemovedSignedFieldWithTokenMutationSchema = {
         token: recipient.token,
@@ -229,7 +263,7 @@ export const DocumentSigningNumberField = ({ field, onSignField, onUnsignField }
   }, [showNumberModal]);
 
   useEffect(() => {
-    if (!field.inserted && defaultValue) {
+    if (!isFormulaField && !field.inserted && defaultValue) {
       void executeActionAuthProcedure({
         onReauthFormSubmit: async (authOptions) => await onSign(authOptions),
         actionTarget: field.type,
@@ -311,6 +345,11 @@ export const DocumentSigningNumberField = ({ field, onSignField, onUnsignField }
               {errors.ambiguous?.map((error, index) => (
                 <p key={index} className="mt-2 text-red-500 text-sm">
                   {error}
+                </p>
+              ))}
+              {errors.typedFormat?.map((_error, index) => (
+                <p key={index} className="mt-2 text-red-500 text-sm">
+                  {_(msg`Please enter a valid formatted value`)}
                 </p>
               ))}
             </div>

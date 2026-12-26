@@ -30,7 +30,10 @@ import { extractDerivedDocumentEmailSettings } from '../../types/document-email'
 import { ZFieldMetaSchema } from '../../types/field-meta';
 import { ZSignatureLevelSchema } from '../../types/signature-level';
 import { mapEnvelopeToWebhookDocumentPayload, ZWebhookDocumentSchema } from '../../types/webhook-payload';
+import { evaluateEnvelopeSmartFields, validateConditionalRuleGraph } from '../../universal/conditional-fields';
 import type { ApiRequestMetadata } from '../../universal/extract-request-metadata';
+import { extractFormulaConfigFromMeta, validateFormulaFieldGraph } from '../../universal/formula-ast';
+import { validateTypedFieldValue } from '../../universal/typed-fields';
 import { getFileServerSide } from '../../universal/upload/get-file.server';
 import { putFileServerSide, putPdfFileServerSide } from '../../universal/upload/put-file.server';
 import { isRequiredField } from '../../utils/advanced-fields-helpers';
@@ -50,7 +53,11 @@ import {
 } from '../../utils/envelope-content';
 import { extractFieldInsertionValues, parseCustomTextAsFieldValue } from '../../utils/envelope-signing';
 import { groupFieldsByGroupId } from '../../utils/field-groups';
-import { assertLegacyFieldValueAllowed, getLegacyReadOnlyFieldValue } from '../../utils/legacy-field-signing';
+import {
+  assertLegacyFieldValueAllowed,
+  getLegacyReadOnlyFieldValue,
+  normalizeLegacyFieldValue,
+} from '../../utils/legacy-field-signing';
 import { getRecipientsInActiveSigningStep } from '../../utils/recipient-groups';
 import type { PositionedRecipient } from '../../utils/recipients';
 import {
@@ -265,10 +272,12 @@ export const createDocumentFromDirectTemplate = async ({
 
   await assertOrgEncryptionKeyNotRevoked(directTemplateEnvelope.team.organisationId);
 
-  const recipientsWithMissingFields = getRecipientsWithMissingFields(
-    recipients,
-    recipients.flatMap((recipient) => recipient.fields),
-  );
+  const allTemplateFields = recipients.flatMap((recipient) => recipient.fields);
+
+  validateFormulaFieldGraph(allTemplateFields);
+  validateConditionalRuleGraph(allTemplateFields);
+
+  const recipientsWithMissingFields = getRecipientsWithMissingFields(recipients, allTemplateFields);
 
   if (recipientsWithMissingFields.length > 0) {
     throw new AppError(AppErrorCode.MISSING_SIGNATURE_FIELD, {
@@ -384,40 +393,24 @@ export const createDocumentFromDirectTemplate = async ({
         }),
   );
 
-  // Associate, validate and map to a query every direct template recipient field with the provided fields.
-  // Only process fields that are either required or have been signed by the user
-  const fieldsToProcess = directTemplateRecipient.fields.filter((templateField) => {
-    const signedFieldValue = signedFieldValues.find((value) => value.fieldId === templateField.id);
+  // Always process all direct recipient fields so conditional visibility, formulas, and
+  // line-item tables evaluate across the full dependency graph.
+  const fieldsToProcess = directTemplateRecipient.fields;
 
-    // Custom logic for V2 to include all fields, since v1 excludes read only
-    // and prefilled fields.
-    if (isEnvelopeV2) {
-      return true;
-    }
-
-    // Include if it's required, has a signed value, or is read only with a value set by the sender.
-    return (
-      isRequiredField(templateField) || signedFieldValue !== undefined || readOnlyValueByFieldId.has(templateField.id)
-    );
-  });
-
-  const createDirectRecipientFieldArgs = await Promise.all(
+  const rawDirectRecipientFieldArgs = await Promise.all(
     fieldsToProcess.map(async (templateField) => {
       const signedFieldValue = signedFieldValues.find((value) => value.fieldId === templateField.id);
 
       const { type: fieldType } = templateField;
 
       const isSignatureField = fieldType === FieldType.SIGNATURE || fieldType === FieldType.FREE_SIGNATURE;
+      const isFormulaField = extractFormulaConfigFromMeta(templateField.fieldMeta) !== null;
 
-      const isReadOnlyField = isEnvelopeV2
-        ? !isSignatureField && fieldType !== FieldType.DATE && Boolean(templateField.fieldMeta?.readOnly)
-        : readOnlyValueByFieldId.has(templateField.id);
-
-      if (isRequiredField(templateField) && !signedFieldValue && !isReadOnlyField) {
-        throw new AppError(AppErrorCode.INVALID_BODY, {
-          message: 'Invalid, missing or changed fields',
-        });
-      }
+      const isReadOnlyField =
+        !isFormulaField &&
+        (isEnvelopeV2
+          ? !isSignatureField && fieldType !== FieldType.DATE && Boolean(templateField.fieldMeta?.readOnly)
+          : readOnlyValueByFieldId.has(templateField.id));
 
       if (templateField.type === FieldType.NAME && directRecipientName === undefined) {
         directRecipientName = signedFieldValue?.value?.trim();
@@ -436,14 +429,46 @@ export const createDocumentFromDirectTemplate = async ({
         authOptions: signedFieldValue?.authOptions,
       });
 
-      // The submitted value is ignored rather than rejected, so a client sending a stale or
-      // missing read only value can still complete.
-      if (isReadOnlyField) {
+      if (isFormulaField) {
         return {
           templateField,
-          customText: readOnlyValueByFieldId.get(templateField.id) ?? '',
+          customText: '',
           derivedRecipientActionAuth,
           signature: null,
+          hasSubmittedValue: false,
+        };
+      }
+
+      // The submitted value is ignored rather than rejected, so a client sending a stale or
+      // missing read only value can still complete. Typed formats are validated unconditionally.
+      if (isReadOnlyField) {
+        let readOnlyText = readOnlyValueByFieldId.get(templateField.id) ?? '';
+        const parsedMeta = ZFieldMetaSchema.safeParse(templateField.fieldMeta);
+
+        if (
+          parsedMeta.success &&
+          parsedMeta.data &&
+          (parsedMeta.data.type === 'text' || parsedMeta.data.type === 'number') &&
+          parsedMeta.data.typedFormat
+        ) {
+          const typedResult = validateTypedFieldValue(readOnlyText, parsedMeta.data.typedFormat);
+
+          if (!typedResult.valid) {
+            throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+              message: typedResult.errors.join('. '),
+              statusCode: 422,
+            });
+          }
+
+          readOnlyText = typedResult.normalizedValue;
+        }
+
+        return {
+          templateField,
+          customText: readOnlyText,
+          derivedRecipientActionAuth,
+          signature: null,
+          hasSubmittedValue: readOnlyText.trim().length > 0,
         };
       }
 
@@ -453,6 +478,7 @@ export const createDocumentFromDirectTemplate = async ({
           customText: '',
           derivedRecipientActionAuth,
           signature: null,
+          hasSubmittedValue: false,
         };
       }
 
@@ -463,10 +489,16 @@ export const createDocumentFromDirectTemplate = async ({
       const value = isValueTrimmed ? signedFieldValue.value?.trim() : signedFieldValue.value;
 
       if (isSignatureField) {
+        // Defer missing signature rejection until after conditional visibility evaluation so
+        // conditionally hidden signature fields submitted blank do not block completion.
         if (!value?.trim()) {
-          throw new AppError(AppErrorCode.INVALID_BODY, {
-            message: 'Signature field must have a signature',
-          });
+          return {
+            templateField,
+            customText: '',
+            derivedRecipientActionAuth,
+            signature: null,
+            hasSubmittedValue: false,
+          };
         }
 
         // Decided from the value, not the flag the client sends, since sealing embeds an image
@@ -496,6 +528,7 @@ export const createDocumentFromDirectTemplate = async ({
             signatureImageAsBase64: isSignatureImage ? value : undefined,
             typedSignature: isSignatureImage ? undefined : value,
           },
+          hasSubmittedValue: true,
         };
       }
 
@@ -505,6 +538,7 @@ export const createDocumentFromDirectTemplate = async ({
           customText: DateTime.now().setZone(derivedDocumentMeta.timezone).toFormat(derivedDocumentMeta.dateFormat),
           derivedRecipientActionAuth,
           signature: null,
+          hasSubmittedValue: true,
         };
       }
 
@@ -513,23 +547,35 @@ export const createDocumentFromDirectTemplate = async ({
       if (!isEnvelopeV2) {
         const customText = value ?? '';
 
-        // Signing leaves an optional field blank by not inserting it, so blank skips the checks.
-        if (customText !== '' || isRequiredField(templateField)) {
-          assertLegacyFieldValueAllowed({
-            field: templateField,
-            value: customText,
-          });
+        // Blank values are deferred to post-visibility requiredness checks so hidden required
+        // fields submitted empty do not fail before conditional visibility is evaluated.
+        if (customText === '') {
+          return {
+            templateField,
+            customText: '',
+            derivedRecipientActionAuth,
+            signature: null,
+            hasSubmittedValue: false,
+          };
         }
+
+        assertLegacyFieldValueAllowed({
+          field: templateField,
+          value: customText,
+        });
+
+        const normalizedText = normalizeLegacyFieldValue(templateField, customText);
 
         return {
           templateField,
-          customText,
+          customText: normalizedText,
           derivedRecipientActionAuth,
           signature: null,
+          hasSubmittedValue: normalizedText.length > 0,
         };
       }
 
-      const { customText } = extractFieldInsertionValues({
+      const { customText, inserted } = extractFieldInsertionValues({
         fieldValue: parseCustomTextAsFieldValue(fieldType, value ?? ''),
         field: templateField,
         documentMeta: derivedDocumentMeta,
@@ -540,20 +586,93 @@ export const createDocumentFromDirectTemplate = async ({
         customText,
         derivedRecipientActionAuth,
         signature: null,
+        hasSubmittedValue: inserted,
       };
     }),
   );
 
-  /**
-   * Whether a submitted field should be marked as inserted. On V2, fields in a group act
-   * as one field, so every field is inserted once any field has a value.
-   */
-  const isDirectRecipientFieldInserted = (templateField: Field, customText: string | undefined): boolean => {
-    if (!isEnvelopeV2) {
-      return true;
+  // Unified single-pass topological evaluation of conditional rules, line-item tables, and formulas.
+  const directSmartEval = evaluateEnvelopeSmartFields(
+    rawDirectRecipientFieldArgs.map((arg) => ({
+      ...arg.templateField,
+      customText: arg.customText,
+      inserted: arg.signature !== null || arg.hasSubmittedValue,
+    })),
+    {
+      shouldEvaluateFormula: () => true,
+    },
+  );
+
+  const createDirectRecipientFieldArgs = rawDirectRecipientFieldArgs.map((arg) => {
+    const ruleState = directSmartEval.ruleStates.get(arg.templateField.id);
+
+    if (ruleState?.visible === false) {
+      return {
+        ...arg,
+        customText: '',
+        signature: null,
+        hasSubmittedValue: false,
+      };
     }
 
-    if (customText) {
+    const recomputedTable = directSmartEval.recomputedLineItemValues.get(arg.templateField.id);
+
+    if (recomputedTable !== undefined) {
+      return {
+        ...arg,
+        customText: recomputedTable,
+        hasSubmittedValue: true,
+      };
+    }
+
+    const recomputedFormula = directSmartEval.recomputedFormulaValues.get(arg.templateField.id);
+
+    if (recomputedFormula !== undefined) {
+      let finalFormulaValue = recomputedFormula;
+      const parsedFormulaMeta = ZFieldMetaSchema.safeParse(arg.templateField.fieldMeta);
+
+      if (
+        parsedFormulaMeta.success &&
+        parsedFormulaMeta.data &&
+        (parsedFormulaMeta.data.type === 'text' || parsedFormulaMeta.data.type === 'number') &&
+        parsedFormulaMeta.data.typedFormat
+      ) {
+        const typedResult = validateTypedFieldValue(finalFormulaValue, parsedFormulaMeta.data.typedFormat);
+
+        if (!typedResult.valid) {
+          throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+            message: `Invalid value for typed field ${arg.templateField.externalId ?? arg.templateField.id}: ${typedResult.errors.join('. ')}`,
+            statusCode: 422,
+          });
+        }
+
+        finalFormulaValue = typedResult.normalizedValue;
+      }
+
+      return {
+        ...arg,
+        customText: finalFormulaValue,
+        hasSubmittedValue: true,
+      };
+    }
+
+    return arg;
+  });
+
+  const isDirectRecipientFieldInserted = (
+    templateField: Field,
+    customText: string | undefined,
+    hasSubmittedValue?: boolean,
+  ): boolean => {
+    if (directSmartEval.ruleStates.get(templateField.id)?.visible === false) {
+      return false;
+    }
+
+    if (!isEnvelopeV2) {
+      return Boolean(hasSubmittedValue || customText);
+    }
+
+    if (hasSubmittedValue || customText) {
       return true;
     }
 
@@ -562,16 +681,46 @@ export const createDocumentFromDirectTemplate = async ({
     }
 
     return createDirectRecipientFieldArgs.some(
-      (arg) => arg.templateField.groupId === templateField.groupId && Boolean(arg.customText),
+      (arg) =>
+        arg.templateField.groupId === templateField.groupId &&
+        directSmartEval.ruleStates.get(arg.templateField.id)?.visible !== false &&
+        Boolean(arg.customText),
     );
   };
 
-  // V1 relies on the required field check made while mapping the submitted values above.
+  const visibleDirectFieldArgs = createDirectRecipientFieldArgs.filter(
+    ({ templateField }) => directSmartEval.ruleStates.get(templateField.id)?.visible !== false,
+  );
+
+  for (const arg of visibleDirectFieldArgs) {
+    const ruleState = directSmartEval.ruleStates.get(arg.templateField.id);
+    const inserted =
+      arg.signature !== null ||
+      isDirectRecipientFieldInserted(arg.templateField, arg.customText, arg.hasSubmittedValue);
+    const isEmptyTextOrNumber =
+      (arg.templateField.type === FieldType.TEXT || arg.templateField.type === FieldType.NUMBER) &&
+      !arg.customText.trim();
+
+    if (ruleState?.conditionallyRequired && (!inserted || isEmptyTextOrNumber)) {
+      throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+        message: `Conditionally required field ${arg.templateField.externalId ?? arg.templateField.id} must be completed`,
+        statusCode: 422,
+      });
+    }
+
+    if (!isEnvelopeV2 && isRequiredField(arg.templateField) && !inserted) {
+      throw new AppError(AppErrorCode.INVALID_BODY, {
+        message: 'Invalid, missing or changed fields',
+      });
+    }
+  }
+
+  // V1 relies on the visible required field checks above.
   if (isEnvelopeV2) {
     // Every field in a group which shares its value is marked as inserted once any of them
     // has a value, so a field submitted blank or with another value would end up wrong on
     // the signed document.
-    const sharedValueFields = createDirectRecipientFieldArgs
+    const sharedValueFields = visibleDirectFieldArgs
       .filter(({ templateField }) => isFieldGroupValueShared(templateField.type))
       .map(({ templateField, customText }) => ({ groupId: templateField.groupId, customText: customText ?? '' }));
 
@@ -586,7 +735,7 @@ export const createDocumentFromDirectTemplate = async ({
     // A radio group allows one selection across all of its fields. Signing enforces this
     // by clearing the other fields when one is selected, but these values arrive together,
     // so a submission selecting in several fields has to be rejected.
-    const radioFields = createDirectRecipientFieldArgs
+    const radioFields = visibleDirectFieldArgs
       .filter(({ templateField }) => templateField.type === FieldType.RADIO)
       .map(({ templateField, customText }) => ({ groupId: templateField.groupId, customText: customText ?? '' }));
 
@@ -601,15 +750,31 @@ export const createDocumentFromDirectTemplate = async ({
     assertRecipientFieldsComplete({
       internalVersion: directTemplateEnvelope.internalVersion,
       recipientId: directTemplateRecipient.id,
-      fields: createDirectRecipientFieldArgs.map(({ templateField, customText, signature }) => ({
+      fields: visibleDirectFieldArgs.map(({ templateField, customText, signature, hasSubmittedValue }) => ({
         ...templateField,
         customText: customText ?? '',
-        inserted: signature !== null || isDirectRecipientFieldInserted(templateField, customText),
+        inserted: signature !== null || isDirectRecipientFieldInserted(templateField, customText, hasSubmittedValue),
       })),
     });
   }
 
-  const directTemplateNonSignatureFields = createDirectRecipientFieldArgs.filter(({ signature }) => signature === null);
+  const directTemplateNonSignatureFields = createDirectRecipientFieldArgs.filter(
+    ({ signature, templateField, customText, hasSubmittedValue }) => {
+      if (signature !== null) {
+        return false;
+      }
+
+      if (isEnvelopeV2) {
+        return true;
+      }
+
+      // V1 only creates fields that were inserted, required, or read-only with a value.
+      return (
+        isDirectRecipientFieldInserted(templateField, customText, hasSubmittedValue) ||
+        (directSmartEval.ruleStates.get(templateField.id)?.visible !== false && isRequiredField(templateField))
+      );
+    },
+  );
 
   const directTemplateSignatureFields = createDirectRecipientFieldArgs.filter(({ signature }) => signature !== null);
 
@@ -841,8 +1006,8 @@ export const createDocumentFromDirectTemplate = async ({
         signingOrder: resolveSigningOrder(directTemplateRecipient.id),
         fields: {
           createMany: {
-            data: directTemplateNonSignatureFields.map(({ templateField, customText }) => {
-              const inserted = isDirectRecipientFieldInserted(templateField, customText);
+            data: directTemplateNonSignatureFields.map(({ templateField, customText, hasSubmittedValue }) => {
+              const inserted = isDirectRecipientFieldInserted(templateField, customText, hasSubmittedValue);
 
               return {
                 envelopeId: createdEnvelope.id,
