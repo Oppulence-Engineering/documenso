@@ -8,6 +8,10 @@ import {
   verifyRecipientOtpSessionCookie,
 } from '@documenso/lib/server-only/document/recipient-access-otp-session';
 import { rejectDocumentWithToken } from '@documenso/lib/server-only/document/reject-document-with-token';
+import {
+  extractCompletionFinancialSummary,
+  signCompletionHandoffToken,
+} from '@documenso/lib/server-only/embedding/completion-handoff';
 import { createEnvelopeRecipients } from '@documenso/lib/server-only/recipient/create-envelope-recipients';
 import { deleteEnvelopeRecipient } from '@documenso/lib/server-only/recipient/delete-envelope-recipient';
 import { getRecipientById } from '@documenso/lib/server-only/recipient/get-recipient-by-id';
@@ -18,7 +22,7 @@ import { assertSenderNotDisabled } from '@documenso/lib/server-only/user/assert-
 import { isTspEnvelope } from '@documenso/lib/types/signature-level';
 import { unsafeBuildEnvelopeIdQuery } from '@documenso/lib/utils/envelope';
 import { prisma } from '@documenso/prisma';
-import { EnvelopeType } from '@prisma/client';
+import { DocumentStatus, EnvelopeType, RecipientRole, SigningStatus } from '@prisma/client';
 import { ZGenericSuccessResponse, ZSuccessResponseSchema } from '../schema';
 import { authenticatedProcedure, procedure, router } from '../trpc';
 import { findRecipientSuggestionsRoute } from './find-recipient-suggestions';
@@ -649,6 +653,7 @@ export const recipientRouter = router({
               cookieHeader: ctx.req.headers.get('cookie'),
               envelopeId: envelope.id,
               recipientId: matchingRecipient.id,
+              recipientToken: matchingRecipient.token,
             })
           : false;
 
@@ -674,6 +679,7 @@ export const recipientRouter = router({
           const refreshedCookie = createRecipientOtpSessionCookieValue({
             envelopeId: envelope.id,
             recipientId: matchingRecipient.id,
+            recipientToken: matchingRecipient.token,
             existingCookieHeader: ctx.req.headers.get('cookie'),
           });
           const isSecure = shouldUseSecureCookies();
@@ -681,7 +687,57 @@ export const recipientRouter = router({
           ctx.resHeaders.append('Set-Cookie', buildRecipientOtpSetCookieHeader(refreshedCookie, { isSecure }));
         }
 
-        return { status: 'SIGNED' as const };
+        let handoffToken: string | undefined;
+
+        if (matchingRecipient) {
+          try {
+            const completedEnvelope = await prisma.envelope.findUnique({
+              where: {
+                id: envelope.id,
+              },
+              select: {
+                id: true,
+                externalId: true,
+                fields: {
+                  where: {
+                    inserted: true,
+                    recipient: {
+                      signingStatus: 'SIGNED',
+                    },
+                  },
+                  orderBy: {
+                    id: 'asc',
+                  },
+                  select: {
+                    id: true,
+                    externalId: true,
+                    type: true,
+                    customText: true,
+                    inserted: true,
+                    fieldMeta: true,
+                  },
+                },
+              },
+            });
+
+            if (completedEnvelope) {
+              const financialSummary = extractCompletionFinancialSummary(completedEnvelope.fields);
+              handoffToken = signCompletionHandoffToken({
+                envelopeId: completedEnvelope.id,
+                recipientId: matchingRecipient.id,
+                externalId: completedEnvelope.externalId,
+                ...financialSummary,
+              });
+            }
+          } catch (handoffErr) {
+            ctx.logger.warn({
+              message: 'Failed to mint post-completion handoff token',
+              error: handoffErr instanceof Error ? handoffErr.message : String(handoffErr),
+            });
+          }
+        }
+
+        return { status: 'SIGNED' as const, handoffToken };
       } catch (err) {
         // Resolve retried, stale or concurrent duplicate completion requests
         // idempotently so the client routes the user to the completed page
@@ -691,7 +747,78 @@ export const recipientRouter = router({
             message: 'Recipient attempted to complete a document they have already signed',
           });
 
-          return { status: 'ALREADY_SIGNED' as const };
+          // Enforce pre-view access gates before revealing ALREADY_SIGNED or minting a handoff token.
+          await assertRecipientTokenAccess({
+            token: input.token,
+            cookieHeader: ctx.req.headers.get('cookie'),
+            userId: ctx.user?.id,
+            getHeader: (headerName) => ctx.req.headers.get(headerName),
+            socketRemoteAddress: ctx.metadata.requestMetadata.socketRemoteAddress,
+          });
+
+          let handoffToken: string | undefined;
+
+          try {
+            const recipientRecord = await prisma.recipient.findFirst({
+              where: {
+                token: input.token,
+                role: {
+                  not: RecipientRole.CC,
+                },
+                signingStatus: SigningStatus.SIGNED,
+                envelope: {
+                  ...unsafeBuildEnvelopeIdQuery({ type: 'documentId', id: input.documentId }, EnvelopeType.DOCUMENT),
+                  status: {
+                    in: [DocumentStatus.PENDING, DocumentStatus.COMPLETED],
+                  },
+                  deletedAt: null,
+                  shreddedAt: null,
+                },
+              },
+              select: {
+                id: true,
+                envelope: {
+                  select: {
+                    id: true,
+                    externalId: true,
+                    fields: {
+                      where: {
+                        inserted: true,
+                        recipient: {
+                          signingStatus: SigningStatus.SIGNED,
+                        },
+                      },
+                      orderBy: {
+                        id: 'asc',
+                      },
+                      select: {
+                        id: true,
+                        externalId: true,
+                        type: true,
+                        customText: true,
+                        inserted: true,
+                        fieldMeta: true,
+                      },
+                    },
+                  },
+                },
+              },
+            });
+
+            if (recipientRecord) {
+              const financialSummary = extractCompletionFinancialSummary(recipientRecord.envelope.fields);
+              handoffToken = signCompletionHandoffToken({
+                envelopeId: recipientRecord.envelope.id,
+                recipientId: recipientRecord.id,
+                externalId: recipientRecord.envelope.externalId,
+                ...financialSummary,
+              });
+            }
+          } catch {
+            handoffToken = undefined;
+          }
+
+          return { status: 'ALREADY_SIGNED' as const, handoffToken };
         }
 
         // Log the error for debugging purposes.

@@ -1,19 +1,13 @@
 import { ZAuthenticationResponseJSONSchema } from '@documenso/lib/types/webauthn';
 import { z } from 'zod';
 
-export const ZIssueStepUpReceiptRequestSchema = z.discriminatedUnion('method', [
-  z.object({
-    token: z.string().min(1),
-    method: z.literal('MFA_TOTP'),
-    totpCode: z.string().min(6).max(16),
-  }),
-  z.object({
-    token: z.string().min(1),
-    method: z.literal('WEBAUTHN_PASSKEY'),
-    tokenReference: z.string().min(1),
-    authenticationResponse: ZAuthenticationResponseJSONSchema,
-  }),
-]);
+export const ZIssueStepUpReceiptRequestSchema = z.object({
+  token: z.string().min(1),
+  method: z.enum(['MFA_TOTP', 'WEBAUTHN_PASSKEY']),
+  totpCode: z.string().min(6).max(16).optional(),
+  tokenReference: z.string().min(1).optional(),
+  authenticationResponse: ZAuthenticationResponseJSONSchema.optional(),
+});
 
 export const ZIssueStepUpReceiptResponseSchema = z.object({
   method: z.enum(['MFA_TOTP', 'WEBAUTHN_PASSKEY']),

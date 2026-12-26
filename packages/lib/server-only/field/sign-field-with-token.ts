@@ -15,6 +15,7 @@ import { getRecipientFieldsWhereInput } from '../../utils/recipient-queries';
 import { assertRecipientNotExpired } from '../../utils/recipients';
 import { redactAuditFieldValue } from '../../utils/redact-audit-field';
 import { validateFieldAuth } from '../document/validate-field-auth';
+import { assertEnvelopeNotExpired } from '../envelope/scheduling-policy';
 import { assertSenderNotDisabled } from '../user/assert-user-not-disabled';
 import { lockFieldForSigning } from './lock-field-for-signing';
 
@@ -98,6 +99,7 @@ export const signFieldWithToken = async ({
     throw new Error(`Document ${envelope.id} must be pending for signing`);
   }
 
+  assertEnvelopeNotExpired(envelope);
   assertRecipientNotExpired(recipient);
 
   if (
@@ -169,6 +171,7 @@ export const signFieldWithToken = async ({
       envelopeId: envelope.id,
       fieldId: field.id,
       recipientId: recipient.id,
+      recipientToken: token,
     });
 
     if (lockedField.inserted) {

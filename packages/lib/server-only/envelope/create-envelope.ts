@@ -11,7 +11,13 @@ import { generateDatabaseId, nanoid, prefixedId } from '@documenso/lib/universal
 import type { CreateDocumentAuditLogDataResponse } from '@documenso/lib/utils/document-audit-logs';
 import { createDocumentAuditLogData } from '@documenso/lib/utils/document-audit-logs';
 import { prisma } from '@documenso/prisma';
-import type { DocumentMeta, DocumentVisibility, TemplateType, ValidationFailMode } from '@prisma/client';
+import type {
+  DocumentMeta,
+  DocumentVisibility,
+  ReassignmentPolicy,
+  TemplateType,
+  ValidationFailMode,
+} from '@prisma/client';
 import {
   DocumentSource,
   EnvelopeType,
@@ -52,6 +58,7 @@ import { assertOrgEncryptionKeyNotRevoked } from '../crypto/cmek-envelope';
 import { encryptExistingEnvelopeDocumentDataIfCmekEnabled } from '../crypto/encrypt-existing-envelope-data';
 import { incrementDocumentId, incrementTemplateId } from '../envelope/increment-id';
 import { assertFieldMetaValid } from '../field/validate-field-meta';
+import { type WatermarkConfig, ZWatermarkConfigSchema } from '../pdf/apply-presign-watermark';
 import { assertOrganisationRatesAndLimits } from '../rate-limit/assert-organisation-rates-and-limits';
 import { assignOmittedRecipientSigningOrders } from '../recipient/assign-omitted-recipient-signing-orders';
 import { assertCompatibleRecipientGrouping } from '../signature-level/assert-compatible-recipient-grouping';
@@ -60,7 +67,9 @@ import { resolveSignatureLevel } from '../signature-level/resolve-signature-leve
 import { getTeamSettings } from '../team/get-team-settings';
 import { assertUserNotDisabledById } from '../user/assert-user-not-disabled';
 import { triggerWebhook } from '../webhooks/trigger/trigger-webhook';
+import { type DistributionChannel, ZDistributionChannelsSchema } from '../webhooks/v2/dispatch-multi-channel-delivery';
 import { assertValidationWebhookAccessible } from '../webhooks/v2/run-field-validation-hook';
+import { assertValidScheduleWindow, type ReminderSchedule, ZReminderScheduleSchema } from './scheduling-policy';
 
 type CreateEnvelopeRecipientFieldOptions = TFieldAndMeta & {
   documentDataId: string;
@@ -140,6 +149,12 @@ export type CreateEnvelopeOptions = {
     requireIdv?: boolean;
     accessPolicyJson?: EnvelopeAccessPolicy | null;
     retentionExpiresAt?: Date | null;
+    reassignmentPolicy?: ReassignmentPolicy;
+    scheduledSendAt?: Date | null;
+    expiresAt?: Date | null;
+    reminderScheduleJson?: ReminderSchedule | null;
+    watermarkConfigJson?: WatermarkConfig | null;
+    distributionChannels?: DistributionChannel[];
   };
   attachments?: Array<{
     label: string;
@@ -200,6 +215,12 @@ export const createEnvelope = async ({
     requireIdv,
     accessPolicyJson,
     retentionExpiresAt,
+    reassignmentPolicy,
+    scheduledSendAt,
+    expiresAt,
+    reminderScheduleJson,
+    watermarkConfigJson,
+    distributionChannels,
   } = data;
 
   if (requireFreshStepUp) {
@@ -210,6 +231,24 @@ export const createEnvelope = async ({
     accessPolicyJson !== undefined && accessPolicyJson !== null
       ? ZEnvelopeAccessPolicySchema.parse(accessPolicyJson)
       : undefined;
+
+  assertValidScheduleWindow({
+    scheduledSendAt,
+    expiresAt,
+  });
+
+  const validatedReminderSchedule =
+    reminderScheduleJson !== undefined && reminderScheduleJson !== null
+      ? ZReminderScheduleSchema.parse(reminderScheduleJson)
+      : undefined;
+
+  const validatedWatermarkConfig =
+    watermarkConfigJson !== undefined && watermarkConfigJson !== null
+      ? ZWatermarkConfigSchema.parse(watermarkConfigJson)
+      : undefined;
+
+  const validatedDistributionChannels =
+    distributionChannels !== undefined ? ZDistributionChannelsSchema.parse(distributionChannels) : undefined;
   const envelopeAccessPinHash = accessPin ? hashAccessPin(accessPin) : undefined;
 
   const validatedMetadata = assertValidEnvelopeMetadata(rawMetadata);
@@ -564,6 +603,12 @@ export const createEnvelope = async ({
         requireIdv: requireIdv ?? false,
         accessPolicyJson: validatedAccessPolicy,
         retentionExpiresAt: retentionExpiresAt ?? undefined,
+        reassignmentPolicy: reassignmentPolicy ?? undefined,
+        scheduledSendAt: scheduledSendAt ?? undefined,
+        expiresAt: expiresAt ?? undefined,
+        reminderScheduleJson: validatedReminderSchedule,
+        watermarkConfigJson: validatedWatermarkConfig,
+        distributionChannels: validatedDistributionChannels,
         source: type === EnvelopeType.DOCUMENT ? DocumentSource.DOCUMENT : DocumentSource.TEMPLATE,
         documentMetaId: documentMeta.id,
 

@@ -18,6 +18,7 @@ import type { EnvelopeIdOptions } from '../../utils/envelope';
 import { mapSecondaryIdToDocumentId, unsafeBuildEnvelopeIdQuery } from '../../utils/envelope';
 import { assertRecipientNotExpired } from '../../utils/recipients';
 import { lockEnvelope } from '../envelope/lock-envelope';
+import { assertEnvelopeNotExpired } from '../envelope/scheduling-policy';
 import { assertSenderNotDisabled } from '../user/assert-user-not-disabled';
 
 export type RejectDocumentWithTokenOptions = {
@@ -41,7 +42,7 @@ export async function rejectDocumentWithToken({ token, id, reason, requestMetada
 
   const envelope = recipient?.envelope;
 
-  if (!recipient || !envelope) {
+  if (!recipient || !envelope || envelope.deletedAt !== null || envelope.shreddedAt !== null) {
     throw new AppError(AppErrorCode.NOT_FOUND, {
       message: 'Document or recipient not found',
     });
@@ -61,11 +62,18 @@ export async function rejectDocumentWithToken({ token, id, reason, requestMetada
     });
   }
 
+  assertEnvelopeNotExpired(envelope);
   assertRecipientNotExpired(recipient);
 
   // Update the recipient status to rejected
   const updatedRecipient = await prisma.$transaction(async (tx) => {
     const lockedEnvelope = await lockEnvelope(tx, envelope.id);
+
+    if (lockedEnvelope.deletedAt !== null || lockedEnvelope.shreddedAt !== null) {
+      throw new AppError(AppErrorCode.NOT_FOUND, {
+        message: 'Document or recipient not found',
+      });
+    }
 
     if (lockedEnvelope.status !== DocumentStatus.PENDING) {
       throw new AppError(AppErrorCode.INVALID_REQUEST, {
@@ -73,14 +81,18 @@ export async function rejectDocumentWithToken({ token, id, reason, requestMetada
       });
     }
 
+    assertEnvelopeNotExpired(lockedEnvelope);
+
     const [lockedRecipient, documentMeta] = await Promise.all([
       tx.recipient.findFirst({
         where: {
           id: recipient.id,
           envelopeId: envelope.id,
+          token,
         },
         select: {
           signingStatus: true,
+          expiresAt: true,
         },
       }),
       tx.documentMeta.findUniqueOrThrow({
@@ -93,7 +105,16 @@ export async function rejectDocumentWithToken({ token, id, reason, requestMetada
       }),
     ]);
 
-    if (lockedRecipient?.signingStatus !== SigningStatus.NOT_SIGNED) {
+    if (!lockedRecipient) {
+      throw new AppError(AppErrorCode.NOT_FOUND, {
+        message: `Recipient ${recipient.id} not found for the provided token`,
+        statusCode: 404,
+      });
+    }
+
+    assertRecipientNotExpired(lockedRecipient);
+
+    if (lockedRecipient.signingStatus !== SigningStatus.NOT_SIGNED) {
       throw new AppError(AppErrorCode.INVALID_REQUEST, {
         message: `Recipient ${recipient.id} has already actioned this document`,
       });

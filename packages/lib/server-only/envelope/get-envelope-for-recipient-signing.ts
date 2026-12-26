@@ -19,6 +19,7 @@ import { isRecipientExpired } from '../../utils/recipients';
 import { isRecipientAuthorized } from '../document/is-recipient-authorized';
 import { getTeamSettings } from '../team/get-team-settings';
 import { assertSenderNotDisabled } from '../user/assert-user-not-disabled';
+import { isEnvelopeExpired } from './scheduling-policy';
 
 export type GetRecipientEnvelopeByTokenOptions = {
   token: string;
@@ -303,7 +304,7 @@ export const getEnvelopeForRecipientSigning = async ({
     isRecipientsTurn,
     isCompleted: recipient.signingStatus === SigningStatus.SIGNED || envelope.status === DocumentStatus.COMPLETED,
     isRejected: recipient.signingStatus === SigningStatus.REJECTED || envelope.status === DocumentStatus.REJECTED,
-    isExpired: isRecipientExpired(recipient),
+    isExpired: isRecipientExpired(recipient) || isEnvelopeExpired(envelope),
     sender,
     settings: {
       includeSenderDetails: settings.includeSenderDetails,

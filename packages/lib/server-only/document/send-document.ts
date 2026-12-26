@@ -49,6 +49,7 @@ import { evaluateRecipientRoutingCondition } from '../../utils/routing-condition
 import { loadContentImages } from '../data-content/load-content-images';
 import { getEnvelopeWhereInput } from '../envelope/get-envelope-by-id';
 import { lockEnvelope } from '../envelope/lock-envelope';
+import { assertEnvelopeNotExpired } from '../envelope/scheduling-policy';
 import {
   commitRenderedEnvelopeItems,
   RENDER_CONTENTS_CONCURRENCY,
@@ -57,8 +58,14 @@ import {
 } from '../envelope-content/insert-contents-into-envelope-item';
 import { External2FA } from '../external-2fa/external-2fa';
 import { insertFormValuesInPdf } from '../pdf/insert-form-values-in-pdf';
+import { updateRecipientNextReminder } from '../recipient/update-recipient-next-reminder';
 import { assertUserNotDisabled } from '../user/assert-user-not-disabled';
 import { triggerWebhook } from '../webhooks/trigger/trigger-webhook';
+import {
+  dispatchMultiChannelDelivery,
+  shouldDispatchViaEmail,
+  shouldDispatchViaWebhook,
+} from '../webhooks/v2/dispatch-multi-channel-delivery';
 
 export type SendDocumentOptions = {
   id: EnvelopeIdOptions;
@@ -157,11 +164,17 @@ export const sendDocument = async ({ id, userId, teamId, sendEmail, requestMetad
   });
 
   if (!envelope) {
-    throw new Error('Document not found');
+    throw new AppError(AppErrorCode.NOT_FOUND, {
+      message: 'Document not found',
+      statusCode: 404,
+    });
   }
 
   if (envelope.recipients.length === 0) {
-    throw new Error('Document has no recipients');
+    throw new AppError(AppErrorCode.INVALID_REQUEST, {
+      message: 'Document has no recipients',
+      statusCode: 400,
+    });
   }
 
   // A recipientCount of 0 means unlimited recipients are allowed.
@@ -175,8 +188,13 @@ export const sendDocument = async ({ id, userId, teamId, sendEmail, requestMetad
   }
 
   if (isDocumentCompleted(envelope.status)) {
-    throw new Error('Can not send completed document');
+    throw new AppError(AppErrorCode.INVALID_REQUEST, {
+      message: 'Can not send completed document',
+      statusCode: 400,
+    });
   }
+
+  assertEnvelopeNotExpired(envelope);
 
   const legacyDocumentId = mapSecondaryIdToDocumentId(envelope.secondaryId);
 
@@ -189,7 +207,10 @@ export const sendDocument = async ({ id, userId, teamId, sendEmail, requestMetad
   }
 
   if (envelope.envelopeItems.length === 0) {
-    throw new Error('Missing envelope items');
+    throw new AppError(AppErrorCode.INVALID_REQUEST, {
+      message: 'Missing envelope items',
+      statusCode: 400,
+    });
   }
 
   if (envelope.formValues && envelope.status === DocumentStatus.DRAFT) {
@@ -286,6 +307,7 @@ export const sendDocument = async ({ id, userId, teamId, sendEmail, requestMetad
         const lockedEnvelope = await lockEnvelope(tx, envelope.id);
 
         assertStatusUnchangedSinceRead(envelope, lockedEnvelope.status);
+        assertEnvelopeNotExpired(lockedEnvelope);
 
         const lockedRecipients = await tx.recipient.findMany({
           where: {
@@ -339,9 +361,10 @@ export const sendDocument = async ({ id, userId, teamId, sendEmail, requestMetad
     }
 
     // For a draft, `commitRenderedEnvelopeItems` above has already taken this lock first.
-    const { status: lockedStatus } = await lockEnvelope(tx, envelope.id);
+    const lockedEnvelopeRow = await lockEnvelope(tx, envelope.id);
 
-    assertStatusUnchangedSinceRead(envelope, lockedStatus);
+    assertStatusUnchangedSinceRead(envelope, lockedEnvelopeRow.status);
+    assertEnvelopeNotExpired(lockedEnvelopeRow);
 
     if (envelope.status === DocumentStatus.DRAFT) {
       await tx.documentAuditLog.create({
@@ -545,6 +568,7 @@ export const sendDocument = async ({ id, userId, teamId, sendEmail, requestMetad
       },
       data: {
         status: DocumentStatus.PENDING,
+        scheduledSendAt: null,
       },
       include: {
         documentMeta: true,
@@ -562,19 +586,76 @@ export const sendDocument = async ({ id, userId, teamId, sendEmail, requestMetad
     sendEmail,
   });
 
-  await Promise.all(
-    recipientsToNotify.map(async (recipient) => {
-      await jobs.triggerJob({
-        name: 'send.signing.requested.email',
-        payload: {
-          userId,
-          documentId: legacyDocumentId,
-          recipientId: recipient.id,
-          requestMetadata: requestMetadata?.requestMetadata,
-        },
-      });
-    }),
-  );
+  const emailChannelEnabled = shouldDispatchViaEmail(updatedEnvelope.distributionChannels);
+
+  if (emailChannelEnabled) {
+    await Promise.all(
+      recipientsToNotify.map(async (recipient) => {
+        await jobs.triggerJob({
+          name: 'send.signing.requested.email',
+          payload: {
+            userId,
+            documentId: legacyDocumentId,
+            recipientId: recipient.id,
+            requestMetadata: requestMetadata?.requestMetadata,
+          },
+        });
+      }),
+    );
+  }
+
+  if (sendEmail !== false && shouldDispatchViaWebhook(updatedEnvelope.distributionChannels)) {
+    const webhookRecipients = getSigningRequestRecipients({
+      envelope: {
+        ...envelope,
+        documentMeta: updatedEnvelope.documentMeta,
+        recipients: updatedEnvelope.recipients,
+      },
+      sendEmail: true,
+    });
+
+    await Promise.allSettled(
+      webhookRecipients.map(async (recipient) => {
+        const delivery = await dispatchMultiChannelDelivery({
+          envelope: {
+            id: updatedEnvelope.id,
+            externalId: updatedEnvelope.externalId,
+            title: updatedEnvelope.title,
+            metadata: updatedEnvelope.metadata,
+          },
+          teamId,
+          recipient,
+          deliveryKind: 'INVITE',
+          locale: updatedEnvelope.documentMeta?.language ?? 'en',
+        });
+
+        if (delivery.delivered > 0) {
+          const sentAt = new Date();
+          const updated = await prisma.recipient.updateMany({
+            where: {
+              id: recipient.id,
+              token: recipient.token,
+              sendStatus: SendStatus.NOT_SENT,
+            },
+            data: {
+              sendStatus: SendStatus.SENT,
+              sentAt,
+            },
+          });
+
+          if (updated.count === 1) {
+            await updateRecipientNextReminder({
+              recipientId: recipient.id,
+              recipientToken: recipient.token,
+              envelopeId: updatedEnvelope.id,
+              sentAt,
+              lastReminderSentAt: null,
+            });
+          }
+        }
+      }),
+    );
+  }
 
   await triggerWebhook({
     event: WebhookTriggerEvents.DOCUMENT_SENT,

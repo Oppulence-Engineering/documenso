@@ -79,6 +79,8 @@ describe('inline revision comments & negotiation guard (F020 / #18)', () => {
         {
           id: 'cmt_1',
           envelopeItemId: 'item_1',
+          parentCommentId: null,
+          status: 'OPEN',
           page: 3,
           bbox: { x: 0.15, y: 0.4, w: 0.6, h: 0.1 },
           text: 'Change governing law to Delaware',

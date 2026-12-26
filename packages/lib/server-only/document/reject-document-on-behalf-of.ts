@@ -19,6 +19,7 @@ import { assertRecipientNotExpired } from '../../utils/recipients';
 import { buildTeamWhereQuery } from '../../utils/teams';
 import { getEnvelopeWhereInput } from '../envelope/get-envelope-by-id';
 import { lockEnvelope } from '../envelope/lock-envelope';
+import { assertEnvelopeNotExpired } from '../envelope/scheduling-policy';
 import { findUserByProvidedEmail } from '../user/find-user-by-provided-email';
 
 export type RejectDocumentOnBehalfOfOptions = {
@@ -86,7 +87,7 @@ export async function rejectDocumentOnBehalfOf({
 
   const envelope = recipient?.envelope;
 
-  if (!recipient || !envelope) {
+  if (!recipient || !envelope || envelope.deletedAt !== null || envelope.shreddedAt !== null) {
     throw new AppError(AppErrorCode.NOT_FOUND, {
       message: 'Document or recipient not found',
     });
@@ -104,6 +105,7 @@ export async function rejectDocumentOnBehalfOf({
     });
   }
 
+  assertEnvelopeNotExpired(envelope);
   assertRecipientNotExpired(recipient);
 
   // Resolve the user the rejection should be attributed to. When `actAsEmail`
@@ -116,6 +118,12 @@ export async function rejectDocumentOnBehalfOf({
   // audit log within the same transaction.
   const updatedRecipient = await prisma.$transaction(async (tx) => {
     const lockedEnvelope = await lockEnvelope(tx, envelope.id);
+
+    if (lockedEnvelope.deletedAt !== null || lockedEnvelope.shreddedAt !== null) {
+      throw new AppError(AppErrorCode.NOT_FOUND, {
+        message: 'Document or recipient not found',
+      });
+    }
 
     const lockedRecipient = await tx.recipient.findFirst({
       where: {
@@ -130,7 +138,17 @@ export async function rejectDocumentOnBehalfOf({
       });
     }
 
-    if (lockedRecipient?.signingStatus !== SigningStatus.NOT_SIGNED) {
+    assertEnvelopeNotExpired(lockedEnvelope);
+
+    if (!lockedRecipient) {
+      throw new AppError(AppErrorCode.NOT_FOUND, {
+        message: `Recipient ${recipient.id} not found`,
+      });
+    }
+
+    assertRecipientNotExpired(lockedRecipient);
+
+    if (lockedRecipient.signingStatus !== SigningStatus.NOT_SIGNED) {
       throw new AppError(AppErrorCode.INVALID_REQUEST, {
         message: `Recipient ${recipient.id} has already actioned this document`,
       });

@@ -1478,10 +1478,14 @@ export type DocumensoApiPaths = {
                 formula?: { expression: string; precision: number; outputMode: 'decimal' | 'integer_minor' };
                 lineItemTable?: {
                   currency: string;
+                  allowNegativeTotal: boolean;
+                  requiredSelectionGroups?: Array<string>;
                   rows: Array<{
                     itemKey: string;
                     label: string;
                     unitAmountMinor: number;
+                    allowNegative: boolean;
+                    selectionGroup?: string;
                     currency: string;
                     selectable: boolean;
                     selectedDefault: boolean;
@@ -1749,10 +1753,14 @@ export type DocumensoApiPaths = {
                     formula?: { expression: string; precision?: number; outputMode?: 'decimal' | 'integer_minor' };
                     lineItemTable?: {
                       currency: string;
+                      allowNegativeTotal?: boolean;
+                      requiredSelectionGroups?: Array<string>;
                       rows: Array<{
                         itemKey: string;
                         label: string;
                         unitAmountMinor: number;
+                        allowNegative?: boolean;
+                        selectionGroup?: string;
                         currency: string;
                         selectable?: boolean;
                         selectedDefault?: boolean;
@@ -2142,10 +2150,14 @@ export type DocumensoApiPaths = {
                   formula?: { expression: string; precision: number; outputMode: 'decimal' | 'integer_minor' };
                   lineItemTable?: {
                     currency: string;
+                    allowNegativeTotal: boolean;
+                    requiredSelectionGroups?: Array<string>;
                     rows: Array<{
                       itemKey: string;
                       label: string;
                       unitAmountMinor: number;
+                      allowNegative: boolean;
+                      selectionGroup?: string;
                       currency: string;
                       selectable: boolean;
                       selectedDefault: boolean;
@@ -2453,10 +2465,14 @@ export type DocumensoApiPaths = {
               formula?: { expression: string; precision: number; outputMode: 'decimal' | 'integer_minor' };
               lineItemTable?: {
                 currency: string;
+                allowNegativeTotal: boolean;
+                requiredSelectionGroups?: Array<string>;
                 rows: Array<{
                   itemKey: string;
                   label: string;
                   unitAmountMinor: number;
+                  allowNegative: boolean;
+                  selectionGroup?: string;
                   currency: string;
                   selectable: boolean;
                   selectedDefault: boolean;
@@ -2668,10 +2684,14 @@ export type DocumensoApiPaths = {
                 formula?: { expression: string; precision?: number; outputMode?: 'decimal' | 'integer_minor' };
                 lineItemTable?: {
                   currency: string;
+                  allowNegativeTotal?: boolean;
+                  requiredSelectionGroups?: Array<string>;
                   rows: Array<{
                     itemKey: string;
                     label: string;
                     unitAmountMinor: number;
+                    allowNegative?: boolean;
+                    selectionGroup?: string;
                     currency: string;
                     selectable?: boolean;
                     selectedDefault?: boolean;
@@ -2892,10 +2912,14 @@ export type DocumensoApiPaths = {
               formula?: { expression: string; precision: number; outputMode: 'decimal' | 'integer_minor' };
               lineItemTable?: {
                 currency: string;
+                allowNegativeTotal: boolean;
+                requiredSelectionGroups?: Array<string>;
                 rows: Array<{
                   itemKey: string;
                   label: string;
                   unitAmountMinor: number;
+                  allowNegative: boolean;
+                  selectionGroup?: string;
                   currency: string;
                   selectable: boolean;
                   selectedDefault: boolean;
@@ -3108,10 +3132,14 @@ export type DocumensoApiPaths = {
                   formula?: { expression: string; precision?: number; outputMode?: 'decimal' | 'integer_minor' };
                   lineItemTable?: {
                     currency: string;
+                    allowNegativeTotal?: boolean;
+                    requiredSelectionGroups?: Array<string>;
                     rows: Array<{
                       itemKey: string;
                       label: string;
                       unitAmountMinor: number;
+                      allowNegative?: boolean;
+                      selectionGroup?: string;
                       currency: string;
                       selectable?: boolean;
                       selectedDefault?: boolean;
@@ -3334,10 +3362,14 @@ export type DocumensoApiPaths = {
                 formula?: { expression: string; precision: number; outputMode: 'decimal' | 'integer_minor' };
                 lineItemTable?: {
                   currency: string;
+                  allowNegativeTotal: boolean;
+                  requiredSelectionGroups?: Array<string>;
                   rows: Array<{
                     itemKey: string;
                     label: string;
                     unitAmountMinor: number;
+                    allowNegative: boolean;
+                    selectionGroup?: string;
                     currency: string;
                     selectable: boolean;
                     selectedDefault: boolean;
@@ -3553,10 +3585,14 @@ export type DocumensoApiPaths = {
                 formula?: { expression: string; precision?: number; outputMode?: 'decimal' | 'integer_minor' };
                 lineItemTable?: {
                   currency: string;
+                  allowNegativeTotal?: boolean;
+                  requiredSelectionGroups?: Array<string>;
                   rows: Array<{
                     itemKey: string;
                     label: string;
                     unitAmountMinor: number;
+                    allowNegative?: boolean;
+                    selectionGroup?: string;
                     currency: string;
                     selectable?: boolean;
                     selectedDefault?: boolean;
@@ -3777,10 +3813,14 @@ export type DocumensoApiPaths = {
               formula?: { expression: string; precision: number; outputMode: 'decimal' | 'integer_minor' };
               lineItemTable?: {
                 currency: string;
+                allowNegativeTotal: boolean;
+                requiredSelectionGroups?: Array<string>;
                 rows: Array<{
                   itemKey: string;
                   label: string;
                   unitAmountMinor: number;
+                  allowNegative: boolean;
+                  selectionGroup?: string;
                   currency: string;
                   selectable: boolean;
                   selectedDefault: boolean;
@@ -3993,10 +4033,14 @@ export type DocumensoApiPaths = {
                   formula?: { expression: string; precision?: number; outputMode?: 'decimal' | 'integer_minor' };
                   lineItemTable?: {
                     currency: string;
+                    allowNegativeTotal?: boolean;
+                    requiredSelectionGroups?: Array<string>;
                     rows: Array<{
                       itemKey: string;
                       label: string;
                       unitAmountMinor: number;
+                      allowNegative?: boolean;
+                      selectionGroup?: string;
                       currency: string;
                       selectable?: boolean;
                       selectedDefault?: boolean;
@@ -4219,10 +4263,14 @@ export type DocumensoApiPaths = {
                 formula?: { expression: string; precision: number; outputMode: 'decimal' | 'integer_minor' };
                 lineItemTable?: {
                   currency: string;
+                  allowNegativeTotal: boolean;
+                  requiredSelectionGroups?: Array<string>;
                   rows: Array<{
                     itemKey: string;
                     label: string;
                     unitAmountMinor: number;
+                    allowNegative: boolean;
+                    selectionGroup?: string;
                     currency: string;
                     selectable: boolean;
                     selectedDefault: boolean;
@@ -4522,10 +4570,14 @@ export type DocumensoApiPaths = {
                 formula?: { expression: string; precision: number; outputMode: 'decimal' | 'integer_minor' };
                 lineItemTable?: {
                   currency: string;
+                  allowNegativeTotal: boolean;
+                  requiredSelectionGroups?: Array<string>;
                   rows: Array<{
                     itemKey: string;
                     label: string;
                     unitAmountMinor: number;
+                    allowNegative: boolean;
+                    selectionGroup?: string;
                     currency: string;
                     selectable: boolean;
                     selectedDefault: boolean;
@@ -4865,10 +4917,14 @@ export type DocumensoApiPaths = {
                 formula?: { expression: string; precision: number; outputMode: 'decimal' | 'integer_minor' };
                 lineItemTable?: {
                   currency: string;
+                  allowNegativeTotal: boolean;
+                  requiredSelectionGroups?: Array<string>;
                   rows: Array<{
                     itemKey: string;
                     label: string;
                     unitAmountMinor: number;
+                    allowNegative: boolean;
+                    selectionGroup?: string;
                     currency: string;
                     selectable: boolean;
                     selectedDefault: boolean;
@@ -5122,10 +5178,14 @@ export type DocumensoApiPaths = {
                   formula?: { expression: string; precision: number; outputMode: 'decimal' | 'integer_minor' };
                   lineItemTable?: {
                     currency: string;
+                    allowNegativeTotal: boolean;
+                    requiredSelectionGroups?: Array<string>;
                     rows: Array<{
                       itemKey: string;
                       label: string;
                       unitAmountMinor: number;
+                      allowNegative: boolean;
+                      selectionGroup?: string;
                       currency: string;
                       selectable: boolean;
                       selectedDefault: boolean;
@@ -5630,10 +5690,14 @@ export type DocumensoApiPaths = {
                 formula?: { expression: string; precision: number; outputMode: 'decimal' | 'integer_minor' };
                 lineItemTable?: {
                   currency: string;
+                  allowNegativeTotal: boolean;
+                  requiredSelectionGroups?: Array<string>;
                   rows: Array<{
                     itemKey: string;
                     label: string;
                     unitAmountMinor: number;
+                    allowNegative: boolean;
+                    selectionGroup?: string;
                     currency: string;
                     selectable: boolean;
                     selectedDefault: boolean;
@@ -6587,6 +6651,19 @@ export type DocumensoApiPaths = {
                 };
               }
             | {
+                type: 'RECIPIENT_REASSIGNED';
+                data: {
+                  recipientId: number;
+                  previousEmail: string;
+                  previousName: string;
+                  newEmail: string;
+                  newName: string;
+                  reason: string | null;
+                  policy: string;
+                  initiatedBy: 'RECIPIENT' | 'TEAM_MEMBER';
+                };
+              }
+            | {
                 type: 'DOCUMENT_RECIPIENT_EXPIRED';
                 data: { recipientEmail: string; recipientName: string; recipientId: number };
               }
@@ -6780,6 +6857,81 @@ export type DocumensoApiPaths = {
   '/envelope/{envelopeId}/certificate/download': {
     GET: { params: { envelopeId: string }; query: never; body: never; response: unknown };
   };
+  '/envelope/{envelopeId}/engagement': {
+    GET: {
+      params: { envelopeId: string };
+      query: never;
+      body: never;
+      response: {
+        envelopeId: string;
+        totalEvents: number;
+        totalOpens: number;
+        uniqueSessions: number;
+        totalDwellMs: number;
+        totalDownloads: number;
+        totalPrints: number;
+        intentScore: number;
+        lastActivityAt: string | null;
+        perPageMetrics: Array<{
+          page: number;
+          viewCount: number;
+          totalDwellMs: number;
+          avgDwellMs: number;
+          uniqueSessions: number;
+        }>;
+        perRecipientMetrics: Array<{
+          recipientId: number;
+          openCount: number;
+          pageViewCount: number;
+          totalDwellMs: number;
+          downloadCount: number;
+          printCount: number;
+          lastActivityAt: string;
+        }>;
+      };
+    };
+  };
+  '/envelope/{envelopeId}/evidence-bundle': {
+    GET: {
+      params: { envelopeId: string };
+      query: { batesPrefix?: string; redactPii?: boolean };
+      body: never;
+      response: {
+        envelopeId: string;
+        filename: string;
+        contentType: 'application/zip';
+        zipBase64: string;
+        zipSha256: string;
+        manifestSha256: string;
+        fileCount: number;
+        batesIndex: Array<{ batesNumber: string; path: string; sha256: string; byteLength: number }>;
+      };
+    };
+  };
+  '/envelope/{envelopeId}/item/{envelopeItemId}/replace': {
+    POST: {
+      params: { envelopeId: string; envelopeItemId: string };
+      query: never;
+      body: {
+        source: {
+          sourceType: 'typst' | 'html' | 'docx_base64' | 'pdf_base64';
+          source: string;
+          filename?: string;
+          assets?: Array<{ filename: string; contentBase64: string; mimeType?: string }>;
+        };
+        title?: string;
+        changeSummary?: string;
+      };
+      response: {
+        envelopeId: string;
+        envelopeItemId: string;
+        documentDataId: string;
+        title: string;
+        sha256: string;
+        versionNumber?: number;
+      };
+    };
+  };
   '/envelope/{envelopeId}/legal-hold': {
     POST: {
       params: { envelopeId: string };
@@ -6866,11 +7018,52 @@ export type DocumensoApiPaths = {
           id: string;
           recipientId: number;
           envelopeItemId: string | null;
+          parentCommentId: string | null;
+          status: 'OPEN' | 'RESOLVED' | 'REJECTED';
+          resolvedInVersion: number | null;
+          resolvedByUserId: number | null;
+          resolvedAt: string | null;
           page: number;
           bbox: { x: number; y: number; w: number; h: number };
           text: string;
           createdAt: string;
         }>;
+      };
+    };
+  };
+  '/envelope/{envelopeId}/revision-comments/resolve': {
+    POST: {
+      params: { envelopeId: string };
+      query: never;
+      body: { commentIds: Array<string>; status: 'OPEN' | 'RESOLVED' | 'REJECTED'; resolvedInVersion?: number | null };
+      response: {
+        envelopeId: string;
+        updatedCount: number;
+        comments: Array<{
+          id: string;
+          parentCommentId: string | null;
+          status: 'OPEN' | 'RESOLVED' | 'REJECTED';
+          resolvedInVersion: number | null;
+          resolvedByUserId: number | null;
+          resolvedAt: string | null;
+        }>;
+      };
+    };
+  };
+  '/envelope/{envelopeId}/schedule': {
+    POST: {
+      params: { envelopeId: string };
+      query: never;
+      body: {
+        scheduledSendAt?: string | null;
+        expiresAt?: string | null;
+        reminderSchedule?: { intervalsHours: Array<number>; pauseOnOpenRevision?: boolean } | null;
+      };
+      response: {
+        envelopeId: string;
+        scheduledSendAt: string | null;
+        expiresAt: string | null;
+        reminderSchedule: { intervalsHours: Array<number>; pauseOnOpenRevision: boolean } | null;
       };
     };
   };
@@ -7024,6 +7217,50 @@ export type DocumensoApiPaths = {
       };
     };
   };
+  '/envelope/{envelopeId}/versions': {
+    GET: {
+      params: { envelopeId: string };
+      query: { envelopeItemId?: string };
+      body: never;
+      response: {
+        envelopeId: string;
+        versions: Array<{
+          id: string;
+          envelopeId: string;
+          envelopeItemId: string;
+          versionNumber: number;
+          documentDataId: string;
+          sha256: string;
+          pageCount: number;
+          changeSummary: string | null;
+          createdByUserId: number | null;
+          createdAt: string;
+        }>;
+      };
+    };
+  };
+  '/envelope/{envelopeId}/versions/diff': {
+    GET: {
+      params: { envelopeId: string };
+      query: { envelopeItemId: string; fromVersion: number; toVersion: number };
+      body: never;
+      response: {
+        envelopeId: string;
+        envelopeItemId: string;
+        fromVersionNumber: number;
+        toVersionNumber: number;
+        sha256Changed: boolean;
+        fromSha256: string;
+        toSha256: string;
+        fromPageCount: number;
+        toPageCount: number;
+        pageCountDelta: number;
+        resolvedCommentIds: Array<string>;
+        rejectedCommentIds: Array<string>;
+        openCommentCount: number;
+      };
+    };
+  };
   '/envelope/attachment': {
     GET: {
       params: never;
@@ -7145,6 +7382,367 @@ export type DocumensoApiPaths = {
       };
     };
   };
+  '/envelope/compile': {
+    POST: {
+      params: never;
+      query: never;
+      body: {
+        title: string;
+        type: 'DOCUMENT' | 'TEMPLATE';
+        delegatedDocumentOwner?: string;
+        externalId?: string;
+        visibility?: 'EVERYONE' | 'MANAGER_AND_ABOVE' | 'ADMIN';
+        globalAccessAuth?: Array<'ACCOUNT' | 'TWO_FACTOR_AUTH' | 'EXTERNAL_TWO_FACTOR_AUTH'>;
+        globalActionAuth?: Array<'ACCOUNT' | 'PASSKEY' | 'TWO_FACTOR_AUTH' | 'PASSWORD'>;
+        formValues?: Record<string, string | boolean | number>;
+        metadata?: Record<string, unknown>;
+        manifestSha256?: string | null;
+        allowNegotiation?: boolean;
+        supersededByEnvelopeId?: string | null;
+        validationWebhookId?: string | null;
+        validationFailMode?: 'FAIL_CLOSED' | 'FAIL_OPEN';
+        requireFreshStepUp?: boolean;
+        accessPin?: string | null;
+        requireIdv?: boolean;
+        accessPolicyJson?: {
+          allowedCidrs?: Array<string>;
+          deniedCidrs?: Array<string>;
+          allowedCountries?: Array<string>;
+          deniedCountries?: Array<string>;
+        } | null;
+        retentionExpiresAt?: string | null;
+        reassignmentPolicy?: 'DISABLED' | 'SAME_EMAIL_DOMAIN' | 'ANY_EMAIL';
+        scheduledSendAt?: string | null;
+        expiresAt?: string | null;
+        reminderScheduleJson?: { intervalsHours: Array<number>; pauseOnOpenRevision?: boolean } | null;
+        watermarkConfigJson?: {
+          enabled: boolean;
+          textTemplate?: string;
+          opacity?: number;
+          fontSize?: number;
+          includeEmail?: boolean;
+          includeDate?: boolean;
+          includeIpHash?: boolean;
+        } | null;
+        distributionChannels?: Array<'email' | 'webhook_dispatch'>;
+        folderId?: string;
+        recipients?: Array<{
+          email: '' | string;
+          name: string;
+          role: 'CC' | 'SIGNER' | 'VIEWER' | 'APPROVER' | 'ASSISTANT';
+          signingOrder?: number;
+          accessAuth?: Array<'ACCOUNT' | 'TWO_FACTOR_AUTH' | 'EXTERNAL_TWO_FACTOR_AUTH'>;
+          actionAuth?: Array<'ACCOUNT' | 'PASSKEY' | 'TWO_FACTOR_AUTH' | 'PASSWORD' | 'EXPLICIT_NONE'>;
+          routingConditionJson?: {
+            whenFieldExternalId: string;
+            operator: 'eq' | 'neq' | 'gt' | 'gte' | 'lt' | 'lte' | 'in' | 'checked';
+            value: string | number | boolean | Array<string>;
+          } | null;
+          accessPin?: string | null;
+          requireIdv?: boolean;
+          fields?: Array<
+            (
+              | {
+                  type: 'SIGNATURE';
+                  fieldMeta?: {
+                    label?: string;
+                    placeholder?: string;
+                    required?: boolean;
+                    readOnly?: boolean;
+                    redactPii?: boolean;
+                    visibilityRule?: OpenApiComponents['FieldConditionRule'];
+                    requiredRule?: OpenApiComponents['FieldConditionRule'];
+                    fontSize?: number;
+                    overflow?: 'auto' | 'horizontal' | 'vertical' | 'crop';
+                    type: 'signature';
+                  };
+                }
+              | { type: 'FREE_SIGNATURE' }
+              | {
+                  type: 'INITIALS';
+                  fieldMeta?: {
+                    label?: string;
+                    placeholder?: string;
+                    required?: boolean;
+                    readOnly?: boolean;
+                    redactPii?: boolean;
+                    visibilityRule?: OpenApiComponents['FieldConditionRule'];
+                    requiredRule?: OpenApiComponents['FieldConditionRule'];
+                    fontSize?: number;
+                    overflow?: 'auto' | 'horizontal' | 'vertical' | 'crop';
+                    type: 'initials';
+                    textAlign?: 'left' | 'center' | 'right';
+                    fontFamily?: 'sans-serif' | 'handwriting';
+                  };
+                }
+              | {
+                  type: 'NAME';
+                  fieldMeta?: {
+                    label?: string;
+                    placeholder?: string;
+                    required?: boolean;
+                    readOnly?: boolean;
+                    redactPii?: boolean;
+                    visibilityRule?: OpenApiComponents['FieldConditionRule'];
+                    requiredRule?: OpenApiComponents['FieldConditionRule'];
+                    fontSize?: number;
+                    overflow?: 'auto' | 'horizontal' | 'vertical' | 'crop';
+                    type: 'name';
+                    textAlign?: 'left' | 'center' | 'right';
+                  };
+                }
+              | {
+                  type: 'EMAIL';
+                  fieldMeta?: {
+                    label?: string;
+                    placeholder?: string;
+                    required?: boolean;
+                    readOnly?: boolean;
+                    redactPii?: boolean;
+                    visibilityRule?: OpenApiComponents['FieldConditionRule'];
+                    requiredRule?: OpenApiComponents['FieldConditionRule'];
+                    fontSize?: number;
+                    overflow?: 'auto' | 'horizontal' | 'vertical' | 'crop';
+                    type: 'email';
+                    textAlign?: 'left' | 'center' | 'right';
+                  };
+                }
+              | {
+                  type: 'DATE';
+                  fieldMeta?: {
+                    label?: string;
+                    placeholder?: string;
+                    required?: boolean;
+                    readOnly?: boolean;
+                    redactPii?: boolean;
+                    visibilityRule?: OpenApiComponents['FieldConditionRule'];
+                    requiredRule?: OpenApiComponents['FieldConditionRule'];
+                    fontSize?: number;
+                    overflow?: 'auto' | 'horizontal' | 'vertical' | 'crop';
+                    type: 'date';
+                    textAlign?: 'left' | 'center' | 'right';
+                  };
+                }
+              | {
+                  type: 'TEXT';
+                  fieldMeta?: {
+                    label?: string;
+                    placeholder?: string;
+                    required?: boolean;
+                    readOnly?: boolean;
+                    redactPii?: boolean;
+                    visibilityRule?: OpenApiComponents['FieldConditionRule'];
+                    requiredRule?: OpenApiComponents['FieldConditionRule'];
+                    fontSize?: number;
+                    overflow?: 'auto' | 'horizontal' | 'vertical' | 'crop';
+                    type: 'text';
+                    text?: string;
+                    characterLimit?: number;
+                    typedFormat?:
+                      | { kind: 'currency_minor'; currency: string; minMinor?: number; maxMinor?: number }
+                      | { kind: 'percentage_bps'; minBps?: number; maxBps?: number }
+                      | { kind: 'iso_date'; minDate?: string; maxDate?: string }
+                      | { kind: 'iban' }
+                      | { kind: 'routing_number' }
+                      | { kind: 'tax_id'; subtype?: 'ein' | 'ssn' | 'vat_eu' | 'generic' }
+                      | { kind: 'regex_masked'; pattern: string; mask?: string; sensitive?: boolean };
+                    formula?: { expression: string; precision?: number; outputMode?: 'decimal' | 'integer_minor' };
+                    lineItemTable?: {
+                      currency: string;
+                      allowNegativeTotal?: boolean;
+                      requiredSelectionGroups?: Array<string>;
+                      rows: Array<{
+                        itemKey: string;
+                        label: string;
+                        unitAmountMinor: number;
+                        allowNegative?: boolean;
+                        selectionGroup?: string;
+                        currency: string;
+                        selectable?: boolean;
+                        selectedDefault?: boolean;
+                        quantityEditable?: boolean;
+                        defaultQty?: number;
+                        minQty?: number;
+                        maxQty?: number;
+                        taxRateBps?: number;
+                      }>;
+                    };
+                    textAlign?: 'left' | 'center' | 'right';
+                    lineHeight?: number | null;
+                    letterSpacing?: number | null;
+                    verticalAlign?: 'top' | 'middle' | 'bottom' | null;
+                  };
+                }
+              | {
+                  type: 'NUMBER';
+                  fieldMeta?: {
+                    label?: string;
+                    placeholder?: string;
+                    required?: boolean;
+                    readOnly?: boolean;
+                    redactPii?: boolean;
+                    visibilityRule?: OpenApiComponents['FieldConditionRule'];
+                    requiredRule?: OpenApiComponents['FieldConditionRule'];
+                    fontSize?: number;
+                    overflow?: 'auto' | 'horizontal' | 'vertical' | 'crop';
+                    type: 'number';
+                    numberFormat?: string | null;
+                    value?: string;
+                    minValue?: number | null;
+                    maxValue?: number | null;
+                    typedFormat?:
+                      | { kind: 'currency_minor'; currency: string; minMinor?: number; maxMinor?: number }
+                      | { kind: 'percentage_bps'; minBps?: number; maxBps?: number }
+                      | { kind: 'iso_date'; minDate?: string; maxDate?: string }
+                      | { kind: 'iban' }
+                      | { kind: 'routing_number' }
+                      | { kind: 'tax_id'; subtype?: 'ein' | 'ssn' | 'vat_eu' | 'generic' }
+                      | { kind: 'regex_masked'; pattern: string; mask?: string; sensitive?: boolean };
+                    formula?: { expression: string; precision?: number; outputMode?: 'decimal' | 'integer_minor' };
+                    textAlign?: 'left' | 'center' | 'right';
+                    lineHeight?: number | null;
+                    letterSpacing?: number | null;
+                    verticalAlign?: 'top' | 'middle' | 'bottom' | null;
+                  };
+                }
+              | {
+                  type: 'RADIO';
+                  fieldMeta?: {
+                    label?: string;
+                    placeholder?: string;
+                    required?: boolean;
+                    readOnly?: boolean;
+                    redactPii?: boolean;
+                    visibilityRule?: OpenApiComponents['FieldConditionRule'];
+                    requiredRule?: OpenApiComponents['FieldConditionRule'];
+                    fontSize?: number;
+                    overflow?: 'auto' | 'horizontal' | 'vertical' | 'crop';
+                    type: 'radio';
+                    hideLabel?: boolean | null;
+                    values?: Array<{ id: number; checked: boolean; value: string }>;
+                    direction?: 'vertical' | 'horizontal';
+                  };
+                }
+              | {
+                  type: 'CHECKBOX';
+                  fieldMeta?: {
+                    label?: string;
+                    placeholder?: string;
+                    required?: boolean;
+                    readOnly?: boolean;
+                    redactPii?: boolean;
+                    visibilityRule?: OpenApiComponents['FieldConditionRule'];
+                    requiredRule?: OpenApiComponents['FieldConditionRule'];
+                    fontSize?: number;
+                    overflow?: 'auto' | 'horizontal' | 'vertical' | 'crop';
+                    type: 'checkbox';
+                    hideLabel?: boolean | null;
+                    values?: Array<{ id: number; checked: boolean; value: string }>;
+                    validationRule?: string;
+                    validationLength?: number;
+                    direction?: 'vertical' | 'horizontal';
+                  };
+                }
+              | {
+                  type: 'DROPDOWN';
+                  fieldMeta?: {
+                    label?: string;
+                    placeholder?: string;
+                    required?: boolean;
+                    readOnly?: boolean;
+                    redactPii?: boolean;
+                    visibilityRule?: OpenApiComponents['FieldConditionRule'];
+                    requiredRule?: OpenApiComponents['FieldConditionRule'];
+                    fontSize?: number;
+                    overflow?: 'auto' | 'horizontal' | 'vertical' | 'crop';
+                    type: 'dropdown';
+                    values?: Array<{ value: string }>;
+                    defaultValue?: string;
+                  };
+                }
+            ) & {
+              identifier?: string | number;
+              page: number;
+              positionX: number;
+              positionY: number;
+              width: number;
+              height: number;
+              groupId?: string | null;
+              externalId?: string | null;
+            }
+          >;
+        }>;
+        meta?: {
+          subject?: string;
+          message?: string;
+          timezone?: string;
+          dateFormat?:
+            | 'yyyy-MM-dd hh:mm a'
+            | 'yyyy-MM-dd'
+            | 'dd/MM/yyyy'
+            | 'dd-MM-yyyy'
+            | 'MM/dd/yyyy'
+            | 'yy-MM-dd'
+            | 'MMMM dd, yyyy'
+            | 'EEEE, MMMM dd, yyyy'
+            | 'dd/MM/yyyy hh:mm a'
+            | 'dd/MM/yyyy HH:mm'
+            | 'dd-MM-yyyy hh:mm a'
+            | 'dd-MM-yyyy HH:mm'
+            | 'MM/dd/yyyy hh:mm a'
+            | 'MM/dd/yyyy HH:mm'
+            | 'dd.MM.yyyy'
+            | 'dd.MM.yyyy HH:mm'
+            | 'yyyy-MM-dd HH:mm'
+            | 'yy-MM-dd hh:mm a'
+            | 'yy-MM-dd HH:mm'
+            | 'yyyy-MM-dd HH:mm:ss'
+            | 'MMMM dd, yyyy hh:mm a'
+            | 'MMMM dd, yyyy HH:mm'
+            | 'EEEE, MMMM dd, yyyy hh:mm a'
+            | 'EEEE, MMMM dd, yyyy HH:mm'
+            | "yyyy-MM-dd'T'HH:mm:ss.SSSXXX";
+          distributionMethod?: 'EMAIL' | 'NONE';
+          signingOrder?: 'PARALLEL' | 'SEQUENTIAL';
+          allowDictateNextSigner?: boolean;
+          redirectUrl?: string;
+          language?: 'de' | 'en' | 'fr' | 'es' | 'it' | 'nl' | 'pl' | 'pt-BR' | 'ja' | 'ko' | 'zh';
+          typedSignatureEnabled?: boolean;
+          uploadSignatureEnabled?: boolean;
+          drawSignatureEnabled?: boolean;
+          allowDocumentRejection?: boolean;
+          emailId?: string | null;
+          emailReplyTo?: string | null;
+          emailSettings?: {
+            recipientSigningRequest?: boolean;
+            recipientRemoved?: boolean;
+            recipientSigned?: boolean;
+            documentPending?: boolean;
+            documentCompleted?: boolean;
+            documentDeleted?: boolean;
+            ownerDocumentCompleted?: boolean;
+            ownerRecipientExpired?: boolean;
+            ownerDocumentCreated?: boolean;
+          } | null;
+          envelopeExpirationPeriod?:
+            | ({ unit: 'day' | 'week' | 'month' | 'year'; amount: number } | { disabled: true })
+            | null;
+          reminderSettings?: {
+            sendAfter: { unit: 'day' | 'week' | 'month'; amount: number } | { disabled: true };
+            repeatEvery: { unit: 'day' | 'week' | 'month'; amount: number } | { disabled: true };
+          } | null;
+        };
+        attachments?: Array<{ label: string; data: string; type?: 'link' }>;
+        sources: Array<{
+          sourceType: 'typst' | 'html' | 'docx_base64' | 'pdf_base64';
+          source: string;
+          filename?: string;
+          assets?: Array<{ filename: string; contentBase64: string; mimeType?: string }>;
+        }>;
+      };
+      response: { id: string };
+    };
+  };
   '/envelope/create': {
     POST: { params: never; query: never; body: FormData; response: { id: string } };
   };
@@ -7226,6 +7824,21 @@ export type DocumensoApiPaths = {
       query: never;
       body: { envelopeId: string; includeRecipients?: boolean; includeFields?: boolean; includeContents?: boolean };
       response: { id: string };
+    };
+  };
+  '/envelope/engagement/record': {
+    POST: {
+      params: never;
+      query: never;
+      body: {
+        token: string;
+        eventType: 'OPENED' | 'PAGE_VIEWED' | 'DOWNLOADED' | 'PRINTED';
+        page?: number;
+        dwellMs?: number;
+        deviceCategory?: 'desktop' | 'mobile' | 'tablet' | 'other';
+        sessionId?: string;
+      };
+      response: { recorded: boolean; eventId: string | null; envelopeId: string; webhooksDelivered: number };
     };
   };
   '/envelope/field/{fieldId}': {
@@ -7348,10 +7961,14 @@ export type DocumensoApiPaths = {
               formula?: { expression: string; precision: number; outputMode: 'decimal' | 'integer_minor' };
               lineItemTable?: {
                 currency: string;
+                allowNegativeTotal: boolean;
+                requiredSelectionGroups?: Array<string>;
                 rows: Array<{
                   itemKey: string;
                   label: string;
                   unitAmountMinor: number;
+                  allowNegative: boolean;
+                  selectionGroup?: string;
                   currency: string;
                   selectable: boolean;
                   selectedDefault: boolean;
@@ -7563,10 +8180,14 @@ export type DocumensoApiPaths = {
                     formula?: { expression: string; precision?: number; outputMode?: 'decimal' | 'integer_minor' };
                     lineItemTable?: {
                       currency: string;
+                      allowNegativeTotal?: boolean;
+                      requiredSelectionGroups?: Array<string>;
                       rows: Array<{
                         itemKey: string;
                         label: string;
                         unitAmountMinor: number;
+                        allowNegative?: boolean;
+                        selectionGroup?: string;
                         currency: string;
                         selectable?: boolean;
                         selectedDefault?: boolean;
@@ -7791,10 +8412,14 @@ export type DocumensoApiPaths = {
                     formula?: { expression: string; precision?: number; outputMode?: 'decimal' | 'integer_minor' };
                     lineItemTable?: {
                       currency: string;
+                      allowNegativeTotal?: boolean;
+                      requiredSelectionGroups?: Array<string>;
                       rows: Array<{
                         itemKey: string;
                         label: string;
                         unitAmountMinor: number;
+                        allowNegative?: boolean;
+                        selectionGroup?: string;
                         currency: string;
                         selectable?: boolean;
                         selectedDefault?: boolean;
@@ -8022,10 +8647,14 @@ export type DocumensoApiPaths = {
                 formula?: { expression: string; precision: number; outputMode: 'decimal' | 'integer_minor' };
                 lineItemTable?: {
                   currency: string;
+                  allowNegativeTotal: boolean;
+                  requiredSelectionGroups?: Array<string>;
                   rows: Array<{
                     itemKey: string;
                     label: string;
                     unitAmountMinor: number;
+                    allowNegative: boolean;
+                    selectionGroup?: string;
                     currency: string;
                     selectable: boolean;
                     selectedDefault: boolean;
@@ -8242,10 +8871,14 @@ export type DocumensoApiPaths = {
                   formula?: { expression: string; precision?: number; outputMode?: 'decimal' | 'integer_minor' };
                   lineItemTable?: {
                     currency: string;
+                    allowNegativeTotal?: boolean;
+                    requiredSelectionGroups?: Array<string>;
                     rows: Array<{
                       itemKey: string;
                       label: string;
                       unitAmountMinor: number;
+                      allowNegative?: boolean;
+                      selectionGroup?: string;
                       currency: string;
                       selectable?: boolean;
                       selectedDefault?: boolean;
@@ -8474,10 +9107,14 @@ export type DocumensoApiPaths = {
                 formula?: { expression: string; precision: number; outputMode: 'decimal' | 'integer_minor' };
                 lineItemTable?: {
                   currency: string;
+                  allowNegativeTotal: boolean;
+                  requiredSelectionGroups?: Array<string>;
                   rows: Array<{
                     itemKey: string;
                     label: string;
                     unitAmountMinor: number;
+                    allowNegative: boolean;
+                    selectionGroup?: string;
                     currency: string;
                     selectable: boolean;
                     selectedDefault: boolean;
@@ -8782,10 +9419,14 @@ export type DocumensoApiPaths = {
                   formula?: { expression: string; precision: number; outputMode: 'decimal' | 'integer_minor' };
                   lineItemTable?: {
                     currency: string;
+                    allowNegativeTotal: boolean;
+                    requiredSelectionGroups?: Array<string>;
                     rows: Array<{
                       itemKey: string;
                       label: string;
                       unitAmountMinor: number;
+                      allowNegative: boolean;
+                      selectionGroup?: string;
                       currency: string;
                       selectable: boolean;
                       selectedDefault: boolean;
@@ -9140,10 +9781,14 @@ export type DocumensoApiPaths = {
                 formula?: { expression: string; precision: number; outputMode: 'decimal' | 'integer_minor' };
                 lineItemTable?: {
                   currency: string;
+                  allowNegativeTotal: boolean;
+                  requiredSelectionGroups?: Array<string>;
                   rows: Array<{
                     itemKey: string;
                     label: string;
                     unitAmountMinor: number;
+                    allowNegative: boolean;
+                    selectionGroup?: string;
                     currency: string;
                     selectable: boolean;
                     selectedDefault: boolean;
@@ -9383,10 +10028,14 @@ export type DocumensoApiPaths = {
                 formula?: { expression: string; precision: number; outputMode: 'decimal' | 'integer_minor' };
                 lineItemTable?: {
                   currency: string;
+                  allowNegativeTotal: boolean;
+                  requiredSelectionGroups?: Array<string>;
                   rows: Array<{
                     itemKey: string;
                     label: string;
                     unitAmountMinor: number;
+                    allowNegative: boolean;
+                    selectionGroup?: string;
                     currency: string;
                     selectable: boolean;
                     selectedDefault: boolean;
@@ -9536,6 +10185,53 @@ export type DocumensoApiPaths = {
   '/envelope/recipient/delete': {
     POST: { params: never; query: never; body: { recipientId: number }; response: { success: boolean } };
   };
+  '/envelope/recipient/reassign': {
+    POST: {
+      params: never;
+      query: never;
+      body: {
+        envelopeId?: string;
+        recipientId?: number;
+        recipientToken?: string;
+        newEmail: string;
+        newName: string;
+        reason?: string;
+        sendEmail?: boolean;
+      };
+      response: {
+        envelopeId: string;
+        recipientId: number;
+        previousEmail: string;
+        newEmail: string;
+        newName: string;
+        policy: 'DISABLED' | 'SAME_EMAIL_DOMAIN' | 'ANY_EMAIL';
+        tokenRotated: boolean;
+        emailDispatched: boolean;
+        webhooksDelivered: number;
+      };
+    };
+  };
+  '/envelope/recipient/step-up': {
+    POST: {
+      params: never;
+      query: never;
+      body: {
+        token: string;
+        method: 'MFA_TOTP' | 'WEBAUTHN_PASSKEY';
+        totpCode?: string;
+        tokenReference?: string;
+        authenticationResponse?: {
+          id: string;
+          rawId: string;
+          response: { clientDataJSON: string; authenticatorData: string; signature: string; userHandle?: string };
+          authenticatorAttachment?: 'cross-platform' | 'platform';
+          clientExtensionResults: { appid?: boolean; credProps?: { rk?: boolean }; hmacCreateSecret?: boolean };
+          type: 'public-key';
+        };
+      };
+      response: { method: 'MFA_TOTP' | 'WEBAUTHN_PASSKEY'; assertion: string; expiresInSeconds: number };
+    };
+  };
   '/envelope/recipient/update-many': {
     POST: {
       params: never;
@@ -9610,6 +10306,7 @@ export type DocumensoApiPaths = {
         token: string;
         comments: Array<{
           envelopeItemId?: string | null;
+          parentCommentId?: string | null;
           page: number;
           bbox: { x: number; y: number; w: number; h: number };
           text: string;
@@ -9622,6 +10319,8 @@ export type DocumensoApiPaths = {
         comments: Array<{
           id: string;
           envelopeItemId: string | null;
+          parentCommentId: string | null;
+          status: 'OPEN' | 'RESOLVED' | 'REJECTED';
           page: number;
           bbox: { x: number; y: number; w: number; h: number };
           text: string;
@@ -9659,6 +10358,20 @@ export type DocumensoApiPaths = {
             deniedCountries?: Array<string>;
           } | null;
           retentionExpiresAt?: string | null;
+          reassignmentPolicy?: 'DISABLED' | 'SAME_EMAIL_DOMAIN' | 'ANY_EMAIL';
+          scheduledSendAt?: string | null;
+          expiresAt?: string | null;
+          reminderScheduleJson?: { intervalsHours: Array<number>; pauseOnOpenRevision?: boolean } | null;
+          watermarkConfigJson?: {
+            enabled: boolean;
+            textTemplate?: string;
+            opacity?: number;
+            fontSize?: number;
+            includeEmail?: boolean;
+            includeDate?: boolean;
+            includeIpHash?: boolean;
+          } | null;
+          distributionChannels?: Array<'email' | 'webhook_dispatch'>;
         };
         meta?: {
           subject?: string;
@@ -10026,6 +10739,35 @@ export type DocumensoApiPaths = {
       query: never;
       body: { data: { name: string; url: string & string & string } };
       response: unknown;
+    };
+  };
+  '/organisation/{organisationId}/verifications': {
+    GET: {
+      params: { organisationId: string };
+      query: {
+        recipientEmail?: string;
+        envelopeId?: string;
+        attestationType?: 'BIOMETRIC_IDV' | 'STEP_UP_AUTH' | 'VERIFIED_EXHIBIT';
+        includeExpired?: boolean;
+        limit?: number;
+      };
+      body: never;
+      response: {
+        organisationId: string;
+        verifications: Array<{
+          id: string;
+          organisationId: string;
+          envelopeId: string | null;
+          recipientEmailHash: string;
+          attestationType: 'BIOMETRIC_IDV' | 'STEP_UP_AUTH' | 'VERIFIED_EXHIBIT';
+          provider: string;
+          providerSessionRef: string | null;
+          artifactSha256: string | null;
+          verifiedAt: string;
+          expiresAt: string | null;
+          active: boolean;
+        }>;
+      };
     };
   };
   '/organisation/{organisationId}/webhook': {
@@ -10932,10 +11674,14 @@ export type DocumensoApiPaths = {
                   formula?: { expression: string; precision: number; outputMode: 'decimal' | 'integer_minor' };
                   lineItemTable?: {
                     currency: string;
+                    allowNegativeTotal: boolean;
+                    requiredSelectionGroups?: Array<string>;
                     rows: Array<{
                       itemKey: string;
                       label: string;
                       unitAmountMinor: number;
+                      allowNegative: boolean;
+                      selectionGroup?: string;
                       currency: string;
                       selectable: boolean;
                       selectedDefault: boolean;
@@ -11276,10 +12022,14 @@ export type DocumensoApiPaths = {
                 formula?: { expression: string; precision: number; outputMode: 'decimal' | 'integer_minor' };
                 lineItemTable?: {
                   currency: string;
+                  allowNegativeTotal: boolean;
+                  requiredSelectionGroups?: Array<string>;
                   rows: Array<{
                     itemKey: string;
                     label: string;
                     unitAmountMinor: number;
+                    allowNegative: boolean;
+                    selectionGroup?: string;
                     currency: string;
                     selectable: boolean;
                     selectedDefault: boolean;
@@ -11668,10 +12418,14 @@ export type DocumensoApiPaths = {
                   formula?: { expression: string; precision: number; outputMode: 'decimal' | 'integer_minor' };
                   lineItemTable?: {
                     currency: string;
+                    allowNegativeTotal: boolean;
+                    requiredSelectionGroups?: Array<string>;
                     rows: Array<{
                       itemKey: string;
                       label: string;
                       unitAmountMinor: number;
+                      allowNegative: boolean;
+                      selectionGroup?: string;
                       currency: string;
                       selectable: boolean;
                       selectedDefault: boolean;
@@ -11971,10 +12725,14 @@ export type DocumensoApiPaths = {
               formula?: { expression: string; precision: number; outputMode: 'decimal' | 'integer_minor' };
               lineItemTable?: {
                 currency: string;
+                allowNegativeTotal: boolean;
+                requiredSelectionGroups?: Array<string>;
                 rows: Array<{
                   itemKey: string;
                   label: string;
                   unitAmountMinor: number;
+                  allowNegative: boolean;
+                  selectionGroup?: string;
                   currency: string;
                   selectable: boolean;
                   selectedDefault: boolean;
@@ -12186,10 +12944,14 @@ export type DocumensoApiPaths = {
                 formula?: { expression: string; precision?: number; outputMode?: 'decimal' | 'integer_minor' };
                 lineItemTable?: {
                   currency: string;
+                  allowNegativeTotal?: boolean;
+                  requiredSelectionGroups?: Array<string>;
                   rows: Array<{
                     itemKey: string;
                     label: string;
                     unitAmountMinor: number;
+                    allowNegative?: boolean;
+                    selectionGroup?: string;
                     currency: string;
                     selectable?: boolean;
                     selectedDefault?: boolean;
@@ -12410,10 +13172,14 @@ export type DocumensoApiPaths = {
               formula?: { expression: string; precision: number; outputMode: 'decimal' | 'integer_minor' };
               lineItemTable?: {
                 currency: string;
+                allowNegativeTotal: boolean;
+                requiredSelectionGroups?: Array<string>;
                 rows: Array<{
                   itemKey: string;
                   label: string;
                   unitAmountMinor: number;
+                  allowNegative: boolean;
+                  selectionGroup?: string;
                   currency: string;
                   selectable: boolean;
                   selectedDefault: boolean;
@@ -12626,10 +13392,14 @@ export type DocumensoApiPaths = {
                   formula?: { expression: string; precision?: number; outputMode?: 'decimal' | 'integer_minor' };
                   lineItemTable?: {
                     currency: string;
+                    allowNegativeTotal?: boolean;
+                    requiredSelectionGroups?: Array<string>;
                     rows: Array<{
                       itemKey: string;
                       label: string;
                       unitAmountMinor: number;
+                      allowNegative?: boolean;
+                      selectionGroup?: string;
                       currency: string;
                       selectable?: boolean;
                       selectedDefault?: boolean;
@@ -12852,10 +13622,14 @@ export type DocumensoApiPaths = {
                 formula?: { expression: string; precision: number; outputMode: 'decimal' | 'integer_minor' };
                 lineItemTable?: {
                   currency: string;
+                  allowNegativeTotal: boolean;
+                  requiredSelectionGroups?: Array<string>;
                   rows: Array<{
                     itemKey: string;
                     label: string;
                     unitAmountMinor: number;
+                    allowNegative: boolean;
+                    selectionGroup?: string;
                     currency: string;
                     selectable: boolean;
                     selectedDefault: boolean;
@@ -13071,10 +13845,14 @@ export type DocumensoApiPaths = {
                 formula?: { expression: string; precision?: number; outputMode?: 'decimal' | 'integer_minor' };
                 lineItemTable?: {
                   currency: string;
+                  allowNegativeTotal?: boolean;
+                  requiredSelectionGroups?: Array<string>;
                   rows: Array<{
                     itemKey: string;
                     label: string;
                     unitAmountMinor: number;
+                    allowNegative?: boolean;
+                    selectionGroup?: string;
                     currency: string;
                     selectable?: boolean;
                     selectedDefault?: boolean;
@@ -13295,10 +14073,14 @@ export type DocumensoApiPaths = {
               formula?: { expression: string; precision: number; outputMode: 'decimal' | 'integer_minor' };
               lineItemTable?: {
                 currency: string;
+                allowNegativeTotal: boolean;
+                requiredSelectionGroups?: Array<string>;
                 rows: Array<{
                   itemKey: string;
                   label: string;
                   unitAmountMinor: number;
+                  allowNegative: boolean;
+                  selectionGroup?: string;
                   currency: string;
                   selectable: boolean;
                   selectedDefault: boolean;
@@ -13511,10 +14293,14 @@ export type DocumensoApiPaths = {
                   formula?: { expression: string; precision?: number; outputMode?: 'decimal' | 'integer_minor' };
                   lineItemTable?: {
                     currency: string;
+                    allowNegativeTotal?: boolean;
+                    requiredSelectionGroups?: Array<string>;
                     rows: Array<{
                       itemKey: string;
                       label: string;
                       unitAmountMinor: number;
+                      allowNegative?: boolean;
+                      selectionGroup?: string;
                       currency: string;
                       selectable?: boolean;
                       selectedDefault?: boolean;
@@ -13737,10 +14523,14 @@ export type DocumensoApiPaths = {
                 formula?: { expression: string; precision: number; outputMode: 'decimal' | 'integer_minor' };
                 lineItemTable?: {
                   currency: string;
+                  allowNegativeTotal: boolean;
+                  requiredSelectionGroups?: Array<string>;
                   rows: Array<{
                     itemKey: string;
                     label: string;
                     unitAmountMinor: number;
+                    allowNegative: boolean;
+                    selectionGroup?: string;
                     currency: string;
                     selectable: boolean;
                     selectedDefault: boolean;
@@ -13980,10 +14770,14 @@ export type DocumensoApiPaths = {
                   formula?: { expression: string; precision: number; outputMode: 'decimal' | 'integer_minor' };
                   lineItemTable?: {
                     currency: string;
+                    allowNegativeTotal: boolean;
+                    requiredSelectionGroups?: Array<string>;
                     rows: Array<{
                       itemKey: string;
                       label: string;
                       unitAmountMinor: number;
+                      allowNegative: boolean;
+                      selectionGroup?: string;
                       currency: string;
                       selectable: boolean;
                       selectedDefault: boolean;
@@ -14251,10 +15045,14 @@ export type DocumensoApiPaths = {
                 formula?: { expression: string; precision: number; outputMode: 'decimal' | 'integer_minor' };
                 lineItemTable?: {
                   currency: string;
+                  allowNegativeTotal: boolean;
+                  requiredSelectionGroups?: Array<string>;
                   rows: Array<{
                     itemKey: string;
                     label: string;
                     unitAmountMinor: number;
+                    allowNegative: boolean;
+                    selectionGroup?: string;
                     currency: string;
                     selectable: boolean;
                     selectedDefault: boolean;
@@ -14594,10 +15392,14 @@ export type DocumensoApiPaths = {
                 formula?: { expression: string; precision: number; outputMode: 'decimal' | 'integer_minor' };
                 lineItemTable?: {
                   currency: string;
+                  allowNegativeTotal: boolean;
+                  requiredSelectionGroups?: Array<string>;
                   rows: Array<{
                     itemKey: string;
                     label: string;
                     unitAmountMinor: number;
+                    allowNegative: boolean;
+                    selectionGroup?: string;
                     currency: string;
                     selectable: boolean;
                     selectedDefault: boolean;
@@ -14851,10 +15653,14 @@ export type DocumensoApiPaths = {
                   formula?: { expression: string; precision: number; outputMode: 'decimal' | 'integer_minor' };
                   lineItemTable?: {
                     currency: string;
+                    allowNegativeTotal: boolean;
+                    requiredSelectionGroups?: Array<string>;
                     rows: Array<{
                       itemKey: string;
                       label: string;
                       unitAmountMinor: number;
+                      allowNegative: boolean;
+                      selectionGroup?: string;
                       currency: string;
                       selectable: boolean;
                       selectedDefault: boolean;
@@ -15349,10 +16155,14 @@ export type DocumensoApiPaths = {
                 formula?: { expression: string; precision: number; outputMode: 'decimal' | 'integer_minor' };
                 lineItemTable?: {
                   currency: string;
+                  allowNegativeTotal: boolean;
+                  requiredSelectionGroups?: Array<string>;
                   rows: Array<{
                     itemKey: string;
                     label: string;
                     unitAmountMinor: number;
+                    allowNegative: boolean;
+                    selectionGroup?: string;
                     currency: string;
                     selectable: boolean;
                     selectedDefault: boolean;
@@ -15466,6 +16276,84 @@ export type DocumensoApiPaths = {
         tsaUrl: string | null;
         signerCount: number;
         status: string | null;
+      };
+    };
+  };
+  '/webhook/dlq': {
+    GET: {
+      params: never;
+      query: { webhookId?: string; page?: number; perPage?: number };
+      body: never;
+      response: {
+        data: Array<{
+          id: string;
+          webhookId: string;
+          url: string;
+          status: 'SUCCESS' | 'FAILED' | 'DEAD_LETTER';
+          event:
+            | 'DOCUMENT_CREATED'
+            | 'DOCUMENT_SENT'
+            | 'DOCUMENT_OPENED'
+            | 'DOCUMENT_SIGNED'
+            | 'DOCUMENT_COMPLETED'
+            | 'DOCUMENT_REJECTED'
+            | 'DOCUMENT_CANCELLED'
+            | 'RECIPIENT_EXPIRED'
+            | 'DOCUMENT_RECIPIENT_COMPLETED'
+            | 'DOCUMENT_REMINDER_SENT'
+            | 'TEMPLATE_CREATED'
+            | 'TEMPLATE_UPDATED'
+            | 'TEMPLATE_DELETED'
+            | 'TEMPLATE_USED'
+            | null;
+          eventType: string | null;
+          eventId: string | null;
+          responseCode: number;
+          createdAt: string;
+        }>;
+        count: number;
+        currentPage: number;
+        perPage: number;
+        totalPages: number;
+      };
+    };
+  };
+  '/webhook/dlq/{webhookCallId}/replay': {
+    POST: {
+      params: { webhookCallId: string };
+      query: never;
+      body: never;
+      response: { replayed: boolean; webhookCallId: string; webhookId: string; eventId: string | null };
+    };
+  };
+  '/webhook/field-validate/dry-run': {
+    POST: {
+      params: never;
+      query: never;
+      body: {
+        webhookId: string;
+        externalId?: string | null;
+        recipientEmail?: string;
+        failMode?: 'FAIL_CLOSED' | 'FAIL_OPEN';
+        fields: Array<{
+          fieldId: string;
+          externalId?: string | null;
+          groupId?: string | null;
+          type: string;
+          value: string;
+          inserted?: boolean;
+        }>;
+      };
+      response: {
+        ok: boolean;
+        webhookId: string;
+        eventId: string;
+        httpStatusCode: number;
+        latencyMs: number;
+        bypassedFailOpen: boolean;
+        code: string | null;
+        message: string | null;
+        fieldErrors: Array<{ fieldId?: string; externalId?: string; message: string }>;
       };
     };
   };

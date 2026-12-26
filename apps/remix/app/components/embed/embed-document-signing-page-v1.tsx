@@ -236,7 +236,9 @@ export const EmbedSignDocumentV1ClientPage = ({
           data: {
             token,
             documentId,
+            envelopeId,
             recipientId: recipient.id,
+            handoffToken: result.handoffToken ?? null,
           },
         },
         embedAllowedOrigins,
@@ -382,7 +384,9 @@ export const EmbedSignDocumentV1ClientPage = ({
           data: {
             token,
             documentId,
+            envelopeId,
             recipientId: recipient.id,
+            handoffToken: null,
           },
         },
         embedAllowedOrigins,

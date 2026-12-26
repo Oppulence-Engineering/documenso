@@ -198,9 +198,19 @@ export type TCompleteDocumentWithTokenMutationSchema = z.infer<typeof ZCompleteD
  * ignored the response and remain compatible.
  */
 export const ZCompleteDocumentWithTokenResponseSchema = z.discriminatedUnion('status', [
-  z.object({ status: z.literal('REDIRECT'), redirectUrl: z.string(), sessionId: z.string() }),
-  z.object({ status: z.literal('SIGNED') }),
-  z.object({ status: z.literal('ALREADY_SIGNED') }),
+  z.object({
+    status: z.literal('REDIRECT'),
+    redirectUrl: z.string(),
+    sessionId: z.string(),
+  }),
+  z.object({
+    status: z.literal('SIGNED'),
+    handoffToken: z.string().optional(),
+  }),
+  z.object({
+    status: z.literal('ALREADY_SIGNED'),
+    handoffToken: z.string().optional(),
+  }),
 ]);
 
 export type TCompleteDocumentWithTokenResponseSchema = z.infer<typeof ZCompleteDocumentWithTokenResponseSchema>;

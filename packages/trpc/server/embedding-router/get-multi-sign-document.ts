@@ -2,9 +2,12 @@ import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { assertRecipientTokenAccess } from '@documenso/lib/server-only/document/assert-recipient-token-access';
 import { getDocumentAndSenderByToken } from '@documenso/lib/server-only/document/get-document-by-token';
 import { viewedDocument } from '@documenso/lib/server-only/document/viewed-document';
+import { isEnvelopeExpired } from '@documenso/lib/server-only/envelope/scheduling-policy';
 import { getCompletedFieldsForToken } from '@documenso/lib/server-only/field/get-completed-fields-for-token';
 import { getFieldsForToken } from '@documenso/lib/server-only/field/get-fields-for-token';
 import { getRecipientByToken } from '@documenso/lib/server-only/recipient/get-recipient-by-token';
+import { isRecipientExpired } from '@documenso/lib/utils/recipients';
+import { DocumentStatus, SigningStatus } from '@prisma/client';
 
 import { maybeAuthenticatedProcedure } from '../trpc';
 import {
@@ -40,9 +43,21 @@ export const getMultiSignDocumentRoute = maybeAuthenticatedProcedure
         getCompletedFieldsForToken({ token }).catch(() => []),
       ]);
 
-      if (!document || !recipient) {
+      if (!document || !recipient || document.status === DocumentStatus.DRAFT || document.deletedAt !== null) {
         throw new AppError(AppErrorCode.NOT_FOUND, {
           message: 'Document or recipient not found',
+        });
+      }
+
+      const isActioned =
+        document.status === DocumentStatus.COMPLETED ||
+        recipient.signingStatus === SigningStatus.SIGNED ||
+        recipient.signingStatus === SigningStatus.REJECTED;
+
+      if (!isActioned && (isEnvelopeExpired(document) || isRecipientExpired(recipient))) {
+        throw new AppError(AppErrorCode.RECIPIENT_EXPIRED, {
+          message: 'Document has expired',
+          statusCode: 410,
         });
       }
 

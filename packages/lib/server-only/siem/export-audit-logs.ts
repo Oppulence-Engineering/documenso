@@ -41,6 +41,10 @@ const SIEM_PII_KEYS = new Set([
   'invitername',
   'senderemail',
   'sendername',
+  'previousemail',
+  'previousname',
+  'newemail',
+  'newname',
 ]);
 
 const SIEM_PII_DIFF_TYPES = new Set(['EMAIL', 'NAME', 'EMAIL_REPLY_TO', 'MESSAGE', 'SUBJECT']);

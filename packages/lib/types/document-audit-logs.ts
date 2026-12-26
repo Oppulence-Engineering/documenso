@@ -24,6 +24,7 @@ export const ZDocumentAuditLogTypeSchema = z.enum([
   'RECIPIENT_CREATED',
   'RECIPIENT_DELETED',
   'RECIPIENT_UPDATED',
+  'RECIPIENT_REASSIGNED',
 
   'ENVELOPE_ITEM_CREATED',
   'ENVELOPE_ITEM_DELETED',
@@ -939,6 +940,20 @@ export const ZDocumentAuditLogEventRecipientSkippedByConditionSchema = z.object(
   }),
 });
 
+export const ZDocumentAuditLogEventRecipientReassignedSchema = z.object({
+  type: z.literal(DOCUMENT_AUDIT_LOG_TYPE.RECIPIENT_REASSIGNED),
+  data: z.object({
+    recipientId: z.number(),
+    previousEmail: z.string(),
+    previousName: z.string(),
+    newEmail: z.string(),
+    newName: z.string(),
+    reason: z.string().nullable(),
+    policy: z.string(),
+    initiatedBy: z.enum(['RECIPIENT', 'TEAM_MEMBER']),
+  }),
+});
+
 export const ZDocumentAuditLogEventDocumentStepUpVerifiedSchema = z.object({
   type: z.literal(DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_STEP_UP_VERIFIED),
   data: z.object({
@@ -1127,6 +1142,7 @@ export const ZDocumentAuditLogSchema = ZDocumentAuditLogBaseSchema.and(
     ZDocumentAuditLogEventRecipientAddedSchema,
     ZDocumentAuditLogEventRecipientUpdatedSchema,
     ZDocumentAuditLogEventRecipientRemovedSchema,
+    ZDocumentAuditLogEventRecipientReassignedSchema,
     ZDocumentAuditLogEventRecipientExpiredSchema,
     ZDocumentAuditLogEventRecipientSkippedByConditionSchema,
     ZDocumentAuditLogEventDocumentStepUpVerifiedSchema,

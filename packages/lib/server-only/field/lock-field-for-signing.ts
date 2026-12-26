@@ -4,12 +4,15 @@ import { AppError, AppErrorCode } from '../../errors/app-error';
 import { getRecipientFieldsWhereInput } from '../../utils/recipient-queries';
 import { assertRecipientNotExpired } from '../../utils/recipients';
 import { lockEnvelope } from '../envelope/lock-envelope';
+import { assertEnvelopeNotExpired } from '../envelope/scheduling-policy';
 
 export type LockFieldForSigningOptions = {
   envelopeId: string;
   fieldId: number;
   /** The recipient acting on the field: an assistant when prefilling another recipient's field. */
   recipientId: number;
+  /** When set, re-verifies the recipient's live signing token under lock so concurrent reassignment cannot be bypassed. */
+  recipientToken?: string;
 };
 
 /**
@@ -18,7 +21,7 @@ export type LockFieldForSigningOptions = {
  */
 export const lockFieldForSigning = async (
   tx: Prisma.TransactionClient,
-  { envelopeId, fieldId, recipientId }: LockFieldForSigningOptions,
+  { envelopeId, fieldId, recipientId, recipientToken }: LockFieldForSigningOptions,
 ) => {
   const envelope = await lockEnvelope(tx, envelopeId);
 
@@ -34,10 +37,17 @@ export const lockFieldForSigning = async (
     });
   }
 
+  assertEnvelopeNotExpired(envelope);
+
   const recipient = await tx.recipient.findFirst({
     where: {
       id: recipientId,
       envelopeId,
+      ...(recipientToken
+        ? {
+            token: recipientToken,
+          }
+        : {}),
     },
   });
 

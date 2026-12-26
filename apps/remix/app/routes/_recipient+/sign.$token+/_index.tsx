@@ -9,6 +9,7 @@ import { verifyRecipientOtpSessionCookie } from '@documenso/lib/server-only/docu
 import { viewedDocument } from '@documenso/lib/server-only/document/viewed-document';
 import { getEnvelopeForRecipientSigning } from '@documenso/lib/server-only/envelope/get-envelope-for-recipient-signing';
 import { getEnvelopeRequiredAccessData } from '@documenso/lib/server-only/envelope/get-envelope-required-access-data';
+import { isEnvelopeExpired } from '@documenso/lib/server-only/envelope/scheduling-policy';
 import { getCompletedFieldsForToken } from '@documenso/lib/server-only/field/get-completed-fields-for-token';
 import { getFieldsForToken } from '@documenso/lib/server-only/field/get-fields-for-token';
 import { getIsRecipientsTurnToSign } from '@documenso/lib/server-only/recipient/get-is-recipient-turn';
@@ -21,6 +22,7 @@ import { getTeamSettings } from '@documenso/lib/server-only/team/get-team-settin
 import { assertSenderNotDisabled } from '@documenso/lib/server-only/user/assert-user-not-disabled';
 import { getUserByEmail } from '@documenso/lib/server-only/user/get-user-by-email';
 import { DocumentAccessAuth } from '@documenso/lib/types/document-auth';
+import { buildSafeCompletionRedirectUrl } from '@documenso/lib/utils/completion-redirect-url';
 import { extractDocumentAuthMethods } from '@documenso/lib/utils/document-auth';
 import { isRecipientExpired } from '@documenso/lib/utils/recipients';
 import { prisma } from '@documenso/prisma';
@@ -118,6 +120,7 @@ const handleV1Loader = async ({ params, request }: Route.LoaderArgs) => {
     cookieHeader: request.headers.get('cookie'),
     envelopeId: document.envelopeId,
     recipientId: recipient.id,
+    recipientToken: token,
   });
 
   const isAccessAuthValid = derivedRecipientAccessAuth.every((accesssAuth) =>
@@ -141,6 +144,7 @@ const handleV1Loader = async ({ params, request }: Route.LoaderArgs) => {
     const isTerminalRecipient =
       document.status !== DocumentStatus.PENDING ||
       recipient.signingStatus !== SigningStatus.NOT_SIGNED ||
+      isEnvelopeExpired(document) ||
       isRecipientExpired(recipient);
 
     const effectiveAccessAuth = isTerminalRecipient
@@ -166,25 +170,26 @@ const handleV1Loader = async ({ params, request }: Route.LoaderArgs) => {
     } as const;
   }
 
-  await viewedDocument({
-    token,
-    requestMetadata,
-    recipientAccessAuth: derivedRecipientAccessAuth,
-  }).catch(() => null);
-
   const { documentMeta } = document;
 
   if (recipient.signingStatus === SigningStatus.REJECTED) {
     throw redirect(`/sign/${token}/rejected`);
   }
 
-  if (isRecipientExpired(recipient)) {
+  if (document.status === DocumentStatus.COMPLETED || recipient.signingStatus === SigningStatus.SIGNED) {
+    const safeRedirectUrl = buildSafeCompletionRedirectUrl(documentMeta?.redirectUrl);
+    throw redirect(safeRedirectUrl ?? `/sign/${token}/complete`);
+  }
+
+  if (isEnvelopeExpired(document) || isRecipientExpired(recipient)) {
     throw redirect(`/sign/${token}/expired`);
   }
 
-  if (document.status === DocumentStatus.COMPLETED || recipient.signingStatus === SigningStatus.SIGNED) {
-    throw redirect(documentMeta?.redirectUrl || `/sign/${token}/complete`);
-  }
+  await viewedDocument({
+    token,
+    requestMetadata,
+    recipientAccessAuth: derivedRecipientAccessAuth,
+  }).catch(() => null);
 
   const [recipientSignatures, settings] = await Promise.all([
     getRecipientSignatures({ recipientId: recipient.id }),
@@ -243,6 +248,7 @@ const handleV2Loader = async ({ params, request }: Route.LoaderArgs) => {
         cookieHeader: request.headers.get('cookie'),
         envelopeId: recipientLookup.envelopeId,
         recipientId: recipientLookup.id,
+        recipientToken: token,
       })
     : false;
 
@@ -331,7 +337,8 @@ const handleV2Loader = async ({ params, request }: Route.LoaderArgs) => {
   }
 
   if (isCompleted) {
-    throw redirect(envelope.documentMeta.redirectUrl || `/sign/${token}/complete`);
+    const safeRedirectUrl = buildSafeCompletionRedirectUrl(envelope.documentMeta.redirectUrl);
+    throw redirect(safeRedirectUrl ?? `/sign/${token}/complete`);
   }
 
   if (isExpired) {
@@ -401,6 +408,7 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
           teamId: true,
           userId: true,
           status: true,
+          expiresAt: true,
           deletedAt: true,
           authOptions: true,
         },
@@ -442,6 +450,7 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
 
   const isNonTerminal2FARecipient =
     foundRecipient.signingStatus === SigningStatus.NOT_SIGNED &&
+    !isEnvelopeExpired(foundRecipient.envelope) &&
     !isRecipientExpired(foundRecipient) &&
     !foundRecipient.envelope.deletedAt &&
     foundRecipient.envelope.status === DocumentStatus.PENDING &&

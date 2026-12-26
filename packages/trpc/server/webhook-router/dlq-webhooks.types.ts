@@ -94,3 +94,36 @@ export const replayInstanceWebhookDlqMeta: TrpcRouteMeta = {
 export const ZReplayInstanceWebhookDlqRequestSchema = z.object({
   webhookCallId: z.string(),
 });
+
+export const findTeamWebhookDlqMeta: TrpcRouteMeta = {
+  openapi: {
+    method: 'GET',
+    path: '/webhook/dlq',
+    summary: 'List dead-letter webhook calls for the active team',
+    description: 'Returns paginated webhook calls in DEAD_LETTER status belonging to the caller team.',
+    tags: ['Webhooks'],
+  },
+};
+
+export const ZFindTeamWebhookDlqRequestSchema = z.object({
+  webhookId: z.string().min(1).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  perPage: z.coerce.number().int().min(1).max(100).default(25),
+});
+
+export const ZFindTeamWebhookDlqResponseSchema = ZFindOrganisationWebhookDlqResponseSchema;
+
+export const replayTeamWebhookDlqMeta: TrpcRouteMeta = {
+  openapi: {
+    method: 'POST',
+    path: '/webhook/dlq/{webhookCallId}/replay',
+    summary: 'Replay a dead-letter webhook call for the active team',
+    description:
+      'Re-enqueues a dead-lettered webhook call for the caller team while preserving its original Standard Webhooks webhook-id. Credential-bearing events (2FA/OTP/delivery.dispatch/field.validate) are rejected fail-closed.',
+    tags: ['Webhooks'],
+  },
+};
+
+export const ZReplayTeamWebhookDlqRequestSchema = z.object({
+  webhookCallId: z.string().min(1),
+});

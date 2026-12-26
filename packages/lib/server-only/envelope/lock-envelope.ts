@@ -20,6 +20,8 @@ type LockedEnvelope = {
   accessPinHash: string | null;
   requireIdv: boolean;
   requireFreshStepUp: boolean;
+  expiresAt: Date | null;
+  expirationNotifiedAt: Date | null;
 };
 
 /**
@@ -48,7 +50,9 @@ export const lockEnvelope = async (tx: Prisma.TransactionClient, envelopeId: str
       "shreddedAt",
       "accessPinHash",
       "requireIdv",
-      "requireFreshStepUp"
+      "requireFreshStepUp",
+      "expiresAt",
+      "expirationNotifiedAt"
     FROM "Envelope"
     WHERE "id" = ${envelopeId}
     FOR NO KEY UPDATE

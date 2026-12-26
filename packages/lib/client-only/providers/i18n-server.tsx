@@ -20,42 +20,42 @@ export async function loadCatalog(lang: SupportedLanguages): Promise<{
   };
 }
 
-const catalogs = Promise.all(SUPPORTED_LANGUAGE_CODES.map(loadCatalog));
-
-// transform array of catalogs into a single object
+// Load catalogs lazily on first i18n lookup so non-UI scripts (e.g. OpenAPI verification)
+// can import server modules before Lingui `.mjs` catalogs are compiled.
 const allMessages = async () => {
-  return await catalogs.then((catalogs) =>
-    catalogs.reduce((acc, oneCatalog) => {
-      return {
-        ...acc,
-        ...oneCatalog,
-      };
-    }, {}),
-  );
+  const loadedCatalogs = await Promise.all(SUPPORTED_LANGUAGE_CODES.map(loadCatalog));
+
+  return loadedCatalogs.reduce((acc, oneCatalog) => {
+    return {
+      ...acc,
+      ...oneCatalog,
+    };
+  }, {});
 };
 
 type AllI18nInstances = { [K in SupportedLanguages]: I18n };
 
-// eslint-disable-next-line @typescript-eslint/consistent-type-assertions
-export const allI18nInstances = remember('i18n.allI18nInstances', async () => {
-  const loadedMessages = await allMessages();
+const getAllI18nInstances = () => {
+  return remember('i18n.allI18nInstances', async () => {
+    const loadedMessages = await allMessages();
 
-  // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
-  return SUPPORTED_LANGUAGE_CODES.reduce((acc, lang) => {
-    const messages = loadedMessages[lang] ?? {};
+    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+    return SUPPORTED_LANGUAGE_CODES.reduce((acc, lang) => {
+      const messages = loadedMessages[lang] ?? {};
 
-    const i18n = setupI18n({
-      locale: lang,
-      messages: { [lang]: messages },
-    });
+      const i18n = setupI18n({
+        locale: lang,
+        messages: { [lang]: messages },
+      });
 
-    return { ...acc, [lang]: i18n };
-  }, {}) as AllI18nInstances;
-});
+      return { ...acc, [lang]: i18n };
+    }, {}) as AllI18nInstances;
+  });
+};
 
 // eslint-disable-next-line @typescript-eslint/ban-types
 export const getI18nInstance = async (lang?: SupportedLanguages | (string & {})) => {
-  const instances = await allI18nInstances;
+  const instances = await getAllI18nInstances();
   const resolved = resolveSupportedLanguage(lang);
 
   return instances[resolved] ?? instances[APP_I18N_OPTIONS.sourceLang];

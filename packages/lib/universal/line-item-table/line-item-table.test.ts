@@ -194,4 +194,121 @@ describe('selectable line-item & quantity table block (F015 / #47)', () => {
     );
     expect(extracted.selections).toContainEqual({ itemKey: 'extra_seats', selected: true, quantity: 4 });
   });
+
+  it('enforces mutually exclusive selectionGroup tiers and supports negative credit rows', () => {
+    const tieredConfig = {
+      currency: 'USD',
+      requiredSelectionGroups: ['plan_tier'],
+      rows: [
+        {
+          itemKey: 'tier_good',
+          label: 'Good Tier',
+          unitAmountMinor: 50_000,
+          currency: 'USD',
+          selectionGroup: 'plan_tier',
+          selectable: true,
+          selectedDefault: false,
+          quantityEditable: false,
+          defaultQty: 1,
+          minQty: 1,
+          maxQty: 1,
+          taxRateBps: 0,
+        },
+        {
+          itemKey: 'tier_better',
+          label: 'Better Tier',
+          unitAmountMinor: 100_000,
+          currency: 'USD',
+          selectionGroup: 'plan_tier',
+          selectable: true,
+          selectedDefault: true,
+          quantityEditable: false,
+          defaultQty: 1,
+          minQty: 1,
+          maxQty: 1,
+          taxRateBps: 0,
+        },
+        {
+          itemKey: 'promo_credit',
+          label: 'Loyalty Credit',
+          unitAmountMinor: -15_000,
+          allowNegative: true,
+          currency: 'USD',
+          selectable: true,
+          selectedDefault: true,
+          quantityEditable: false,
+          defaultQty: 1,
+          minQty: 1,
+          maxQty: 1,
+          taxRateBps: 0,
+        },
+      ],
+    };
+
+    const result = computeLineItemTableTotals(tieredConfig, [
+      { itemKey: 'tier_good', selected: true },
+      { itemKey: 'tier_better', selected: false },
+    ]);
+    expect(result.subtotalMinor).toBe(35_000);
+    expect(result.grandTotalMinor).toBe(35_000);
+
+    // Selecting two options in same selectionGroup must fail
+    expect(() =>
+      computeLineItemTableTotals(tieredConfig, [
+        { itemKey: 'tier_good', selected: true },
+        { itemKey: 'tier_better', selected: true },
+      ]),
+    ).toThrow(/at most one selected option/i);
+
+    // Selecting zero options in requiredSelectionGroups must fail
+    expect(() => computeLineItemTableTotals(tieredConfig, [{ itemKey: 'tier_better', selected: false }])).toThrow(
+      /requires exactly one selected option/i,
+    );
+
+    // Negative unitAmountMinor without allowNegative must fail
+    expect(() =>
+      validateLineItemTableConfig({
+        currency: 'USD',
+        rows: [{ ...tieredConfig.rows[2], allowNegative: false }],
+      }),
+    ).toThrow(/allowNegative/i);
+
+    // Negative grandTotalMinor rejected unless allowNegativeTotal is true, and signed tax is symmetric
+    const negativeCreditOnlyConfig = {
+      currency: 'USD',
+      rows: [{ ...tieredConfig.rows[2], taxRateBps: 1000 }],
+    };
+
+    expect(() => computeLineItemTableTotals(negativeCreditOnlyConfig, [])).toThrow(/allowNegativeTotal/i);
+
+    const allowedNegative = computeLineItemTableTotals(
+      {
+        ...negativeCreditOnlyConfig,
+        allowNegativeTotal: true,
+      },
+      [],
+    );
+    expect(allowedNegative.subtotalMinor).toBe(-15_000);
+    expect(allowedNegative.taxTotalMinor).toBe(-1_500);
+    expect(allowedNegative.grandTotalMinor).toBe(-16_500);
+
+    // Duplicate default selection or missing requiredSelectionGroups row must fail config validation
+    expect(() =>
+      validateLineItemTableConfig({
+        currency: 'USD',
+        requiredSelectionGroups: ['nonexistent_group'],
+        rows: [tieredConfig.rows[0]],
+      }),
+    ).toThrow(/has no rows/i);
+
+    expect(() =>
+      validateLineItemTableConfig({
+        currency: 'USD',
+        rows: [
+          { ...tieredConfig.rows[0], selectedDefault: true },
+          { ...tieredConfig.rows[1], selectedDefault: true },
+        ],
+      }),
+    ).toThrow(/multiple default selected rows/i);
+  });
 });

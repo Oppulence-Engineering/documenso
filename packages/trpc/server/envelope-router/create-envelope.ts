@@ -107,6 +107,12 @@ export const createEnvelopeRouteCaller = async ({
     requireIdv,
     accessPolicyJson,
     retentionExpiresAt,
+    reassignmentPolicy,
+    scheduledSendAt,
+    expiresAt,
+    reminderScheduleJson,
+    watermarkConfigJson,
+    distributionChannels,
   } = payload;
 
   const { remaining, maximumEnvelopeItemCount, maximumEnvelopeContentCount, maximumEnvelopeContentImageCount } =
@@ -273,6 +279,12 @@ export const createEnvelopeRouteCaller = async ({
       requireIdv,
       accessPolicyJson,
       retentionExpiresAt: retentionExpiresAt ? new Date(retentionExpiresAt) : null,
+      reassignmentPolicy,
+      scheduledSendAt: scheduledSendAt ? new Date(scheduledSendAt) : null,
+      expiresAt: expiresAt ? new Date(expiresAt) : null,
+      reminderScheduleJson,
+      watermarkConfigJson,
+      distributionChannels,
     },
     attachments,
     meta,

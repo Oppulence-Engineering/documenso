@@ -1,9 +1,12 @@
+import { ZReminderScheduleSchema } from '@documenso/lib/server-only/envelope/scheduling-policy';
+import { ZWatermarkConfigSchema } from '@documenso/lib/server-only/pdf/apply-presign-watermark';
+import { ZDistributionChannelsSchema } from '@documenso/lib/server-only/webhooks/v2/dispatch-multi-channel-delivery';
 import { ZDocumentAccessAuthTypesSchema, ZDocumentActionAuthTypesSchema } from '@documenso/lib/types/document-auth';
 import { ZDocumentMetaUpdateSchema } from '@documenso/lib/types/document-meta';
 import { ZEnvelopeLiteSchema } from '@documenso/lib/types/envelope';
 import { ZEnvelopeManifestSha256Schema, ZEnvelopeMetadataSchema } from '@documenso/lib/types/envelope-metadata';
 import { ZEnvelopeAccessPolicySchema } from '@documenso/lib/utils/access-policy';
-import { TemplateType, ValidationFailMode } from '@prisma/client';
+import { ReassignmentPolicy, TemplateType, ValidationFailMode } from '@prisma/client';
 import { z } from 'zod';
 
 import { ZDocumentExternalIdSchema, ZDocumentTitleSchema, ZDocumentVisibilitySchema } from '../document-router/schema';
@@ -47,6 +50,12 @@ export const ZUpdateEnvelopeRequestSchema = z.object({
       requireIdv: z.boolean().optional(),
       accessPolicyJson: ZEnvelopeAccessPolicySchema.nullish(),
       retentionExpiresAt: z.string().datetime().nullish(),
+      reassignmentPolicy: z.nativeEnum(ReassignmentPolicy).optional(),
+      scheduledSendAt: z.string().datetime().nullish(),
+      expiresAt: z.string().datetime().nullish(),
+      reminderScheduleJson: ZReminderScheduleSchema.nullish(),
+      watermarkConfigJson: ZWatermarkConfigSchema.nullish(),
+      distributionChannels: ZDistributionChannelsSchema.optional(),
     })
     .describe('The envelope properties to update.')
     .optional(),

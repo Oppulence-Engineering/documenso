@@ -917,8 +917,21 @@ export const assertValidConvertedPdf = async (
 
   try {
     const pdf = await PDF.load(pdfBuffer);
+
+    if (pdf.isEncrypted) {
+      throw new AppError('CONVERSION_INVALID_PDF', {
+        message: 'Encrypted or password-protected PDFs are not supported',
+        userMessage: 'Password-protected PDFs are not supported.',
+        statusCode: 422,
+      });
+    }
+
     pageCount = pdf.getPageCount();
   } catch (err) {
+    if (err instanceof AppError) {
+      throw err;
+    }
+
     throw new AppError('CONVERSION_INVALID_PDF', {
       message: `Converted PDF could not be parsed: ${err instanceof Error ? err.message : String(err)}`,
       userMessage: 'Document conversion produced a corrupted PDF.',

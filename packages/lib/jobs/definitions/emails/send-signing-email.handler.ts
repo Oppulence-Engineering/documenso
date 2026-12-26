@@ -246,25 +246,32 @@ export const run = async ({ payload, io }: { payload: TSendSigningEmailJobDefini
 
   const sentAt = new Date();
 
-  await io.runTask('update-recipient', async () => {
-    await prisma.recipient.update({
+  const updatedRecipientCount = await io.runTask('update-recipient', async () => {
+    const updated = await prisma.recipient.updateMany({
       where: {
         id: recipient.id,
+        token: recipient.token,
+        sendStatus: SendStatus.NOT_SENT,
       },
       data: {
         sendStatus: SendStatus.SENT,
         sentAt,
       },
     });
+
+    return updated.count;
   });
 
-  // Compute the first reminder time based on the envelope's effective settings.
-  await updateRecipientNextReminder({
-    recipientId: recipient.id,
-    envelopeId: envelope.id,
-    sentAt,
-    lastReminderSentAt: null,
-  });
+  if (updatedRecipientCount === 1) {
+    // Compute the first reminder time based on the envelope's effective settings.
+    await updateRecipientNextReminder({
+      recipientId: recipient.id,
+      recipientToken: recipient.token,
+      envelopeId: envelope.id,
+      sentAt,
+      lastReminderSentAt: null,
+    });
+  }
 
   await prisma.documentAuditLog.create({
     data: createDocumentAuditLogData({

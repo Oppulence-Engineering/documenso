@@ -3,8 +3,10 @@ import { loadRecipientBrandingByTeamId } from '@documenso/lib/server-only/brandi
 import { getDocumentAndSenderByToken } from '@documenso/lib/server-only/document/get-document-by-token';
 import { verifyRecipientOtpSessionCookie } from '@documenso/lib/server-only/document/recipient-access-otp-session';
 import { getEnvelopeById } from '@documenso/lib/server-only/envelope/get-envelope-by-id';
+import { isEnvelopeExpired } from '@documenso/lib/server-only/envelope/scheduling-policy';
 import { getRecipientByToken } from '@documenso/lib/server-only/recipient/get-recipient-by-token';
 import { getTeamById } from '@documenso/lib/server-only/team/get-team';
+import { isRecipientExpired } from '@documenso/lib/utils/recipients';
 import { formatDocumentsPath } from '@documenso/lib/utils/teams';
 import { Button } from '@documenso/ui/primitives/button';
 import { Trans } from '@lingui/react/macro';
@@ -45,6 +47,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     cookieHeader: request.headers.get('cookie'),
     envelopeId: recipient.envelopeId,
     recipientId: recipient.id,
+    recipientToken: token,
   });
 
   // The waiting screen exposes no document contents or metadata — only "Waiting for your turn"
@@ -62,6 +65,13 @@ export async function loader({ params, request }: Route.LoaderArgs) {
 
   if (document.status === DocumentStatus.COMPLETED) {
     throw redirect(`/sign/${token}/complete`);
+  }
+
+  if (
+    recipient.signingStatus === SigningStatus.NOT_SIGNED &&
+    (isEnvelopeExpired(document) || isRecipientExpired(recipient))
+  ) {
+    throw redirect(`/sign/${token}/expired`);
   }
 
   let isOwnerOrTeamMember = false;

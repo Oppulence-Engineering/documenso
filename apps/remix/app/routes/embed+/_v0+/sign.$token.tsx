@@ -9,6 +9,7 @@ import { viewedDocument } from '@documenso/lib/server-only/document/viewed-docum
 import { resolveEmbedSignature } from '@documenso/lib/server-only/embedding/resolve-embed-signature';
 import { getEnvelopeForRecipientSigning } from '@documenso/lib/server-only/envelope/get-envelope-for-recipient-signing';
 import { getEnvelopeRequiredAccessData } from '@documenso/lib/server-only/envelope/get-envelope-required-access-data';
+import { isEnvelopeExpired } from '@documenso/lib/server-only/envelope/scheduling-policy';
 import { getCompletedFieldsForToken } from '@documenso/lib/server-only/field/get-completed-fields-for-token';
 import { getFieldsForToken } from '@documenso/lib/server-only/field/get-fields-for-token';
 import { getOrganisationClaimByTeamId } from '@documenso/lib/server-only/organisation/get-organisation-claims';
@@ -94,7 +95,7 @@ async function handleV1Loader({ params, request }: Route.LoaderArgs) {
   const isRejected = recipient.signingStatus === SigningStatus.REJECTED;
   const hasRecipientActioned = isCompleted || isRejected;
 
-  if (!hasRecipientActioned && isRecipientExpired(recipient)) {
+  if (!hasRecipientActioned && (isEnvelopeExpired(document) || isRecipientExpired(recipient))) {
     throw data(
       {
         type: 'embed-recipient-expired',
@@ -126,7 +127,10 @@ async function handleV1Loader({ params, request }: Route.LoaderArgs) {
   });
 
   const isTerminalRecipient =
-    document.status !== DocumentStatus.PENDING || hasRecipientActioned || isRecipientExpired(recipient);
+    document.status !== DocumentStatus.PENDING ||
+    hasRecipientActioned ||
+    isEnvelopeExpired(document) ||
+    isRecipientExpired(recipient);
 
   const effectiveAccessAuth = isTerminalRecipient
     ? derivedRecipientAccessAuth.map((method) =>
@@ -138,6 +142,7 @@ async function handleV1Loader({ params, request }: Route.LoaderArgs) {
     cookieHeader: request.headers.get('cookie'),
     envelopeId: document.envelopeId,
     recipientId: recipient.id,
+    recipientToken: token,
   });
 
   const isAccessAuthValid = derivedRecipientAccessAuth.every((accesssAuth) =>
@@ -286,6 +291,7 @@ async function handleV2Loader({ params, request }: Route.LoaderArgs) {
         select: {
           teamId: true,
           status: true,
+          expiresAt: true,
         },
       },
     },
@@ -314,7 +320,7 @@ async function handleV2Loader({ params, request }: Route.LoaderArgs) {
   const hasRecipientActioned =
     recipientLookup.signingStatus === SigningStatus.SIGNED || recipientLookup.signingStatus === SigningStatus.REJECTED;
 
-  if (!hasRecipientActioned && isRecipientExpired(recipientLookup)) {
+  if (!hasRecipientActioned && (isEnvelopeExpired(recipientLookup.envelope) || isRecipientExpired(recipientLookup))) {
     throw data(
       {
         type: 'embed-recipient-expired',
@@ -344,6 +350,7 @@ async function handleV2Loader({ params, request }: Route.LoaderArgs) {
     cookieHeader: request.headers.get('cookie'),
     envelopeId: recipientLookup.envelopeId,
     recipientId: recipientLookup.id,
+    recipientToken: token,
   });
 
   const envelopeForSigning = await getEnvelopeForRecipientSigning({
@@ -422,7 +429,7 @@ async function handleV2Loader({ params, request }: Route.LoaderArgs) {
     );
   }
 
-  if (isExpired) {
+  if (!isCompleted && !isRejected && isExpired) {
     throw data(
       {
         type: 'embed-recipient-expired',

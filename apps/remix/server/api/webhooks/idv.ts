@@ -1,11 +1,15 @@
 import { createHash } from 'node:crypto';
 import { lockEnvelope } from '@documenso/lib/server-only/envelope/lock-envelope';
 import { createStripeIdentityProvider } from '@documenso/lib/server-only/idv/stripe-identity-adapter';
+import {
+  DEFAULT_IDV_ATTESTATION_TTL_DAYS,
+  recordRecipientAttestation,
+} from '@documenso/lib/server-only/organisation/recipient-attestations';
 import { DOCUMENT_AUDIT_LOG_TYPE } from '@documenso/lib/types/document-audit-logs';
 import { createDocumentAuditLogData } from '@documenso/lib/utils/document-audit-logs';
 import { env } from '@documenso/lib/utils/env';
 import { prisma } from '@documenso/prisma';
-import { IdvVerificationStatus, Prisma } from '@prisma/client';
+import { IdvVerificationStatus, Prisma, RecipientAttestationType } from '@prisma/client';
 import { Hono } from 'hono';
 
 import type { HonoEnv } from '../../router';
@@ -49,6 +53,15 @@ export const idvWebhooksRoute = new Hono<HonoEnv>().post('/stripe', async (c) =>
       name: true,
       envelopeId: true,
       idvStatus: true,
+      envelope: {
+        select: {
+          team: {
+            select: {
+              organisationId: true,
+            },
+          },
+        },
+      },
     },
   });
 
@@ -120,6 +133,20 @@ export const idvWebhooksRoute = new Hono<HonoEnv>().post('/stripe', async (c) =>
           },
         }),
       });
+
+      if (parsed.status === IdvVerificationStatus.VERIFIED) {
+        await recordRecipientAttestation({
+          tx,
+          organisationId: recipient.envelope.team.organisationId,
+          envelopeId: recipient.envelopeId,
+          recipientEmail: recipient.email,
+          attestationType: RecipientAttestationType.BIOMETRIC_IDV,
+          provider: parsed.provider,
+          providerSessionRef: parsed.sessionId,
+          verifiedAt: parsed.verifiedAt ?? new Date(),
+          ttlDays: DEFAULT_IDV_ATTESTATION_TTL_DAYS,
+        });
+      }
 
       return { duplicate: false as const, updated: true as const };
     }

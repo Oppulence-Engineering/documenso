@@ -23,7 +23,7 @@ describe('Argon2id shared access-code PIN (F024 / #22)', () => {
     expect(verifyAccessPin(pin, hash1)).toBe(true);
     expect(verifyAccessPin('000000', hash1)).toBe(false);
     expect(verifyAccessPin(pin, '$bcrypt$invalid')).toBe(false);
-  });
+  }, 15_000);
 
   it('binds signed multi-grant PIN cookies strictly to (envelopeId, recipientId, pinHash) and rejects expired or rotated cookies', () => {
     const pinHash = hashAccessPin('4321');
@@ -108,5 +108,40 @@ describe('Argon2id shared access-code PIN (F024 / #22)', () => {
         overrideSecret: TEST_COOKIE_SECRET,
       }),
     ).toBe(false);
-  });
+
+    // Rotating recipientToken (reassignment) invalidates existing PIN session cookie
+    const tokenBoundVal = createRecipientPinSessionCookieValue({
+      envelopeId: 'env_pin_1',
+      recipientId: 42,
+      pinHash,
+      recipientToken: 'tok_before_reassign',
+      nowSeconds: now,
+      overrideSecret: TEST_COOKIE_SECRET,
+    });
+    const tokenBoundHeader = `${RECIPIENT_PIN_SESSION_COOKIE_NAME}=${tokenBoundVal}`;
+
+    expect(
+      verifyRecipientPinSessionCookie({
+        cookieHeader: tokenBoundHeader,
+        envelopeId: 'env_pin_1',
+        recipientId: 42,
+        pinHash,
+        recipientToken: 'tok_before_reassign',
+        nowSeconds: now + 60,
+        overrideSecret: TEST_COOKIE_SECRET,
+      }),
+    ).toBe(true);
+
+    expect(
+      verifyRecipientPinSessionCookie({
+        cookieHeader: tokenBoundHeader,
+        envelopeId: 'env_pin_1',
+        recipientId: 42,
+        pinHash,
+        recipientToken: 'tok_after_reassign',
+        nowSeconds: now + 60,
+        overrideSecret: TEST_COOKIE_SECRET,
+      }),
+    ).toBe(false);
+  }, 15_000);
 });

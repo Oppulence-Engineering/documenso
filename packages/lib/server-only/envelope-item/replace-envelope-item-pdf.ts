@@ -1,13 +1,24 @@
 import { normalizePdf } from '@documenso/lib/server-only/pdf/normalize-pdf';
 import { DOCUMENT_AUDIT_LOG_TYPE } from '@documenso/lib/types/document-audit-logs';
 import type { ApiRequestMetadata } from '@documenso/lib/universal/extract-request-metadata';
+import { getFileServerSide } from '@documenso/lib/universal/upload/get-file.server';
+import { getStorageProvider } from '@documenso/lib/universal/upload/providers';
 import { putPdfFileServerSide } from '@documenso/lib/universal/upload/put-file.server';
 import { createDocumentAuditLogData } from '@documenso/lib/utils/document-audit-logs';
 import { prisma } from '@documenso/prisma';
-import { type Envelope, type EnvelopeContent, EnvelopeType, type Field, type Recipient } from '@prisma/client';
+import { PDF } from '@libpdf/core';
+import {
+  DocumentDataType,
+  type Envelope,
+  type EnvelopeContent,
+  EnvelopeType,
+  type Field,
+  type Recipient,
+} from '@prisma/client';
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
 import { assertEnvelopeMutable } from '../envelope/assert-envelope-mutable';
+import { computeSha256Hex, recordEnvelopeItemVersionSnapshot } from '../envelope/item-versions';
 import { assertEnvelopeNotUnderLegalHold } from '../envelope/legal-hold';
 import { lockEnvelope } from '../envelope/lock-envelope';
 import { assertContentCanBeChanged } from '../envelope-content/assert-content-can-be-changed';
@@ -43,6 +54,7 @@ type UnsafeReplaceEnvelopeItemPdfOptions = {
     title?: string;
     order?: number;
     file: File;
+    changeSummary?: string;
   };
 
   user: {
@@ -71,6 +83,8 @@ type UnsafeReplaceEnvelopeItemPdfResult = {
   fields: Field[] | undefined;
 
   contents: EnvelopeContent[] | undefined;
+  versionNumber?: number;
+  sha256: string;
 };
 
 export const UNSAFE_replaceEnvelopeItemPdf = async ({
@@ -112,173 +126,298 @@ export const UNSAFE_replaceEnvelopeItemPdf = async ({
     },
   );
 
+  const newPdfSha256 = computeSha256Hex(cleanedPdf);
+
+  const cleanupNewDocumentData = async () => {
+    await prisma.documentData
+      .deleteMany({
+        where: {
+          id: newDocumentData.id,
+        },
+      })
+      .catch(() => undefined);
+
+    if (newDocumentData.type === DocumentDataType.S3_PATH && newDocumentData.data) {
+      await getStorageProvider()
+        .deleteFile(newDocumentData.data)
+        .catch(() => undefined);
+    }
+  };
+
+  let oldSha256 = '';
+  let oldPageCount = 1;
+
+  try {
+    const existingVersionCount = await prisma.envelopeItemVersion.count({
+      where: {
+        envelopeItemId,
+      },
+    });
+
+    if (existingVersionCount === 0) {
+      const oldDocData = await prisma.documentData.findUnique({
+        where: {
+          id: oldDocumentDataId,
+        },
+        select: {
+          type: true,
+          data: true,
+        },
+      });
+
+      if (!oldDocData) {
+        throw new AppError(AppErrorCode.NOT_FOUND, {
+          message: 'Previous envelope item document data not found',
+          statusCode: 404,
+        });
+      }
+
+      const oldBytes = await getFileServerSide({
+        type: oldDocData.type,
+        data: oldDocData.data,
+        cmekContext: {
+          teamId: envelope.teamId,
+          envelopeId: envelope.id,
+        },
+      });
+      oldSha256 = computeSha256Hex(oldBytes);
+
+      try {
+        const oldPdf = await PDF.load(oldBytes);
+        oldPageCount = Math.max(1, oldPdf.getPageCount());
+      } catch {
+        oldPageCount = 1;
+      }
+    }
+  } catch (err) {
+    await cleanupNewDocumentData();
+    throw err;
+  }
+
   let didFieldsChange = false;
   let didContentsChange = false;
 
-  const replaceOutcome = await prisma.$transaction(async (tx) => {
-    const lockedEnvelope = await lockEnvelope(tx, envelope.id);
-
-    if (lockedEnvelope.legalHold) {
-      return {
-        legalHoldBlocked: true as const,
-        legalHoldReason: lockedEnvelope.legalHoldReason,
+  let replaceOutcome:
+    | {
+        legalHoldBlocked: true;
+        legalHoldReason: string | null;
+      }
+    | {
+        legalHoldBlocked: false;
+        updatedItem: {
+          id: string;
+          title: string;
+          envelopeId: string;
+          order: number;
+          documentDataId: string;
+        };
+        versionNumber: number;
       };
-    }
 
-    if (lockedEnvelope.shreddedAt !== null) {
-      throw new AppError(AppErrorCode.FORBIDDEN, {
-        message: 'Envelope has been shredded and cannot be modified',
-        statusCode: 403,
-      });
-    }
+  try {
+    replaceOutcome = await prisma.$transaction(async (tx) => {
+      const lockedEnvelope = await lockEnvelope(tx, envelope.id);
 
-    await assertContentCanBeChanged(envelope, tx);
+      if (lockedEnvelope.legalHold) {
+        return {
+          legalHoldBlocked: true as const,
+          legalHoldReason: lockedEnvelope.legalHoldReason,
+        };
+      }
 
-    await assertEnvelopeMutable(envelope, tx);
+      if (lockedEnvelope.shreddedAt !== null) {
+        throw new AppError(AppErrorCode.FORBIDDEN, {
+          message: 'Envelope has been shredded and cannot be modified',
+          statusCode: 403,
+        });
+      }
 
-    const updatedItem = await tx.envelopeItem.update({
-      where: {
-        id: envelopeItemId,
-        envelopeId: envelope.id,
-      },
-      data: {
-        documentDataId: newDocumentData.id,
-        title: data.title,
-        order: data.order,
-      },
-    });
+      await assertContentCanBeChanged(envelope, tx);
 
-    // Todo: Audit log if we're updating the title or order.
+      await assertEnvelopeMutable(envelope, tx);
 
-    // Delete fields that reference pages beyond the new PDF's page count.
-    const { count: deletedFieldCount } = await tx.field.deleteMany({
-      where: {
-        envelopeId: envelope.id,
-        envelopeItemId,
-        page: {
-          gt: filePageCount,
-        },
-      },
-    });
-
-    if (deletedFieldCount > 0) {
-      didFieldsChange = true;
-
-      // Losing those fields can leave the rest of a group with a rule it can no longer satisfy.
-      await reconcileEnvelopeFieldGroups({ envelopeId: envelope.id, tx });
-    }
-
-    const itemContents = await tx.envelopeContent.findMany({
-      where: {
-        envelopeId: envelope.id,
-        envelopeItemId,
-      },
-      select: {
-        id: true,
-        contentMeta: true,
-      },
-    });
-
-    const outOfBoundsContents = itemContents.filter((content) => content.contentMeta.page > filePageCount);
-
-    if (outOfBoundsContents.length > 0) {
-      await tx.envelopeContent.deleteMany({
+      const currentItem = await tx.envelopeItem.findFirst({
         where: {
-          id: {
-            in: outOfBoundsContents.map((content) => content.id),
+          id: envelopeItemId,
+          envelopeId: envelope.id,
+        },
+        select: {
+          documentDataId: true,
+        },
+      });
+
+      if (!currentItem) {
+        throw new AppError(AppErrorCode.NOT_FOUND, {
+          message: 'Envelope item not found',
+          statusCode: 404,
+        });
+      }
+
+      if (currentItem.documentDataId !== oldDocumentDataId) {
+        throw new AppError(AppErrorCode.INVALID_REQUEST, {
+          message: 'Envelope item was modified by a concurrent request; please retry',
+          statusCode: 409,
+        });
+      }
+
+      const updatedItem = await tx.envelopeItem.update({
+        where: {
+          id: envelopeItemId,
+          envelopeId: envelope.id,
+        },
+        data: {
+          documentDataId: newDocumentData.id,
+          title: data.title,
+          order: data.order,
+        },
+      });
+
+      // Todo: Audit log if we're updating the title or order.
+
+      // Delete fields that reference pages beyond the new PDF's page count.
+      const { count: deletedFieldCount } = await tx.field.deleteMany({
+        where: {
+          envelopeId: envelope.id,
+          envelopeItemId,
+          page: {
+            gt: filePageCount,
           },
         },
       });
 
-      if (envelope.type === EnvelopeType.DOCUMENT) {
-        await tx.documentAuditLog.createMany({
-          data: outOfBoundsContents.map((content) =>
-            createDocumentAuditLogData({
-              type: DOCUMENT_AUDIT_LOG_TYPE.CONTENT_DELETED,
-              envelopeId: envelope.id,
-              metadata: apiRequestMetadata,
-              data: {
-                contentId: content.id,
-                contentType: content.contentMeta.type,
-                envelopeItemId,
-              },
-            }),
-          ),
-        });
+      if (deletedFieldCount > 0) {
+        didFieldsChange = true;
+
+        // Losing those fields can leave the rest of a group with a rule it can no longer satisfy.
+        await reconcileEnvelopeFieldGroups({ envelopeId: envelope.id, tx });
       }
 
-      didContentsChange = true;
-    }
-
-    if (recipients.length > 0 && placeholders.length > 0) {
-      const orderedRecipients = [...recipients].sort((a, b) => {
-        const aOrder = a.signingOrder ?? Number.MAX_SAFE_INTEGER;
-        const bOrder = b.signingOrder ?? Number.MAX_SAFE_INTEGER;
-
-        if (aOrder !== bOrder) {
-          return aOrder - bOrder;
-        }
-
-        return a.id - b.id;
+      const itemContents = await tx.envelopeContent.findMany({
+        where: {
+          envelopeId: envelope.id,
+          envelopeItemId,
+        },
+        select: {
+          id: true,
+          contentMeta: true,
+        },
       });
 
-      const fieldsToCreate = convertPlaceholdersToFieldInputs(
-        placeholders,
-        (recipientPlaceholder, placeholder) =>
-          findRecipientByPlaceholder(recipientPlaceholder, placeholder, orderedRecipients, orderedRecipients),
-        updatedItem.id,
-      );
+      const outOfBoundsContents = itemContents.filter((content) => content.contentMeta.page > filePageCount);
 
-      if (fieldsToCreate.length > 0) {
-        await tx.field.createMany({
-          data: fieldsToCreate.map((field) => ({
-            envelopeId: envelope.id,
-            envelopeItemId: updatedItem.id,
-            recipientId: field.recipientId,
-            type: field.type,
-            page: field.page,
-            positionX: field.positionX,
-            positionY: field.positionY,
-            width: field.width,
-            height: field.height,
-            customText: '',
-            inserted: false,
-            fieldMeta: field.fieldMeta || undefined,
-          })),
+      if (outOfBoundsContents.length > 0) {
+        await tx.envelopeContent.deleteMany({
+          where: {
+            id: {
+              in: outOfBoundsContents.map((content) => content.id),
+            },
+          },
         });
 
-        didFieldsChange = true;
+        if (envelope.type === EnvelopeType.DOCUMENT) {
+          await tx.documentAuditLog.createMany({
+            data: outOfBoundsContents.map((content) =>
+              createDocumentAuditLogData({
+                type: DOCUMENT_AUDIT_LOG_TYPE.CONTENT_DELETED,
+                envelopeId: envelope.id,
+                metadata: apiRequestMetadata,
+                data: {
+                  contentId: content.id,
+                  contentType: content.contentMeta.type,
+                  envelopeItemId,
+                },
+              }),
+            ),
+          });
+        }
+
+        didContentsChange = true;
       }
-    }
 
-    await tx.documentAuditLog.create({
-      data: createDocumentAuditLogData({
-        type: DOCUMENT_AUDIT_LOG_TYPE.ENVELOPE_ITEM_PDF_REPLACED,
+      if (recipients.length > 0 && placeholders.length > 0) {
+        const orderedRecipients = [...recipients].sort((a, b) => {
+          const aOrder = a.signingOrder ?? Number.MAX_SAFE_INTEGER;
+          const bOrder = b.signingOrder ?? Number.MAX_SAFE_INTEGER;
+
+          if (aOrder !== bOrder) {
+            return aOrder - bOrder;
+          }
+
+          return a.id - b.id;
+        });
+
+        const fieldsToCreate = convertPlaceholdersToFieldInputs(
+          placeholders,
+          (recipientPlaceholder, placeholder) =>
+            findRecipientByPlaceholder(recipientPlaceholder, placeholder, orderedRecipients, orderedRecipients),
+          updatedItem.id,
+        );
+
+        if (fieldsToCreate.length > 0) {
+          await tx.field.createMany({
+            data: fieldsToCreate.map((field) => ({
+              envelopeId: envelope.id,
+              envelopeItemId: updatedItem.id,
+              recipientId: field.recipientId,
+              type: field.type,
+              page: field.page,
+              positionX: field.positionX,
+              positionY: field.positionY,
+              width: field.width,
+              height: field.height,
+              customText: '',
+              inserted: false,
+              fieldMeta: field.fieldMeta || undefined,
+            })),
+          });
+
+          didFieldsChange = true;
+        }
+      }
+
+      const { versionNumber } = await recordEnvelopeItemVersionSnapshot({
+        tx,
         envelopeId: envelope.id,
-        data: {
-          envelopeItemId: updatedItem.id,
-          envelopeItemTitle: updatedItem.title,
-        },
-        user: {
-          name: user.name,
-          email: user.email,
-        },
-        requestMetadata: apiRequestMetadata.requestMetadata,
-      }),
-    });
+        envelopeItemId: updatedItem.id,
+        oldDocumentDataId,
+        oldSha256,
+        oldPageCount,
+        newDocumentDataId: newDocumentData.id,
+        newSha256: newPdfSha256,
+        newPageCount: filePageCount,
+        changeSummary: data.changeSummary ?? null,
+        createdByUserId: user.id,
+      });
 
-    return {
-      legalHoldBlocked: false as const,
-      updatedItem,
-    };
-  });
+      await tx.documentAuditLog.create({
+        data: createDocumentAuditLogData({
+          type: DOCUMENT_AUDIT_LOG_TYPE.ENVELOPE_ITEM_PDF_REPLACED,
+          envelopeId: envelope.id,
+          data: {
+            envelopeItemId: updatedItem.id,
+            envelopeItemTitle: updatedItem.title,
+          },
+          user: {
+            name: user.name,
+            email: user.email,
+          },
+          requestMetadata: apiRequestMetadata.requestMetadata,
+        }),
+      });
+
+      return {
+        legalHoldBlocked: false as const,
+        updatedItem,
+        versionNumber,
+      };
+    });
+  } catch (err) {
+    await cleanupNewDocumentData();
+    throw err;
+  }
 
   if (replaceOutcome.legalHoldBlocked) {
-    await prisma.documentData.deleteMany({
-      where: {
-        id: newDocumentData.id,
-      },
-    });
+    await cleanupNewDocumentData();
 
     await assertEnvelopeNotUnderLegalHold({
       envelope: {
@@ -296,12 +435,41 @@ export const UNSAFE_replaceEnvelopeItemPdf = async ({
 
   const updatedEnvelopeItem = replaceOutcome.updatedItem;
 
-  // Delete the old DocumentData (now orphaned).
-  await prisma.documentData.delete({
+  // Preserve old DocumentData whenever it is referenced by an immutable redline version snapshot.
+  const versionReferenceCount = await prisma.envelopeItemVersion.count({
     where: {
-      id: oldDocumentDataId,
+      documentDataId: oldDocumentDataId,
     },
   });
+
+  if (versionReferenceCount === 0) {
+    const oldDocDataRow = await prisma.documentData.findUnique({
+      where: {
+        id: oldDocumentDataId,
+      },
+      select: {
+        type: true,
+        data: true,
+        initialData: true,
+      },
+    });
+
+    const deleted = await prisma.documentData.deleteMany({
+      where: {
+        id: oldDocumentDataId,
+        envelopeItem: {
+          is: null,
+        },
+      },
+    });
+
+    if (deleted.count === 1 && oldDocDataRow?.type === DocumentDataType.S3_PATH) {
+      const storage = getStorageProvider();
+      const s3Keys = Array.from(new Set([oldDocDataRow.data, oldDocDataRow.initialData].filter(Boolean)));
+
+      await Promise.allSettled(s3Keys.map((key) => storage.deleteFile(key).catch(() => undefined)));
+    }
+  }
 
   let fields: Field[] | undefined;
 
@@ -336,5 +504,7 @@ export const UNSAFE_replaceEnvelopeItemPdf = async ({
     updatedItem: updatedEnvelopeItem,
     fields,
     contents,
+    versionNumber: replaceOutcome.versionNumber,
+    sha256: newPdfSha256,
   };
 };

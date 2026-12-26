@@ -3,7 +3,13 @@ import type { ApiRequestMetadata } from '@documenso/lib/universal/extract-reques
 import type { CreateDocumentAuditLogDataResponse } from '@documenso/lib/utils/document-audit-logs';
 import { createDocumentAuditLogData } from '@documenso/lib/utils/document-audit-logs';
 import { prisma } from '@documenso/prisma';
-import type { DocumentMeta, DocumentVisibility, TemplateType, ValidationFailMode } from '@prisma/client';
+import type {
+  DocumentMeta,
+  DocumentVisibility,
+  ReassignmentPolicy,
+  TemplateType,
+  ValidationFailMode,
+} from '@prisma/client';
 import { DocumentStatus, EnvelopeType, FolderType, Prisma, WebhookTriggerEvents } from '@prisma/client';
 import { isDeepEqual } from 'remeda';
 
@@ -18,13 +24,16 @@ import type { EnvelopeIdOptions } from '../../utils/envelope';
 import { buildTeamWhereQuery, canAccessTeamDocument } from '../../utils/teams';
 import { hashAccessPin } from '../auth/access-pin';
 import { assertStepUpAuthCounselCleared } from '../auth/step-up-assertion';
+import { type WatermarkConfig, ZWatermarkConfigSchema } from '../pdf/apply-presign-watermark';
 import { recomputeNextReminderForEnvelope } from '../recipient/update-recipient-next-reminder';
 import { assertCompatibleDictateNextSigner } from '../signature-level/assert-compatible-dictate-next-signer';
 import { assertCompatibleSigningOrder } from '../signature-level/assert-compatible-signing-order';
 import { triggerWebhook } from '../webhooks/trigger/trigger-webhook';
+import { type DistributionChannel, ZDistributionChannelsSchema } from '../webhooks/v2/dispatch-multi-channel-delivery';
 import { assertValidationWebhookAccessible } from '../webhooks/v2/run-field-validation-hook';
 import { assertEnvelopeMutable } from './assert-envelope-mutable';
 import { getEnvelopeWhereInput } from './get-envelope-by-id';
+import { assertValidScheduleWindow, type ReminderSchedule, ZReminderScheduleSchema } from './scheduling-policy';
 
 export type UpdateEnvelopeOptions = {
   userId: number;
@@ -52,6 +61,12 @@ export type UpdateEnvelopeOptions = {
     requireIdv?: boolean;
     accessPolicyJson?: EnvelopeAccessPolicy | null;
     retentionExpiresAt?: string | Date | null;
+    reassignmentPolicy?: ReassignmentPolicy;
+    scheduledSendAt?: string | Date | null;
+    expiresAt?: string | Date | null;
+    reminderScheduleJson?: ReminderSchedule | null;
+    watermarkConfigJson?: WatermarkConfig | null;
+    distributionChannels?: DistributionChannel[];
   };
   meta?: Partial<Omit<DocumentMeta, 'id'>>;
   requestMetadata: ApiRequestMetadata;
@@ -162,6 +177,46 @@ export const updateEnvelope = async ({
         : data.retentionExpiresAt instanceof Date
           ? data.retentionExpiresAt
           : new Date(data.retentionExpiresAt);
+
+  const nextScheduledSendAt =
+    data.scheduledSendAt === undefined
+      ? undefined
+      : data.scheduledSendAt === null
+        ? null
+        : data.scheduledSendAt instanceof Date
+          ? data.scheduledSendAt
+          : new Date(data.scheduledSendAt);
+
+  const nextExpiresAt =
+    data.expiresAt === undefined
+      ? undefined
+      : data.expiresAt === null
+        ? null
+        : data.expiresAt instanceof Date
+          ? data.expiresAt
+          : new Date(data.expiresAt);
+
+  assertValidScheduleWindow({
+    scheduledSendAt: nextScheduledSendAt === undefined ? envelope.scheduledSendAt : nextScheduledSendAt,
+    expiresAt: nextExpiresAt === undefined ? envelope.expiresAt : nextExpiresAt,
+  });
+
+  const nextReminderScheduleJson =
+    data.reminderScheduleJson === undefined
+      ? undefined
+      : data.reminderScheduleJson === null
+        ? Prisma.DbNull
+        : ZReminderScheduleSchema.parse(data.reminderScheduleJson);
+
+  const nextWatermarkConfigJson =
+    data.watermarkConfigJson === undefined
+      ? undefined
+      : data.watermarkConfigJson === null
+        ? Prisma.DbNull
+        : ZWatermarkConfigSchema.parse(data.watermarkConfigJson);
+
+  const nextDistributionChannels =
+    data.distributionChannels === undefined ? undefined : ZDistributionChannelsSchema.parse(data.distributionChannels);
 
   if (data.validationWebhookId) {
     await assertValidationWebhookAccessible({
@@ -388,6 +443,45 @@ export const updateEnvelope = async ({
   const updatedEnvelope = await prisma.$transaction(async (tx) => {
     await assertEnvelopeMutable(envelope, tx);
 
+    const currentSchedule = await tx.envelope.findUnique({
+      where: {
+        id: envelope.id,
+      },
+      select: {
+        status: true,
+        shreddedAt: true,
+        scheduledSendAt: true,
+        expiresAt: true,
+      },
+    });
+
+    if (!currentSchedule || currentSchedule.shreddedAt !== null) {
+      throw new AppError(AppErrorCode.FORBIDDEN, {
+        message: 'Envelope has been shredded and cannot be modified',
+        statusCode: 403,
+      });
+    }
+
+    if (nextScheduledSendAt !== undefined && currentSchedule.status !== DocumentStatus.DRAFT) {
+      throw new AppError(AppErrorCode.INVALID_REQUEST, {
+        message: 'scheduledSendAt can only be modified while the envelope is in DRAFT status',
+        statusCode: 400,
+      });
+    }
+
+    if (nextExpiresAt !== undefined && currentSchedule.status === DocumentStatus.COMPLETED) {
+      throw new AppError(AppErrorCode.INVALID_REQUEST, {
+        message: 'expiresAt cannot be modified on a completed envelope',
+        statusCode: 400,
+      });
+    }
+
+    assertValidScheduleWindow({
+      scheduledSendAt:
+        nextScheduledSendAt === undefined ? (currentSchedule.scheduledSendAt ?? null) : nextScheduledSendAt,
+      expiresAt: nextExpiresAt === undefined ? (currentSchedule.expiresAt ?? null) : nextExpiresAt,
+    });
+
     const result = await tx.envelope.update({
       where: {
         id: envelope.id,
@@ -416,6 +510,17 @@ export const updateEnvelope = async ({
         requireIdv: data.requireIdv,
         accessPolicyJson: nextAccessPolicyJson,
         retentionExpiresAt: nextRetentionExpiresAt,
+        reassignmentPolicy: data.reassignmentPolicy,
+        scheduledSendAt: nextScheduledSendAt,
+        expiresAt: nextExpiresAt,
+        ...(nextExpiresAt !== undefined
+          ? {
+              expirationNotifiedAt: null,
+            }
+          : {}),
+        reminderScheduleJson: nextReminderScheduleJson,
+        watermarkConfigJson: nextWatermarkConfigJson,
+        distributionChannels: nextDistributionChannels,
         authOptions,
         folder: folderUpdateQuery,
         documentMeta: {
@@ -437,13 +542,17 @@ export const updateEnvelope = async ({
       });
     }
 
+    // Recompute reminders inside the envelope lock so concurrent signing or sweeps cannot be overwritten.
+    if (
+      (meta && 'reminderSettings' in meta) ||
+      data.reminderScheduleJson !== undefined ||
+      nextExpiresAt !== undefined
+    ) {
+      await recomputeNextReminderForEnvelope(result.id, tx);
+    }
+
     return result;
   });
-
-  // Recompute reminders for active recipients when reminder settings change.
-  if (meta && 'reminderSettings' in meta) {
-    await recomputeNextReminderForEnvelope(envelope.id);
-  }
 
   if (envelope.type === EnvelopeType.TEMPLATE) {
     await triggerWebhook({

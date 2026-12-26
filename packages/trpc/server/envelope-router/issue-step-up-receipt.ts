@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHmac, hkdfSync } from 'node:crypto';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { verifyTwoFactorAuthenticationToken } from '@documenso/lib/server-only/2fa/verify-2fa-token';
 import {
@@ -8,18 +8,33 @@ import {
 } from '@documenso/lib/server-only/auth/step-up-assertion';
 import { assertRecipientTokenAccess } from '@documenso/lib/server-only/document/assert-recipient-token-access';
 import { isRecipientAuthorized } from '@documenso/lib/server-only/document/is-recipient-authorized';
+import { assertEnvelopeNotExpired } from '@documenso/lib/server-only/envelope/scheduling-policy';
+import { recordRecipientAttestation } from '@documenso/lib/server-only/organisation/recipient-attestations';
 import { assertRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limit-middleware';
 import { issueStepUpReceiptRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limits';
+import { assertSenderNotDisabled } from '@documenso/lib/server-only/user/assert-user-not-disabled';
 import { DocumentAuth } from '@documenso/lib/types/document-auth';
 import { createDocumentAuthOptions } from '@documenso/lib/utils/document-auth';
+import { env } from '@documenso/lib/utils/env';
+import { assertRecipientNotExpired } from '@documenso/lib/utils/recipients';
 import { prisma } from '@documenso/prisma';
-import { DocumentStatus, EnvelopeType, Prisma, SigningStatus } from '@prisma/client';
+import { DocumentStatus, EnvelopeType, Prisma, RecipientAttestationType, SigningStatus } from '@prisma/client';
 
 import { authenticatedProcedure } from '../trpc';
 import { ZIssueStepUpReceiptRequestSchema, ZIssueStepUpReceiptResponseSchema } from './issue-step-up-receipt.types';
 
 export const issueStepUpReceiptRoute = authenticatedProcedure
-  .meta({ allowEmbedSession: true })
+  .meta({
+    allowEmbedSession: true,
+    openapi: {
+      method: 'POST',
+      path: '/envelope/recipient/step-up',
+      summary: 'Issue a fresh <=5m OIDC/MFA/Passkey step-up assertion receipt',
+      description:
+        'Validates TOTP or WebAuthn Passkey proof and returns a short-lived signed step-up assertion receipt.',
+      tags: ['Envelope'],
+    },
+  })
   .input(ZIssueStepUpReceiptRequestSchema)
   .output(ZIssueStepUpReceiptResponseSchema)
   .mutation(async ({ input, ctx }) => {
@@ -58,6 +73,20 @@ export const issueStepUpReceiptRoute = authenticatedProcedure
         email: true,
         envelopeId: true,
         authOptions: true,
+        expiresAt: true,
+        envelope: {
+          select: {
+            id: true,
+            userId: true,
+            status: true,
+            expiresAt: true,
+            team: {
+              select: {
+                organisationId: true,
+              },
+            },
+          },
+        },
       },
     });
 
@@ -68,6 +97,10 @@ export const issueStepUpReceiptRoute = authenticatedProcedure
       });
     }
 
+    await assertSenderNotDisabled({ userId: recipient.envelope.userId });
+    assertEnvelopeNotExpired(recipient.envelope);
+    assertRecipientNotExpired(recipient);
+
     if (ctx.user.email.toLowerCase() !== recipient.email.toLowerCase()) {
       throw new AppError(AppErrorCode.FORBIDDEN, {
         message: 'Authenticated user does not match signing recipient',
@@ -76,6 +109,13 @@ export const issueStepUpReceiptRoute = authenticatedProcedure
     }
 
     if (input.method === 'MFA_TOTP') {
+      if (!input.totpCode) {
+        throw new AppError(AppErrorCode.INVALID_BODY, {
+          message: 'totpCode is required for MFA_TOTP step-up verification',
+          statusCode: 400,
+        });
+      }
+
       const userRecord = await prisma.user.findUnique({
         where: {
           id: ctx.user.id,
@@ -103,7 +143,29 @@ export const issueStepUpReceiptRoute = authenticatedProcedure
       }
 
       // Single-use TOTP consumption prevents minting multiple step-up receipts within the 90s TOTP window.
-      const totpReplayDigest = createHash('sha256')
+      const replaySecret =
+        env('NEXT_PRIVATE_ENCRYPTION_SECONDARY_KEY')?.trim() ||
+        env('NEXT_PRIVATE_ENCRYPTION_KEY')?.trim() ||
+        env('NEXTAUTH_SECRET')?.trim() ||
+        (process.env.NODE_ENV === 'test' ? 'test-stepup-totp-replay-key-only' : '');
+
+      if (!replaySecret) {
+        throw new AppError(AppErrorCode.UNKNOWN_ERROR, {
+          message: 'Server encryption secret is not configured for step-up replay protection',
+          statusCode: 500,
+        });
+      }
+
+      const replayKey = Buffer.from(
+        hkdfSync(
+          'sha256',
+          Buffer.from(replaySecret, 'utf8'),
+          'documenso-stepup-totp-salt-v1',
+          'documenso:stepup-totp-replay:v1',
+          32,
+        ),
+      );
+      const totpReplayDigest = createHmac('sha256', replayKey)
         .update(`stepup-totp-v1:${userRecord.id}:${input.totpCode.trim()}`, 'utf8')
         .digest('hex');
 
@@ -125,6 +187,13 @@ export const issueStepUpReceiptRoute = authenticatedProcedure
         throw error;
       }
     } else {
+      if (!input.tokenReference || !input.authenticationResponse) {
+        throw new AppError(AppErrorCode.INVALID_BODY, {
+          message: 'tokenReference and authenticationResponse are required for WEBAUTHN_PASSKEY step-up verification',
+          statusCode: 400,
+        });
+      }
+
       const isPasskeyValid = await isRecipientAuthorized({
         type: 'ACTION',
         documentAuthOptions: createDocumentAuthOptions({
@@ -158,6 +227,15 @@ export const issueStepUpReceiptRoute = authenticatedProcedure
       envelopeId: recipient.envelopeId,
       recipientId: recipient.id,
       method: input.method,
+    });
+
+    await recordRecipientAttestation({
+      organisationId: recipient.envelope.team.organisationId,
+      envelopeId: recipient.envelopeId,
+      recipientEmail: recipient.email,
+      attestationType: RecipientAttestationType.STEP_UP_AUTH,
+      provider: input.method,
+      expiresAt: new Date(Date.now() + STEP_UP_MAX_AGE_SECONDS * 1000),
     });
 
     return {

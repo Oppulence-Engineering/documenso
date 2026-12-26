@@ -3,12 +3,15 @@ import { DocumentStatus, SigningStatus } from '@prisma/client';
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
 import { assertRecipientNotExpired } from '../../utils/recipients';
+import { assertEnvelopeNotExpired } from '../envelope/scheduling-policy';
 
 /**
  * Throws unless the recipient can complete the document right now.
  */
 export const assertRecipientCanComplete = (
-  envelope: Pick<Envelope, 'id' | 'status'> & { shreddedAt?: Date | null },
+  envelope: Pick<Envelope, 'id' | 'status' | 'expiresAt'> & {
+    shreddedAt?: Date | null;
+  },
   recipient: Pick<Recipient, 'id' | 'signingStatus' | 'expiresAt'>,
 ) => {
   if (envelope.shreddedAt) {
@@ -44,6 +47,8 @@ export const assertRecipientCanComplete = (
       statusCode: 400,
     });
   }
+
+  assertEnvelopeNotExpired(envelope);
 
   assertRecipientNotExpired(recipient);
 

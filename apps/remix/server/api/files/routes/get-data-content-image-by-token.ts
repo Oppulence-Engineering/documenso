@@ -1,6 +1,10 @@
+import { AppError } from '@documenso/lib/errors/app-error';
+import { isEnvelopeExpired } from '@documenso/lib/server-only/envelope/scheduling-policy';
+import { assertSenderNotDisabled } from '@documenso/lib/server-only/user/assert-user-not-disabled';
+import { isRecipientExpired } from '@documenso/lib/utils/recipients';
 import { prisma } from '@documenso/prisma';
 import { sValidator } from '@hono/standard-validator';
-import type { Prisma } from '@prisma/client';
+import { DocumentStatus, EnvelopeType, type Prisma, SigningStatus } from '@prisma/client';
 import { Hono } from 'hono';
 import { z } from 'zod';
 
@@ -34,6 +38,12 @@ route.get(
 
     let envelopeWhereQuery: Prisma.EnvelopeWhereInput = {
       id: envelopeId,
+      deletedAt: null,
+      shreddedAt: null,
+      NOT: {
+        type: EnvelopeType.DOCUMENT,
+        status: DocumentStatus.DRAFT,
+      },
       recipients: {
         some: {
           token,
@@ -45,6 +55,9 @@ route.get(
       envelopeWhereQuery = {
         id: envelopeId,
         qrToken: token,
+        status: DocumentStatus.COMPLETED,
+        deletedAt: null,
+        shreddedAt: null,
       };
     }
 
@@ -57,11 +70,54 @@ route.get(
       },
       include: {
         dataContent: true,
+        envelope: {
+          select: {
+            userId: true,
+            status: true,
+            expiresAt: true,
+            recipients: {
+              where: {
+                token,
+              },
+              select: {
+                signingStatus: true,
+                expiresAt: true,
+              },
+              take: 1,
+            },
+          },
+        },
       },
     });
 
     if (!envelopeContent?.dataContent) {
       return c.json({ error: 'Not found' }, 404);
+    }
+
+    if (!token.startsWith('qr_')) {
+      try {
+        await assertSenderNotDisabled({ userId: envelopeContent.envelope.userId });
+      } catch (error) {
+        if (error instanceof AppError) {
+          const { status, body } = AppError.toRestAPIError(error);
+          return c.json({ error: body.message, code: error.code }, error.statusCode === 413 ? 413 : status);
+        }
+
+        return c.json({ error: 'Forbidden' }, 403);
+      }
+
+      const recipient = envelopeContent.envelope.recipients[0];
+      const isActioned =
+        envelopeContent.envelope.status === DocumentStatus.COMPLETED ||
+        recipient?.signingStatus === SigningStatus.SIGNED ||
+        recipient?.signingStatus === SigningStatus.REJECTED;
+
+      if (
+        !isActioned &&
+        (isEnvelopeExpired(envelopeContent.envelope) || (recipient && isRecipientExpired(recipient)))
+      ) {
+        return c.json({ error: 'Envelope has expired' }, 410);
+      }
     }
 
     const response = await handleDataContentImageRequest({

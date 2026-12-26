@@ -1,21 +1,36 @@
 import { randomUUID } from 'node:crypto';
+import { TEAM_MEMBER_ROLE_PERMISSIONS_MAP } from '@documenso/lib/constants/teams';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { jobs } from '@documenso/lib/jobs/client';
+import { assertRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limit-middleware';
+import { replayWebhookDlqRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limits';
+import { Webhook } from '@documenso/lib/server-only/webhooks/v2/webhook';
 import { ZWebhookPayloadSchema } from '@documenso/lib/types/webhook-payload';
-import { isWebhookV2ReplayableEventType } from '@documenso/lib/types/webhook-v2';
+import {
+  isWebhookV2ReplayableEventType,
+  type TWebhookV2EventData,
+  type TWebhookV2EventType,
+} from '@documenso/lib/types/webhook-v2';
 import { buildOrganisationWhereQuery } from '@documenso/lib/utils/organisations';
+import { buildTeamWhereQuery } from '@documenso/lib/utils/teams';
 import { prisma } from '@documenso/prisma';
 import type { Prisma } from '@prisma/client';
-import { OrganisationMemberRole, WebhookCallStatus } from '@prisma/client';
+import { OrganisationMemberRole, WebhookCallStatus, WebhookScope } from '@prisma/client';
+import { z } from 'zod';
 
 import { adminProcedure, authenticatedProcedure } from '../trpc';
 import {
+  findTeamWebhookDlqMeta,
+  replayTeamWebhookDlqMeta,
   ZFindInstanceWebhookDlqRequestSchema,
   ZFindInstanceWebhookDlqResponseSchema,
   ZFindOrganisationWebhookDlqRequestSchema,
   ZFindOrganisationWebhookDlqResponseSchema,
+  ZFindTeamWebhookDlqRequestSchema,
+  ZFindTeamWebhookDlqResponseSchema,
   ZReplayInstanceWebhookDlqRequestSchema,
   ZReplayOrganisationWebhookDlqRequestSchema,
+  ZReplayTeamWebhookDlqRequestSchema,
   ZReplayWebhookDlqResponseSchema,
 } from './dlq-webhooks.types';
 
@@ -115,6 +130,13 @@ const findWebhookDlqPage = async ({
   };
 };
 
+const ZStoredV2WebhookEventSchema = z.object({
+  id: z.string().min(1),
+  type: z.string().min(1),
+  timestamp: z.string().min(1),
+  data: z.record(z.string(), z.unknown()),
+});
+
 const replayWebhookDlqCall = async (where: Prisma.WebhookCallWhereInput) => {
   const webhookCall = await prisma.webhookCall.findFirst({
     where,
@@ -124,6 +146,8 @@ const replayWebhookDlqCall = async (where: Prisma.WebhookCallWhereInput) => {
           id: true,
           teamId: true,
           enabled: true,
+          webhookUrl: true,
+          secret: true,
         },
       },
     },
@@ -147,10 +171,81 @@ const replayWebhookDlqCall = async (where: Prisma.WebhookCallWhereInput) => {
     });
   }
 
-  if (!webhookCall.event || !isWebhookV2ReplayableEventType(webhookCall.eventType)) {
+  if (!isWebhookV2ReplayableEventType(webhookCall.eventType)) {
     throw new AppError(AppErrorCode.INVALID_REQUEST, {
       message: 'Credential-bearing webhook calls cannot be replayed',
     });
+  }
+
+  if (!webhookCall.event && !webhookCall.eventType) {
+    throw new AppError(AppErrorCode.INVALID_REQUEST, {
+      message: 'Webhook call has no replayable event type',
+    });
+  }
+
+  // Handle V2-only events (where legacy `event` enum is null and `requestBody` is a Standard Webhooks V2 envelope).
+  if (!webhookCall.event && webhookCall.eventType) {
+    const parsedV2 = ZStoredV2WebhookEventSchema.safeParse(webhookCall.requestBody);
+
+    if (!parsedV2.success || parsedV2.data.type !== webhookCall.eventType) {
+      throw new AppError(AppErrorCode.INVALID_BODY, {
+        message: 'Stored V2 webhook payload is malformed and cannot be replayed',
+      });
+    }
+
+    const claimed = await prisma.webhookCall.updateMany({
+      where: {
+        id: webhookCall.id,
+        status: WebhookCallStatus.DEAD_LETTER,
+      },
+      data: {
+        status: WebhookCallStatus.FAILED,
+      },
+    });
+
+    if (claimed.count !== 1) {
+      throw new AppError(AppErrorCode.INVALID_REQUEST, {
+        message: 'Dead-letter webhook call was already replayed',
+      });
+    }
+
+    const eventId = webhookCall.eventId ?? parsedV2.data.id;
+    const result = await Webhook.sendSync({
+      webhook: {
+        id: webhookCall.webhook.id,
+        webhookUrl: webhookCall.webhook.webhookUrl,
+        secret: webhookCall.webhook.secret,
+      },
+      type: webhookCall.eventType as TWebhookV2EventType,
+      data: parsedV2.data.data as TWebhookV2EventData[TWebhookV2EventType],
+      timeoutMs: 5000,
+      eventId,
+    });
+
+    if (!result.success) {
+      await prisma.webhookCall
+        .update({
+          where: {
+            id: webhookCall.id,
+          },
+          data: {
+            status: WebhookCallStatus.DEAD_LETTER,
+          },
+        })
+        .catch(() => null);
+
+      throw new AppError(AppErrorCode.UNKNOWN_ERROR, {
+        message: result.error ?? `Replay delivery failed with HTTP ${result.responseCode}`,
+        statusCode: 502,
+      });
+    }
+
+    return {
+      replayed: true,
+      webhookCallId: webhookCall.id,
+      webhookId: webhookCall.webhookId,
+      eventId,
+    };
   }
 
   const parsedPayload = ZWebhookPayloadSchema.safeParse(webhookCall.requestBody);
@@ -162,6 +257,15 @@ const replayWebhookDlqCall = async (where: Prisma.WebhookCallWhereInput) => {
   }
 
   const teamId = extractReplayTeamId(webhookCall.requestBody, webhookCall.webhook.teamId);
+
+  const replayEvent = webhookCall.event;
+
+  if (!replayEvent) {
+    throw new AppError(AppErrorCode.INVALID_BODY, {
+      message: 'Dead-letter webhook call is missing a legacy trigger event and cannot be replayed',
+      statusCode: 400,
+    });
+  }
 
   const claimed = await prisma.webhookCall.updateMany({
     where: {
@@ -185,7 +289,7 @@ const replayWebhookDlqCall = async (where: Prisma.WebhookCallWhereInput) => {
     await jobs.triggerJob({
       name: 'internal.execute-webhook',
       payload: {
-        event: webhookCall.event,
+        event: replayEvent,
         webhookId: webhookCall.webhookId,
         data: parsedPayload.data.payload,
         teamId,
@@ -285,6 +389,13 @@ export const replayOrganisationWebhookDlqRoute = authenticatedProcedure
       });
     }
 
+    assertRateLimit(
+      await replayWebhookDlqRateLimit.check({
+        ip: ctx.metadata.requestMetadata.ipAddress ?? 'unknown',
+        identifier: `org:${organisation.id}`,
+      }),
+    );
+
     return await replayWebhookDlqCall({
       id: webhookCallId,
       webhook: {
@@ -323,10 +434,101 @@ export const replayInstanceWebhookDlqRoute = adminProcedure
   .meta(replayInstanceWebhookDlqMeta)
   .input(ZReplayInstanceWebhookDlqRequestSchema)
   .output(ZReplayWebhookDlqResponseSchema)
-  .mutation(async ({ input }) => {
+  .mutation(async ({ input, ctx }) => {
     const { webhookCallId } = input;
+
+    assertRateLimit(
+      await replayWebhookDlqRateLimit.check({
+        ip: ctx.metadata.requestMetadata.ipAddress ?? 'unknown',
+        identifier: `admin:${ctx.user.id}`,
+      }),
+    );
 
     return await replayWebhookDlqCall({
       id: webhookCallId,
+    });
+  });
+
+export const findTeamWebhookDlqRoute = authenticatedProcedure
+  .meta(findTeamWebhookDlqMeta)
+  .input(ZFindTeamWebhookDlqRequestSchema)
+  .output(ZFindTeamWebhookDlqResponseSchema)
+  .query(async ({ input, ctx }) => {
+    const { webhookId, page, perPage } = input;
+
+    const team = await prisma.team.findFirst({
+      where: buildTeamWhereQuery({
+        teamId: ctx.teamId,
+        userId: ctx.user.id,
+        roles: TEAM_MEMBER_ROLE_PERMISSIONS_MAP.MANAGE_TEAM,
+      }),
+      select: {
+        id: true,
+      },
+    });
+
+    if (!team) {
+      throw new AppError(AppErrorCode.UNAUTHORIZED, {
+        message: 'You do not have permission to view webhook dead letters for this team',
+        statusCode: 403,
+      });
+    }
+
+    return await findWebhookDlqPage({
+      where: {
+        status: WebhookCallStatus.DEAD_LETTER,
+        ...(webhookId
+          ? {
+              webhookId,
+            }
+          : {}),
+        webhook: {
+          scope: WebhookScope.TEAM,
+          teamId: team.id,
+        },
+      },
+      page,
+      perPage,
+    });
+  });
+
+export const replayTeamWebhookDlqRoute = authenticatedProcedure
+  .meta(replayTeamWebhookDlqMeta)
+  .input(ZReplayTeamWebhookDlqRequestSchema)
+  .output(ZReplayWebhookDlqResponseSchema)
+  .mutation(async ({ input, ctx }) => {
+    const { webhookCallId } = input;
+
+    const team = await prisma.team.findFirst({
+      where: buildTeamWhereQuery({
+        teamId: ctx.teamId,
+        userId: ctx.user.id,
+        roles: TEAM_MEMBER_ROLE_PERMISSIONS_MAP.MANAGE_TEAM,
+      }),
+      select: {
+        id: true,
+      },
+    });
+
+    if (!team) {
+      throw new AppError(AppErrorCode.UNAUTHORIZED, {
+        message: 'You do not have permission to replay webhook dead letters for this team',
+        statusCode: 403,
+      });
+    }
+
+    assertRateLimit(
+      await replayWebhookDlqRateLimit.check({
+        ip: ctx.metadata.requestMetadata.ipAddress ?? 'unknown',
+        identifier: `team:${team.id}`,
+      }),
+    );
+
+    return await replayWebhookDlqCall({
+      id: webhookCallId,
+      webhook: {
+        scope: WebhookScope.TEAM,
+        teamId: team.id,
+      },
     });
   });

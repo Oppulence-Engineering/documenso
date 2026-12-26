@@ -135,6 +135,7 @@ export const assertTokenFileAccess = async (c: Context<HonoEnv>, token: string):
       envelopeId: recipient.envelopeId,
       recipientId: recipient.id,
       pinHash: effectivePinHash,
+      recipientToken: token,
     });
 
     if (!hasVerifiedPin) {
@@ -195,6 +196,7 @@ export const assertTokenFileAccess = async (c: Context<HonoEnv>, token: string):
       cookieHeader: c.req.header('cookie'),
       envelopeId: recipient.envelopeId,
       recipientId: recipient.id,
+      recipientToken: token,
     });
 
     if (!hasVerifiedOtpSession) {

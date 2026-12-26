@@ -19,6 +19,8 @@ import type { TFieldMetaNotOptionalSchema } from '@documenso/lib/types/field-met
 import type { TClaimFlags } from '@documenso/lib/types/subscription';
 import type { TAccessPolicy } from '@documenso/lib/utils/access-policy';
 import type { TRecipientRoutingCondition } from '@documenso/lib/utils/routing-condition';
+import type { ReminderSchedule as TReminderSchedule } from '@documenso/lib/server-only/envelope/scheduling-policy';
+import type { WatermarkConfig as TWatermarkConfig } from '@documenso/lib/server-only/pdf/apply-presign-watermark';
 
 /**
  * Global types for Prisma.Json instances.
@@ -35,6 +37,8 @@ declare global {
     type RecipientAuthOptions = TRecipientAuthOptions;
     type RecipientRoutingCondition = TRecipientRoutingCondition;
     type AccessPolicy = TAccessPolicy;
+    type ReminderSchedule = TReminderSchedule;
+    type WatermarkConfig = TWatermarkConfig;
 
     type FieldMeta = TFieldMetaNotOptionalSchema;
     type EnvelopeContentMeta = TEnvelopeContentMeta;

@@ -156,6 +156,7 @@ export const assertRecipientTokenAccess = async ({
       envelopeId: recipient.envelope.id,
       recipientId: recipient.id,
       pinHash: effectivePinHash,
+      recipientToken: recipient.token,
     });
 
     if (!hasVerifiedPin) {
@@ -183,6 +184,7 @@ export const assertRecipientTokenAccess = async ({
     cookieHeader,
     envelopeId: recipient.envelope.id,
     recipientId: recipient.id,
+    recipientToken: recipient.token,
   });
 
   const isAuthorized = await isRecipientAuthorized({

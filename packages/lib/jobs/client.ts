@@ -33,6 +33,7 @@ import { EXECUTE_WEBHOOK_JOB_DEFINITION } from './definitions/internal/execute-w
 import { EXPIRE_RECIPIENTS_SWEEP_JOB_DEFINITION } from './definitions/internal/expire-recipients-sweep';
 import { PROCESS_BULK_ENVELOPE_BATCH_JOB_DEFINITION } from './definitions/internal/process-bulk-envelope-batch';
 import { PROCESS_RECIPIENT_EXPIRED_JOB_DEFINITION } from './definitions/internal/process-recipient-expired';
+import { PROCESS_SCHEDULED_ENVELOPES_SWEEP_JOB_DEFINITION } from './definitions/internal/process-scheduled-envelopes-sweep';
 import { PROCESS_SIGNING_REMINDER_JOB_DEFINITION } from './definitions/internal/process-signing-reminder';
 import { SEAL_DOCUMENT_JOB_DEFINITION } from './definitions/internal/seal-document';
 import { SEAL_DOCUMENT_SWEEP_JOB_DEFINITION } from './definitions/internal/seal-document-sweep';
@@ -80,6 +81,7 @@ export const jobsClient = new JobClient([
   CHECK_SIGNING_CERT_EXPIRY_JOB_DEFINITION,
   PROCESS_BULK_ENVELOPE_BATCH_JOB_DEFINITION,
   ENFORCE_RETENTION_POLICY_JOB_DEFINITION,
+  PROCESS_SCHEDULED_ENVELOPES_SWEEP_JOB_DEFINITION,
   DELIVER_SIEM_EVENT_JOB_DEFINITION,
 ] as const);
 

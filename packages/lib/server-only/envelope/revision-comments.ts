@@ -1,5 +1,12 @@
 import { prisma } from '@documenso/prisma';
-import { DocumentSigningOrder, DocumentStatus, EnvelopeType, SigningStatus, WebhookScope } from '@prisma/client';
+import {
+  DocumentSigningOrder,
+  DocumentStatus,
+  EnvelopeType,
+  RevisionCommentStatus,
+  SigningStatus,
+  WebhookScope,
+} from '@prisma/client';
 import { z } from 'zod';
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
@@ -12,6 +19,7 @@ import { getIsRecipientsTurnToSign } from '../recipient/get-is-recipient-turn';
 import { assertSenderNotDisabled } from '../user/assert-user-not-disabled';
 import { type SendWebhookSyncResult, Webhook } from '../webhooks/v2/webhook';
 import { lockEnvelope } from './lock-envelope';
+import { isEnvelopeExpired } from './scheduling-policy';
 
 const BBOX_EPSILON = 1e-6;
 export const MAX_REVISION_COMMENTS_PER_ENVELOPE = 200;
@@ -43,6 +51,7 @@ export const ZRevisionCommentBBoxSchema = z
 
 export const ZRevisionCommentInputSchema = z.object({
   envelopeItemId: z.string().min(1).nullable().optional(),
+  parentCommentId: z.string().min(1).nullable().optional(),
   page: z.number().int().min(1),
   bbox: ZRevisionCommentBBoxSchema,
   text: z.string().trim().min(1).max(2000),
@@ -70,6 +79,8 @@ export const buildRevisionRequestedWebhookPayload = ({
   comments: ReadonlyArray<{
     id: string;
     envelopeItemId: string | null;
+    parentCommentId?: string | null;
+    status?: RevisionCommentStatus;
     page: number;
     x: number;
     y: number;
@@ -85,6 +96,8 @@ export const buildRevisionRequestedWebhookPayload = ({
     comments: comments.map((comment) => ({
       id: comment.id,
       envelopeItemId: comment.envelopeItemId,
+      parentCommentId: comment.parentCommentId ?? null,
+      status: comment.status ?? RevisionCommentStatus.OPEN,
       page: comment.page,
       bbox: {
         x: comment.x,
@@ -138,6 +151,7 @@ export const submitEnvelopeRevisionComments = async ({
           userId: true,
           type: true,
           status: true,
+          expiresAt: true,
           deletedAt: true,
           shreddedAt: true,
           teamId: true,
@@ -182,6 +196,7 @@ export const submitEnvelopeRevisionComments = async ({
   if (
     recipient.envelope.status !== DocumentStatus.PENDING ||
     recipient.signingStatus !== SigningStatus.NOT_SIGNED ||
+    isEnvelopeExpired(recipient.envelope) ||
     isRecipientExpired(recipient)
   ) {
     throw new AppError(AppErrorCode.FORBIDDEN, {
@@ -230,6 +245,7 @@ export const submitEnvelopeRevisionComments = async ({
         where: {
           id: recipient.id,
           envelopeId: recipient.envelope.id,
+          token,
         },
         select: {
           id: true,
@@ -246,6 +262,7 @@ export const submitEnvelopeRevisionComments = async ({
       lockedEnvelope.deletedAt !== null ||
       lockedEnvelope.shreddedAt !== null ||
       lockedEnvelope.status !== DocumentStatus.PENDING ||
+      isEnvelopeExpired(lockedEnvelope) ||
       !freshEnvelope?.allowNegotiation ||
       lockedRecipient.signingStatus !== SigningStatus.NOT_SIGNED ||
       isRecipientExpired(lockedRecipient)
@@ -269,11 +286,41 @@ export const submitEnvelopeRevisionComments = async ({
       });
     }
 
+    const parentIds = Array.from(
+      new Set(
+        comments
+          .map((comment) => comment.parentCommentId)
+          .filter((parentId): parentId is string => typeof parentId === 'string' && parentId.length > 0),
+      ),
+    );
+
+    if (parentIds.length > 0) {
+      const existingParents = await tx.envelopeRevisionComment.findMany({
+        where: {
+          envelopeId: recipient.envelope.id,
+          id: {
+            in: parentIds,
+          },
+        },
+        select: {
+          id: true,
+        },
+      });
+
+      if (existingParents.length !== parentIds.length) {
+        throw new AppError(AppErrorCode.INVALID_BODY, {
+          message: 'One or more parentCommentId references do not belong to this envelope',
+          statusCode: 400,
+        });
+      }
+    }
+
     const inserted = await tx.envelopeRevisionComment.createManyAndReturn({
       data: comments.map((comment) => ({
         envelopeId: recipient.envelope.id,
         recipientId: lockedRecipient.id,
         envelopeItemId: comment.envelopeItemId ?? null,
+        parentCommentId: comment.parentCommentId ?? null,
         page: comment.page,
         x: comment.bbox.x,
         y: comment.bbox.y,

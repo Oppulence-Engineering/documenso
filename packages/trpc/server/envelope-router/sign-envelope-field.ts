@@ -3,6 +3,7 @@ import { isBase64Image } from '@documenso/lib/constants/signatures';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { assertRecipientTokenAccess } from '@documenso/lib/server-only/document/assert-recipient-token-access';
 import { validateFieldAuth } from '@documenso/lib/server-only/document/validate-field-auth';
+import { assertEnvelopeNotExpired } from '@documenso/lib/server-only/envelope/scheduling-policy';
 import { lockFieldForSigning } from '@documenso/lib/server-only/field/lock-field-for-signing';
 import { assertSenderNotDisabled } from '@documenso/lib/server-only/user/assert-user-not-disabled';
 import { DOCUMENT_AUDIT_LOG_TYPE } from '@documenso/lib/types/document-audit-logs';
@@ -115,6 +116,7 @@ export const signEnvelopeFieldRoute = procedure
     // Both are checked because an assistant may insert values into a field belonging to
     // another recipient, and neither signing window may have closed. For every other
     // role these reference the same recipient.
+    assertEnvelopeNotExpired(envelope);
     assertRecipientNotExpired(recipient);
     assertRecipientNotExpired(field.recipient);
 
@@ -157,6 +159,7 @@ export const signEnvelopeFieldRoute = procedure
         envelopeId: envelope.id,
         fieldId: field.id,
         recipientId: recipient.id,
+        recipientToken: token,
       });
 
       assertFieldAcceptsValue({ recipient: lockedRecipient, field: lockedField, fieldValue });

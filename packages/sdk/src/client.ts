@@ -520,6 +520,152 @@ export const createDocumensoClient = (config: DocumensoClientConfig) => {
         params: { envelopeId },
         teamId: opts?.teamId,
       }),
+
+    compile: (
+      body: DocumensoApiPaths['/envelope/compile']['POST']['body'],
+      opts?: { idempotencyKey?: string; teamId?: number | string },
+    ) =>
+      request('POST', '/envelope/compile', {
+        body,
+        idempotencyKey: opts?.idempotencyKey,
+        teamId: opts?.teamId,
+      }),
+
+    compileReplaceItem: (
+      envelopeId: string,
+      envelopeItemId: string,
+      body: DocumensoApiPaths['/envelope/{envelopeId}/item/{envelopeItemId}/replace']['POST']['body'],
+      opts?: { teamId?: number | string },
+    ) =>
+      request('POST', '/envelope/{envelopeId}/item/{envelopeItemId}/replace', {
+        params: { envelopeId, envelopeItemId },
+        body,
+        teamId: opts?.teamId,
+      }),
+
+    getEvidenceBundle: (
+      envelopeId: string,
+      query?: DocumensoApiPaths['/envelope/{envelopeId}/evidence-bundle']['GET']['query'],
+      opts?: { teamId?: number | string },
+    ) =>
+      request('GET', '/envelope/{envelopeId}/evidence-bundle', {
+        params: { envelopeId },
+        query,
+        teamId: opts?.teamId,
+      }),
+
+    recordEngagement: (
+      body: DocumensoApiPaths['/envelope/engagement/record']['POST']['body'],
+      opts?: { teamId?: number | string },
+    ) =>
+      request('POST', '/envelope/engagement/record', {
+        body,
+        teamId: opts?.teamId,
+      }),
+
+    getEngagement: (envelopeId: string, opts?: { teamId?: number | string }) =>
+      request('GET', '/envelope/{envelopeId}/engagement', {
+        params: { envelopeId },
+        teamId: opts?.teamId,
+      }),
+
+    getVersions: (
+      envelopeId: string,
+      query?: DocumensoApiPaths['/envelope/{envelopeId}/versions']['GET']['query'],
+      opts?: { teamId?: number | string },
+    ) =>
+      request('GET', '/envelope/{envelopeId}/versions', {
+        params: { envelopeId },
+        query,
+        teamId: opts?.teamId,
+      }),
+
+    diffVersions: (
+      envelopeId: string,
+      query: DocumensoApiPaths['/envelope/{envelopeId}/versions/diff']['GET']['query'],
+      opts?: { teamId?: number | string },
+    ) =>
+      request('GET', '/envelope/{envelopeId}/versions/diff', {
+        params: { envelopeId },
+        query,
+        teamId: opts?.teamId,
+      }),
+
+    resolveRevisionComments: (
+      envelopeId: string,
+      body: DocumensoApiPaths['/envelope/{envelopeId}/revision-comments/resolve']['POST']['body'],
+      opts?: { teamId?: number | string },
+    ) =>
+      request('POST', '/envelope/{envelopeId}/revision-comments/resolve', {
+        params: { envelopeId },
+        body,
+        teamId: opts?.teamId,
+      }),
+
+    reassignRecipient: (
+      body: DocumensoApiPaths['/envelope/recipient/reassign']['POST']['body'],
+      opts?: { teamId?: number | string },
+    ) =>
+      request('POST', '/envelope/recipient/reassign', {
+        body,
+        teamId: opts?.teamId,
+      }),
+
+    issueStepUpReceipt: (
+      body: DocumensoApiPaths['/envelope/recipient/step-up']['POST']['body'],
+      opts?: { teamId?: number | string },
+    ) =>
+      request('POST', '/envelope/recipient/step-up', {
+        body,
+        teamId: opts?.teamId,
+      }),
+
+    setSchedule: (
+      envelopeId: string,
+      body: DocumensoApiPaths['/envelope/{envelopeId}/schedule']['POST']['body'],
+      opts?: { teamId?: number | string },
+    ) =>
+      request('POST', '/envelope/{envelopeId}/schedule', {
+        params: { envelopeId },
+        body,
+        teamId: opts?.teamId,
+      }),
+  };
+
+  const organisations = {
+    listVerifications: (
+      organisationId: string,
+      query?: DocumensoApiPaths['/organisation/{organisationId}/verifications']['GET']['query'],
+      opts?: { organisationId?: string },
+    ) =>
+      request('GET', '/organisation/{organisationId}/verifications', {
+        params: { organisationId },
+        query,
+        organisationId: opts?.organisationId ?? organisationId,
+      }),
+  };
+
+  const webhooks = {
+    listDlq: (query?: DocumensoApiPaths['/webhook/dlq']['GET']['query'], opts?: { teamId?: number | string }) =>
+      request('GET', '/webhook/dlq', {
+        query,
+        teamId: opts?.teamId,
+      }),
+
+    replayDlq: (webhookCallId: string, opts?: { teamId?: number | string }) =>
+      request('POST', '/webhook/dlq/{webhookCallId}/replay', {
+        params: { webhookCallId },
+        teamId: opts?.teamId,
+      }),
+
+    dryRunFieldValidate: (
+      body: DocumensoApiPaths['/webhook/field-validate/dry-run']['POST']['body'],
+      opts?: { teamId?: number | string },
+    ) =>
+      request('POST', '/webhook/field-validate/dry-run', {
+        body,
+        teamId: opts?.teamId,
+      }),
   };
 
   const embedding = {
@@ -544,6 +690,8 @@ export const createDocumensoClient = (config: DocumensoClientConfig) => {
     baseUrl: apiBase,
     request,
     envelopes,
+    organisations,
+    webhooks,
     embedding,
     verify,
   };

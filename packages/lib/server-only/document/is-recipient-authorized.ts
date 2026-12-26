@@ -19,7 +19,9 @@ type IsRecipientAuthorizedOptions = {
   // !: Probably find a better name than 'ACCESS_2FA' if requirements change.
   type: 'ACCESS' | 'ACCESS_2FA' | 'ACTION';
   documentAuthOptions: Envelope['authOptions'];
-  recipient: Pick<Recipient, 'id' | 'authOptions' | 'email' | 'envelopeId'>;
+  recipient: Pick<Recipient, 'id' | 'authOptions' | 'email' | 'envelopeId'> & {
+    token?: string;
+  };
   teamId?: number;
 
   /**
@@ -188,6 +190,7 @@ export const isRecipientAuthorized = async ({
         return await verifySmsOtpCode({
           envelopeId: recipient.envelopeId,
           recipientId: recipient.id,
+          recipientToken: recipient.token,
           code: token,
           skipRateLimit: true,
         });
@@ -245,6 +248,7 @@ export const isRecipientAuthorized = async ({
         return await verifySmsOtpCode({
           envelopeId: recipient.envelopeId,
           recipientId: recipient.id,
+          recipientToken: recipient.token,
           code: token,
           skipRateLimit: true,
         });
@@ -253,6 +257,7 @@ export const isRecipientAuthorized = async ({
       return await External2FA.validateCode({
         envelopeId: recipient.envelopeId,
         recipientId: recipient.id,
+        recipientToken: recipient.token,
         code: token,
       });
     })

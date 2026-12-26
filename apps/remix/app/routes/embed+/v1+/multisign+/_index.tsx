@@ -4,6 +4,7 @@ import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { captureServerEvent } from '@documenso/lib/server-only/analytics/capture-server-event';
 import { getDocumentAndSenderByToken } from '@documenso/lib/server-only/document/get-document-by-token';
 import { verifyRecipientOtpSessionCookie } from '@documenso/lib/server-only/document/recipient-access-otp-session';
+import { isEnvelopeExpired } from '@documenso/lib/server-only/envelope/scheduling-policy';
 import { getOrganisationClaimByTeamId } from '@documenso/lib/server-only/organisation/get-organisation-claims';
 import { getRecipientByToken } from '@documenso/lib/server-only/recipient/get-recipient-by-token';
 import { DocumentAccessAuth, type TDocumentAccessAuthTypes } from '@documenso/lib/types/document-auth';
@@ -58,6 +59,7 @@ export async function loader({ request }: Route.LoaderArgs) {
         cookieHeader,
         envelopeId: recipient.envelopeId,
         recipientId: recipient.id,
+        recipientToken: token,
       });
 
       let gate: PendingOtpGate | null = null;
@@ -75,6 +77,7 @@ export async function loader({ request }: Route.LoaderArgs) {
             },
             select: {
               status: true,
+              expiresAt: true,
               authOptions: true,
             },
           });
@@ -87,6 +90,7 @@ export async function loader({ request }: Route.LoaderArgs) {
           const isTerminalRecipient =
             envelopeMeta?.status !== DocumentStatus.PENDING ||
             recipient.signingStatus !== SigningStatus.NOT_SIGNED ||
+            (envelopeMeta ? isEnvelopeExpired(envelopeMeta) : false) ||
             isRecipientExpired(recipient);
 
           const effectiveAccessAuth = isTerminalRecipient
@@ -113,6 +117,17 @@ export async function loader({ request }: Route.LoaderArgs) {
         }
         throw err;
       });
+
+      if (document) {
+        const isActioned =
+          document.status === DocumentStatus.COMPLETED ||
+          recipient.signingStatus === SigningStatus.SIGNED ||
+          recipient.signingStatus === SigningStatus.REJECTED;
+
+        if (!isActioned && (isEnvelopeExpired(document) || isRecipientExpired(recipient))) {
+          throw new Response('This document has expired.', { status: 410 });
+        }
+      }
 
       return { document, recipient, pendingOtpGate: gate as PendingOtpGate | null };
     }),

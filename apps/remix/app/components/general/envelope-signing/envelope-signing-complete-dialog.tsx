@@ -5,6 +5,7 @@ import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import type { TRecipientAccessAuth } from '@documenso/lib/types/document-auth';
 import { extractFormulaConfigFromMeta } from '@documenso/lib/universal/formula-ast';
 import { extractLineItemSelectionsPayload } from '@documenso/lib/universal/line-item-table';
+import { buildSafeCompletionRedirectUrl } from '@documenso/lib/utils/completion-redirect-url';
 import { mapSecondaryIdToDocumentId } from '@documenso/lib/utils/envelope';
 import { FIELD_VALIDATION_FAILED_CODE } from '@documenso/lib/utils/field-validation-errors';
 import { clearSigningSessionDraft, getSafeSessionStorage } from '@documenso/lib/utils/signing-session-draft';
@@ -114,12 +115,15 @@ export const EnvelopeSignerCompleteDialog = () => {
         });
       }
 
+      const handoffToken = result.handoffToken;
+
       if (onDocumentCompleted) {
         onDocumentCompleted({
           token: recipient.token,
           documentId: mapSecondaryIdToDocumentId(envelope.secondaryId),
           recipientId: recipient.id,
           envelopeId: envelope.id,
+          ...(handoffToken ? { handoffToken } : {}),
         });
 
         await revalidate();
@@ -127,8 +131,10 @@ export const EnvelopeSignerCompleteDialog = () => {
         return;
       }
 
-      if (envelope.documentMeta.redirectUrl) {
-        window.location.href = envelope.documentMeta.redirectUrl;
+      const safeRedirectUrl = buildSafeCompletionRedirectUrl(envelope.documentMeta.redirectUrl, handoffToken);
+
+      if (safeRedirectUrl) {
+        window.location.href = safeRedirectUrl;
       } else {
         window.location.href = `/sign/${recipient.token}/complete`;
       }
@@ -228,8 +234,10 @@ export const EnvelopeSignerCompleteDialog = () => {
         return;
       }
 
-      if (redirectUrl) {
-        window.location.href = redirectUrl;
+      const safeRedirectUrl = buildSafeCompletionRedirectUrl(redirectUrl);
+
+      if (safeRedirectUrl) {
+        window.location.href = safeRedirectUrl;
       } else {
         window.location.href = `/sign/${token}/complete`;
       }

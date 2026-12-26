@@ -175,7 +175,13 @@ export type EmbedSigningParentMessage =
   | { action: 'document-ready'; data: null }
   | {
       action: 'document-completed';
-      data: { token: string; documentId: number; envelopeId: string; recipientId: number };
+      data: {
+        token: string;
+        documentId: number;
+        envelopeId: string;
+        recipientId: number;
+        handoffToken?: string | null;
+      };
     }
   | {
       action: 'document-rejected';

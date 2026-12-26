@@ -136,6 +136,40 @@ describe('recipient-access-otp-session', () => {
     ).toBe(false);
   });
 
+  it('invalidates OTP session cookie when recipientToken rotates on reassignment', () => {
+    const now = 1_700_000_000_000;
+    const value = createRecipientOtpSessionCookieValue({
+      envelopeId: 'env_reassign',
+      recipientId: 55,
+      recipientToken: 'tok_original_signer',
+      nowMs: now,
+      secret,
+    });
+    const cookieHeader = `${RECIPIENT_OTP_SESSION_COOKIE_NAME}=${encodeURIComponent(value)}`;
+
+    expect(
+      verifyRecipientOtpSessionCookie({
+        cookieHeader,
+        envelopeId: 'env_reassign',
+        recipientId: 55,
+        recipientToken: 'tok_original_signer',
+        nowMs: now + 1000,
+        secret,
+      }),
+    ).toBe(true);
+
+    expect(
+      verifyRecipientOtpSessionCookie({
+        cookieHeader,
+        envelopeId: 'env_reassign',
+        recipientId: 55,
+        recipientToken: 'tok_rotated_signer',
+        nowMs: now + 1000,
+        secret,
+      }),
+    ).toBe(false);
+  });
+
   it('formats HttpOnly Set-Cookie header with Secure + SameSite=None in HTTPS', () => {
     const header = buildRecipientOtpSetCookieHeader('abc.def', { isSecure: true, ttlSeconds: 600 });
     expect(header).toContain('HttpOnly');

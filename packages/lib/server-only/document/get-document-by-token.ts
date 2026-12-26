@@ -1,5 +1,5 @@
 import { prisma } from '@documenso/prisma';
-import { EnvelopeType } from '@prisma/client';
+import { DocumentStatus, EnvelopeType } from '@prisma/client';
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
 import type { TDocumentAuthMethods } from '../../types/document-auth';
@@ -156,8 +156,35 @@ export const getDocumentAndSenderByToken = async ({
 
   const legacyDocumentId = mapSecondaryIdToDocumentId(result.secondaryId);
 
+  // Never serialize raw unwatermarked BYTES_64 PDF bytes into signing/embed loaders when
+  // pre-sign watermarking is configured on a non-completed envelope; PDFs stream via /api/files/token.
+  const shouldRedactRawPdfData =
+    result.status !== DocumentStatus.COMPLETED &&
+    result.watermarkConfigJson !== null &&
+    result.watermarkConfigJson !== undefined;
+
+  const redactedEnvelopeItems = shouldRedactRawPdfData
+    ? result.envelopeItems.map((item) => ({
+        ...item,
+        documentData: {
+          ...item.documentData,
+          data: '',
+          initialData: '',
+        },
+      }))
+    : result.envelopeItems;
+
+  const safeFirstDocumentData = shouldRedactRawPdfData
+    ? {
+        ...firstDocumentData,
+        data: '',
+        initialData: '',
+      }
+    : firstDocumentData;
+
   return {
     ...result,
+    envelopeItems: redactedEnvelopeItems,
     accessPinHash: null,
     recipients: result.recipients.map((entry) => ({
       ...entry,
@@ -168,7 +195,7 @@ export const getDocumentAndSenderByToken = async ({
       email: result.user.email,
       name: result.user.name,
     },
-    documentData: firstDocumentData,
+    documentData: safeFirstDocumentData,
     id: legacyDocumentId,
     envelopeId: result.id,
   };

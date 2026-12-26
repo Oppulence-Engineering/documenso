@@ -234,3 +234,26 @@ export const sesSnsWebhookRateLimit = createRateLimit({
   max: 120,
   window: '1m',
 });
+
+// Dry-run executes a synchronous outbound signed HTTP POST to a configured webhook.
+export const dryRunFieldValidateRateLimit = createRateLimit({
+  action: 'webhook.dry-run-field-validate',
+  max: 10,
+  globalMax: 50,
+  window: '15m',
+});
+
+// Bounds synchronous V2 DLQ replay bursts and outbound HTTP amplification.
+export const replayWebhookDlqRateLimit = createRateLimit({
+  action: 'webhook.dlq-replay',
+  max: 30,
+  globalMax: 150,
+  window: '15m',
+});
+
+// Bounds anonymous signing-token engagement telemetry bursts per IP/token.
+export const recordEnvelopeEngagementRateLimit = createRateLimit({
+  action: 'envelope.record-engagement',
+  max: 120,
+  window: '1m',
+});

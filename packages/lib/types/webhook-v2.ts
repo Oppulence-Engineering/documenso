@@ -62,6 +62,10 @@ export const WEBHOOK_V2_EVENT_TYPE = {
   FIELD_VALIDATE: 'field.validate',
   OTP_DISPATCH: 'otp.dispatch',
   SIEM_AUDIT_EVENT: 'siem.audit_event',
+  ENVELOPE_ACTIVITY: 'envelope.activity',
+  RECIPIENT_REASSIGNED: 'recipient.reassigned',
+  ENVELOPE_EXPIRED: 'envelope.expired',
+  DELIVERY_DISPATCH: 'delivery.dispatch',
 } as const;
 
 export type TWebhookV2EventType = (typeof WEBHOOK_V2_EVENT_TYPE)[keyof typeof WEBHOOK_V2_EVENT_TYPE];
@@ -95,6 +99,7 @@ export const mapWebhookTriggerEventToV2Type = (event: WebhookTriggerEvents): TWe
 export const WEBHOOK_V2_SINGLE_SUBSCRIBER_EVENT_TYPES: TWebhookV2EventType[] = [
   WEBHOOK_V2_EVENT_TYPE.RECIPIENT_EXTERNAL_2FA_REQUESTED,
   WEBHOOK_V2_EVENT_TYPE.OTP_DISPATCH,
+  WEBHOOK_V2_EVENT_TYPE.DELIVERY_DISPATCH,
 ];
 
 export type TWebhookV2EventData = {
@@ -137,6 +142,8 @@ export type TWebhookV2EventData = {
     comments: Array<{
       id: string;
       envelopeItemId: string | null;
+      parentCommentId: string | null;
+      status: 'OPEN' | 'RESOLVED' | 'REJECTED';
       page: number;
       bbox: {
         x: number;
@@ -198,6 +205,50 @@ export type TWebhookV2EventData = {
     occurredAt: string;
     sanitizedMetadata: Record<string, Prisma.InputJsonValue>;
   };
+  [WEBHOOK_V2_EVENT_TYPE.ENVELOPE_ACTIVITY]: {
+    envelopeId: string;
+    recipientId: number | null;
+    eventType: 'OPENED' | 'PAGE_VIEWED' | 'DOWNLOADED' | 'PRINTED';
+    page: number | null;
+    dwellMs: number | null;
+    deviceCategory: string | null;
+    sessionHash: string | null;
+    occurredAt: string;
+  };
+  [WEBHOOK_V2_EVENT_TYPE.RECIPIENT_REASSIGNED]: {
+    envelopeId: string;
+    recipientId: number;
+    previousEmail: string;
+    previousName: string;
+    newEmail: string;
+    newName: string;
+    reason: string | null;
+    policy: string;
+    initiatedBy: 'RECIPIENT' | 'TEAM_MEMBER';
+    reassignedAt: string;
+  };
+  [WEBHOOK_V2_EVENT_TYPE.ENVELOPE_EXPIRED]: {
+    envelopeId: string;
+    externalId: string | null;
+    title: string;
+    expiresAt: string;
+    expiredAt: string;
+  };
+  [WEBHOOK_V2_EVENT_TYPE.DELIVERY_DISPATCH]: {
+    envelopeId: string;
+    externalId: string | null;
+    title: string;
+    recipientId: number;
+    recipientEmail: string;
+    recipientName: string;
+    recipientRole: string;
+    deliveryKind: 'INVITE' | 'REMINDER' | 'REASSIGNED';
+    signingUrl: string;
+    token: string;
+    expiresAt: string | null;
+    locale: string;
+    metadata: Record<string, Prisma.InputJsonValue> | null;
+  };
 };
 
 /**
@@ -225,6 +276,10 @@ export const WEBHOOK_V2_REDACTED_FIELDS: Record<TWebhookV2EventType, string[]> =
   [WEBHOOK_V2_EVENT_TYPE.FIELD_VALIDATE]: ['fields'],
   [WEBHOOK_V2_EVENT_TYPE.OTP_DISPATCH]: ['code', 'destinationMaskedOrRef'],
   [WEBHOOK_V2_EVENT_TYPE.SIEM_AUDIT_EVENT]: [],
+  [WEBHOOK_V2_EVENT_TYPE.ENVELOPE_ACTIVITY]: [],
+  [WEBHOOK_V2_EVENT_TYPE.RECIPIENT_REASSIGNED]: [],
+  [WEBHOOK_V2_EVENT_TYPE.ENVELOPE_EXPIRED]: [],
+  [WEBHOOK_V2_EVENT_TYPE.DELIVERY_DISPATCH]: ['signingUrl', 'token'],
 };
 
 export const isWebhookV2ReplayableEventType = (eventType: string | null | undefined): boolean => {
