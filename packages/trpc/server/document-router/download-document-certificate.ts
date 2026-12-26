@@ -1,6 +1,7 @@
 import { PDF_SIZE_A4_72PPI } from '@documenso/lib/constants/pdf';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { getEnvelopeWhereInput } from '@documenso/lib/server-only/envelope/get-envelope-by-id';
+import { extractPreSealSha256FromProof } from '@documenso/lib/server-only/pdf/certificate-metadata';
 import { generateCertificatePdf } from '@documenso/lib/server-only/pdf/generate-certificate-pdf';
 import { isDocumentCompleted } from '@documenso/lib/utils/document';
 import { prisma } from '@documenso/prisma';
@@ -45,6 +46,7 @@ export const downloadDocumentCertificateRoute = authenticatedProcedure
           },
         },
         documentMeta: true,
+        sealProof: true,
         user: {
           select: {
             email: true,
@@ -75,6 +77,8 @@ export const downloadDocumentCertificateRoute = authenticatedProcedure
         email: envelope.user.email,
         name: envelope.user.name || '',
       },
+      preSealDocumentSha256: extractPreSealSha256FromProof(envelope.sealProof?.proof),
+      completedAt: envelope.completedAt,
       pageWidth: PDF_SIZE_A4_72PPI.width,
       pageHeight: PDF_SIZE_A4_72PPI.height,
     });

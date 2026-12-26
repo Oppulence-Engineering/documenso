@@ -202,6 +202,8 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
       sealedAt: string;
     }> = [];
 
+    const sealTimestamp = new Date();
+
     for (const { envelopeItem, pdfData } of prefetchedItems) {
       const originalEnvelopeItem = envelope.envelopeItems.find((item) => item.id === envelopeItem.id);
 
@@ -210,6 +212,7 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
       }
 
       const envelopeItemFields = originalEnvelopeItem.field;
+      const preSealDocumentSha256 = sha256Hex(pdfData);
 
       // Contents are inserted into the PDF when the envelope is sent, so the
       // current bytes already carry them and must not be drawn again. Only a
@@ -229,7 +232,7 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
           {
             ...envelopeCompletedAuditLog,
             id: '',
-            createdAt: new Date(),
+            createdAt: sealTimestamp,
           } as TDocumentAuditLog,
         ];
 
@@ -248,6 +251,8 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
           envelopeItems: envelopeItems.map((item) => item.title),
           pageWidth,
           pageHeight,
+          preSealDocumentSha256,
+          completedAt: sealTimestamp,
           additionalAuditLogs,
         };
 
@@ -324,7 +329,7 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
         },
         data: {
           status: finalEnvelopeStatus,
-          completedAt: new Date(),
+          completedAt: sealTimestamp,
         },
       });
 
