@@ -6,6 +6,7 @@ import { DEFAULT_DOCUMENT_TIME_ZONE } from '@documenso/lib/constants/time-zones'
 import { DO_NOT_INVALIDATE_QUERY_ON_MUTATION } from '@documenso/lib/constants/trpc';
 import type { EnvelopeForSigningResponse } from '@documenso/lib/server-only/envelope/get-envelope-for-recipient-signing';
 import type { TRecipientActionAuth } from '@documenso/lib/types/document-auth';
+import { evaluateEnvelopeFieldRules } from '@documenso/lib/universal/conditional-fields';
 import { recomputeEnvelopeFormulaFields } from '@documenso/lib/universal/formula-ast';
 import {
   extractFieldInsertionValues,
@@ -251,38 +252,72 @@ export const EnvelopeSigningProvider = ({
     })(),
   );
 
-  const liveFormulaValues = useMemo(() => {
+  const fieldRuleStates = useMemo(() => {
     const allFields = envelope.recipients.flatMap((r) => r.fields);
+
+    try {
+      return evaluateEnvelopeFieldRules(allFields);
+    } catch {
+      return new Map<number, { visible: boolean; required: boolean }>();
+    }
+  }, [envelope.recipients]);
+
+  const liveFormulaValues = useMemo(() => {
+    const allFields = envelope.recipients
+      .flatMap((r) => r.fields)
+      .map((field) => {
+        if (fieldRuleStates.get(field.id)?.visible === false) {
+          return {
+            ...field,
+            customText: '',
+            inserted: false,
+          };
+        }
+
+        return field;
+      });
 
     try {
       return recomputeEnvelopeFormulaFields(allFields);
     } catch {
       return new Map<number, string>();
     }
-  }, [envelope.recipients]);
+  }, [envelope.recipients, fieldRuleStates]);
 
   /**
-   * All the fields for the actual recipient, with live computed preview values applied to formula fields.
+   * All visible fields for the actual recipient, with dynamic required state and live formula previews applied.
    */
   const recipientFields = useMemo(() => {
-    if (liveFormulaValues.size === 0) {
-      return envelopeData.recipient.fields;
-    }
+    return envelopeData.recipient.fields
+      .filter((field) => fieldRuleStates.get(field.id)?.visible !== false)
+      .map((field) => {
+        const ruleState = fieldRuleStates.get(field.id);
+        const computed = liveFormulaValues.get(field.id);
+        const needsRequiredOverride = Boolean(ruleState?.required) && !field.fieldMeta?.required;
 
-    return envelopeData.recipient.fields.map((field) => {
-      const computed = liveFormulaValues.get(field.id);
+        if (computed === undefined && !needsRequiredOverride) {
+          return field;
+        }
 
-      if (computed !== undefined) {
         return {
           ...field,
-          customText: computed,
-          inserted: true,
+          ...(computed !== undefined
+            ? {
+                customText: computed,
+                inserted: true,
+              }
+            : {}),
+          ...(needsRequiredOverride && field.fieldMeta
+            ? {
+                fieldMeta: {
+                  ...field.fieldMeta,
+                  required: true,
+                },
+              }
+            : {}),
         };
-      }
-
-      return field;
-    });
-  }, [envelopeData.recipient.fields, liveFormulaValues]);
+      });
+  }, [envelopeData.recipient.fields, fieldRuleStates, liveFormulaValues]);
 
   /**
    * Every signing item for the actual recipient, sorted by document order.

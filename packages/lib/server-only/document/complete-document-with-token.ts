@@ -24,6 +24,7 @@ import { DocumentAccessAuth, type TRecipientAccessAuth } from '../../types/docum
 import { ZFieldMetaSchema } from '../../types/field-meta';
 import { isTspEnvelope } from '../../types/signature-level';
 import { mapEnvelopeToWebhookDocumentPayload, ZWebhookDocumentSchema } from '../../types/webhook-payload';
+import { evaluateEnvelopeFieldRules } from '../../universal/conditional-fields';
 import { recomputeEnvelopeFormulaFields } from '../../universal/formula-ast';
 import { validateTypedFieldValue } from '../../universal/typed-fields';
 import { extractDocumentAuthMethods } from '../../utils/document-auth';
@@ -487,8 +488,64 @@ export const completeDocumentWithToken = async ({
         }
       }
 
-      // This should be scoped to the current recipient.
-      const uninsertedDateFields = fields.filter((field) => field.type === FieldType.DATE && !field.inserted);
+      // Evaluate conditional visibility & requirement rules across all envelope fields
+      // BEFORE date auto-insertion, formula recomputation, and completion checks so hidden
+      // fields are stripped and never flattened onto the sealed PDF.
+      const allEnvelopeFieldsInitial = await tx.field.findMany({
+        where: {
+          envelopeId: envelope.id,
+        },
+        orderBy: {
+          id: 'asc',
+        },
+      });
+
+      const fieldRuleStates = evaluateEnvelopeFieldRules(allEnvelopeFieldsInitial);
+
+      const hiddenRecipientFieldIds = fields
+        .filter((field) => fieldRuleStates.get(field.id)?.visible === false)
+        .map((field) => field.id);
+
+      if (hiddenRecipientFieldIds.length > 0) {
+        await tx.signature.deleteMany({
+          where: {
+            fieldId: {
+              in: hiddenRecipientFieldIds,
+            },
+          },
+        });
+
+        await tx.field.updateMany({
+          where: {
+            id: {
+              in: hiddenRecipientFieldIds,
+            },
+          },
+          data: {
+            customText: '',
+            inserted: false,
+          },
+        });
+
+        const hiddenIdSet = new Set(hiddenRecipientFieldIds);
+
+        fields = fields.map((field) => {
+          if (hiddenIdSet.has(field.id)) {
+            return {
+              ...field,
+              customText: '',
+              inserted: false,
+            };
+          }
+
+          return field;
+        });
+      }
+
+      // This should be scoped to the current recipient and exclude conditionally-hidden date fields.
+      const uninsertedDateFields = fields.filter(
+        (field) => field.type === FieldType.DATE && !field.inserted && fieldRuleStates.get(field.id)?.visible !== false,
+      );
 
       let recipientName = lockedRecipient.name;
       let recipientEmail = lockedRecipient.email;
@@ -569,8 +626,9 @@ export const completeDocumentWithToken = async ({
         });
 
         // Update the local fields array so the subsequent validation check passes.
+        const autoInsertedDateIds = new Set(uninsertedDateFields.map((field) => field.id));
         fields = fields.map((field) => {
-          if (field.type === FieldType.DATE && !field.inserted) {
+          if (autoInsertedDateIds.has(field.id)) {
             return {
               ...field,
               ...newDateFieldValues,
@@ -581,7 +639,7 @@ export const completeDocumentWithToken = async ({
         });
       }
 
-      // Server-authoritative recomputation of all AST formula fields in the envelope
+      // Server-authoritative recomputation of all visible AST formula fields in the envelope
       // before completion/sealing, overwriting any client-tampered values.
       const allEnvelopeFieldsForFormula = await tx.field.findMany({
         where: {
@@ -592,10 +650,26 @@ export const completeDocumentWithToken = async ({
         },
       });
 
-      const recomputedFormulaValues = recomputeEnvelopeFormulaFields(allEnvelopeFieldsForFormula);
+      const visibleFieldsForFormula = allEnvelopeFieldsForFormula.map((field) => {
+        if (fieldRuleStates.get(field.id)?.visible === false) {
+          return {
+            ...field,
+            customText: '',
+            inserted: false,
+          };
+        }
+
+        return field;
+      });
+
+      const recomputedFormulaValues = recomputeEnvelopeFormulaFields(visibleFieldsForFormula);
 
       if (recomputedFormulaValues.size > 0) {
         for (const [formulaFieldId, computedValue] of recomputedFormulaValues.entries()) {
+          if (fieldRuleStates.get(formulaFieldId)?.visible === false) {
+            continue;
+          }
+
           await tx.field.update({
             where: {
               id: formulaFieldId,
@@ -608,6 +682,10 @@ export const completeDocumentWithToken = async ({
         }
 
         fields = fields.map((field) => {
+          if (fieldRuleStates.get(field.id)?.visible === false) {
+            return field;
+          }
+
           const computedValue = recomputedFormulaValues.get(field.id);
 
           if (computedValue !== undefined) {
@@ -622,10 +700,24 @@ export const completeDocumentWithToken = async ({
         });
       }
 
+      // Reject missing conditionally-required visible fields with 422 before standard completion checks.
+      const visibleRecipientFields = fields.filter((field) => fieldRuleStates.get(field.id)?.visible !== false);
+
+      for (const field of visibleRecipientFields) {
+        const ruleState = fieldRuleStates.get(field.id);
+
+        if (ruleState?.required && !field.inserted) {
+          throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+            message: `Conditionally required field ${field.externalId ?? field.id} must be completed`,
+            statusCode: 422,
+          });
+        }
+      }
+
       assertRecipientFieldsComplete({
         internalVersion: envelope.internalVersion,
         recipientId: lockedRecipient.id,
-        fields,
+        fields: visibleRecipientFields,
       });
 
       // Server-authoritative re-validation of typed fields before marking recipient signed.

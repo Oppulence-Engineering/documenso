@@ -8,6 +8,7 @@ import { FieldType } from '@prisma/client';
 import { match } from 'ts-pattern';
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
+import { extractConditionalRulesFromMeta } from '../../universal/conditional-fields';
 import { parseFormulaAst } from '../../universal/formula-ast';
 
 const FIELD_META_REQUIRED_LABELS: Partial<Record<FieldType, string>> = {
@@ -75,6 +76,8 @@ export const assertFieldMetaValid = ({
       message: 'Field meta type does not match the field type',
     });
   }
+
+  extractConditionalRulesFromMeta(fieldMeta);
 
   if ((fieldMeta.type === 'text' || fieldMeta.type === 'number') && fieldMeta.formula) {
     parseFormulaAst(fieldMeta.formula.expression);

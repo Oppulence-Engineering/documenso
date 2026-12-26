@@ -7,6 +7,7 @@ import { prisma } from '@documenso/prisma';
 import { EnvelopeType, type Field, type FieldType } from '@prisma/client';
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
+import { validateConditionalRuleGraph } from '../../universal/conditional-fields';
 import { validateFormulaFieldGraph } from '../../universal/formula-ast';
 import type { EnvelopeIdOptions } from '../../utils/envelope';
 import {
@@ -313,6 +314,7 @@ export const updateEnvelopeFields = async ({
     });
 
     validateFormulaFieldGraph(finalGraphFields);
+    validateConditionalRuleGraph(finalGraphFields);
 
     const createFieldUpdatedAuditLog = async (originalField: Field, updatedField: Field, recipientEmail: string) => {
       if (envelope.type !== EnvelopeType.DOCUMENT) {

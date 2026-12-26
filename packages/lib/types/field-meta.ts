@@ -2,6 +2,7 @@ import { FieldType } from '@prisma/client';
 import { z } from 'zod';
 
 import { DEFAULT_SIGNATURE_TEXT_FONT_SIZE } from '../constants/pdf';
+import { ZFieldRuleSchema } from '../universal/conditional-fields';
 import { ZFormulaFieldConfigSchema } from '../universal/formula-ast';
 import { ZTypedFieldFormatSchema } from '../universal/typed-fields';
 
@@ -95,6 +96,8 @@ export const ZBaseFieldMeta = z.object({
   required: z.boolean().optional(),
   readOnly: z.boolean().optional(),
   redactPii: z.boolean().optional(),
+  visibilityRule: ZFieldRuleSchema.optional(),
+  requiredRule: ZFieldRuleSchema.optional(),
   fontSize: z.number().min(8).max(96).default(DEFAULT_FIELD_FONT_SIZE).optional(),
   overflow: ZFieldOverflowMode.optional(),
 });
