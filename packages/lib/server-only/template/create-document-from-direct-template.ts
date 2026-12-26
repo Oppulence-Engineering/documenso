@@ -60,6 +60,7 @@ import {
 } from '../../utils/recipients';
 import { redactAuditFieldValue } from '../../utils/redact-audit-field';
 import { assertRecipientFieldsComplete } from '../../utils/signing-items';
+import { encryptExistingEnvelopeDocumentDataIfCmekEnabled } from '../crypto/encrypt-existing-envelope-data';
 import { loadContentImages } from '../data-content/load-content-images';
 import { extractRecipientAutoInsertValues, sendDocument } from '../document/send-document';
 import { validateFieldAuth } from '../document/validate-field-auth';
@@ -597,7 +598,13 @@ export const createDocumentFromDirectTemplate = async ({
   const envelopeItemsToCreate = await pMap(
     directTemplateEnvelope.envelopeItems,
     async (item, i) => {
-      const buffer = await getFileServerSide(item.documentData);
+      const buffer = await getFileServerSide({
+        ...item.documentData,
+        cmekContext: {
+          organisationId: directTemplateEnvelope.team.organisationId,
+          envelopeId: directTemplateEnvelope.id,
+        },
+      });
 
       const titleToUse = getCopiedEnvelopeItemTitle({
         templateItemTitle: item.title,
@@ -1066,6 +1073,12 @@ export const createDocumentFromDirectTemplate = async ({
       token: createdDirectRecipient.token,
       recipientId: createdDirectRecipient.id,
     };
+  });
+
+  await encryptExistingEnvelopeDocumentDataIfCmekEnabled({
+    organisationId: directTemplateEnvelope.team.organisationId,
+    teamId: createdEnvelope.teamId,
+    envelopeId: createdEnvelope.id,
   });
 
   const emailSettings = extractDerivedDocumentEmailSettings(documentMeta);

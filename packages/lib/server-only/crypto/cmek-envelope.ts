@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes } from 'node:crypto';
 import { prisma } from '@documenso/prisma';
-import { EncryptionKeyStatus } from '@prisma/client';
+import { EncryptionKeyStatus, Prisma } from '@prisma/client';
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
 import { env } from '../../utils/env';
@@ -10,10 +10,13 @@ export const CMEK_ENVELOPE_MAGIC = Buffer.from('DOCUMENSO_CMEK_V1\0', 'ascii');
 const GCM_IV_BYTES = 12;
 const GCM_AUTH_TAG_BYTES = 16;
 const DEK_BYTES = 32;
+const AWS_KMS_TIMEOUT_MS = 10_000;
+const AWS_KMS_ARN_RE = /^arn:aws(?:-[a-z0-9-]+)?:kms:([a-z0-9-]+):(\d{12}):(key|alias)\/[A-Za-z0-9/_-]+$/;
 
 export type KmsGenerateDataKeyResult = {
   plaintextDek: Buffer;
   wrappedDekBase64: string;
+  resolvedKeyArn?: string;
 };
 
 export type KmsKeyWrapper = {
@@ -28,6 +31,55 @@ export type KmsKeyWrapper = {
     wrappedDekBase64: string;
     encryptionContext: Record<string, string>;
   }) => Promise<Buffer>;
+};
+
+export const isLocalKmsAllowed = (): boolean => {
+  const nodeEnv = env('NODE_ENV');
+  return nodeEnv === 'development' || nodeEnv === 'test' || env('NEXT_PRIVATE_ALLOW_LOCAL_KMS') === 'true';
+};
+
+export const validateKmsKeyArnAndRegion = ({
+  kmsKeyArn,
+  kmsRegion,
+}: {
+  kmsKeyArn: string;
+  kmsRegion: string;
+}): void => {
+  if (!/^[a-z0-9-]+$/.test(kmsRegion)) {
+    throw new AppError(AppErrorCode.INVALID_BODY, {
+      message: 'Invalid AWS KMS region',
+      statusCode: 400,
+    });
+  }
+
+  if (kmsKeyArn.startsWith('local-kms://')) {
+    if (!isLocalKmsAllowed()) {
+      throw new AppError(AppErrorCode.FORBIDDEN, {
+        message: 'local-kms:// key ARNs are disabled in this environment',
+        statusCode: 403,
+      });
+    }
+
+    return;
+  }
+
+  const match = AWS_KMS_ARN_RE.exec(kmsKeyArn);
+
+  if (!match) {
+    throw new AppError(AppErrorCode.INVALID_BODY, {
+      message: 'Invalid AWS KMS key ARN format',
+      statusCode: 400,
+    });
+  }
+
+  const arnRegion = match[1];
+
+  if (arnRegion !== kmsRegion) {
+    throw new AppError(AppErrorCode.INVALID_BODY, {
+      message: `KMS key ARN region (${arnRegion}) does not match kmsRegion (${kmsRegion})`,
+      statusCode: 400,
+    });
+  }
 };
 
 export const isCmekEncryptedPayload = (bytes: Uint8Array): boolean => {
@@ -145,46 +197,62 @@ const canonicalContextAad = (ctx: Record<string, string>): Buffer => {
 };
 
 /**
- * Local HKDF-backed KEK wrapper strictly for `local-kms://` ARNs in non-production
- * or explicitly enabled local KMS environments. Never permitted for real `arn:aws:kms:` keys.
+ * Local HKDF-backed KEK wrapper strictly for `local-kms://` ARNs in development/test
+ * or explicitly enabled local KMS environments. Fails closed if `NEXT_PRIVATE_ENCRYPTION_KEY` is missing.
  */
-export const createLocalKmsKeyWrapper = (
-  masterSecret = env('NEXT_PRIVATE_ENCRYPTION_KEY') || 'documenso-local-kms-dev-secret',
-): KmsKeyWrapper => {
-  const isAllowed = env('NODE_ENV') !== 'production' || env('NEXT_PRIVATE_ALLOW_LOCAL_KMS') === 'true';
+export const createLocalKmsKeyWrapper = (overrideSecret?: string): KmsKeyWrapper => {
+  const resolveMasterSecret = (): string => {
+    const master = overrideSecret ?? env('NEXT_PRIVATE_ENCRYPTION_KEY');
+
+    if (!master) {
+      throw new AppError(AppErrorCode.MISSING_ENV_VAR, {
+        message: 'NEXT_PRIVATE_ENCRYPTION_KEY is required for local KMS encryption',
+        statusCode: 500,
+      });
+    }
+
+    return master;
+  };
 
   return {
     generateDataKey: async ({ kmsKeyArn, encryptionContext }) => {
-      if (!isAllowed || !kmsKeyArn.startsWith('local-kms://')) {
+      if (!isLocalKmsAllowed() || !kmsKeyArn.startsWith('local-kms://')) {
         throw new AppError(AppErrorCode.FORBIDDEN, {
           message: 'Local KMS wrapper is disabled for this key ARN',
           statusCode: 403,
         });
       }
 
+      const masterSecret = resolveMasterSecret();
       const plaintextDek = randomBytes(DEK_BYTES);
       const kek = deriveLocalKek(kmsKeyArn, masterSecret);
-      const iv = randomBytes(GCM_IV_BYTES);
-      const cipher = createCipheriv('aes-256-gcm', kek, iv);
-      cipher.setAAD(canonicalContextAad(encryptionContext));
-      const wrapped = Buffer.concat([cipher.update(plaintextDek), cipher.final()]);
-      const tag = cipher.getAuthTag();
-      kek.fill(0);
 
-      return {
-        plaintextDek,
-        wrappedDekBase64: Buffer.concat([iv, tag, wrapped]).toString('base64'),
-      };
+      try {
+        const iv = randomBytes(GCM_IV_BYTES);
+        const cipher = createCipheriv('aes-256-gcm', kek, iv);
+        cipher.setAAD(canonicalContextAad(encryptionContext));
+        const wrapped = Buffer.concat([cipher.update(plaintextDek), cipher.final()]);
+        const tag = cipher.getAuthTag();
+
+        return {
+          plaintextDek,
+          wrappedDekBase64: Buffer.concat([iv, tag, wrapped]).toString('base64'),
+          resolvedKeyArn: kmsKeyArn,
+        };
+      } finally {
+        kek.fill(0);
+      }
     },
 
     decryptDataKey: async ({ kmsKeyArn, wrappedDekBase64, encryptionContext }) => {
-      if (!isAllowed || !kmsKeyArn.startsWith('local-kms://')) {
+      if (!isLocalKmsAllowed() || !kmsKeyArn.startsWith('local-kms://')) {
         throw new AppError(AppErrorCode.FORBIDDEN, {
           message: 'Local KMS wrapper is disabled for this key ARN',
           statusCode: 403,
         });
       }
 
+      const masterSecret = resolveMasterSecret();
       const raw = Buffer.from(wrappedDekBase64, 'base64');
 
       if (raw.byteLength < GCM_IV_BYTES + GCM_AUTH_TAG_BYTES + DEK_BYTES) {
@@ -221,13 +289,46 @@ const sha256Hex = (data: string): string => createHash('sha256').update(data, 'u
 const hmacSha256 = (key: Buffer | string, data: string): Buffer =>
   createHmac('sha256', key).update(data, 'utf8').digest();
 
+const resolveAwsKmsCredentials = (overrides?: {
+  accessKeyId?: string;
+  secretAccessKey?: string;
+  sessionToken?: string;
+}) => {
+  if (overrides?.accessKeyId !== undefined || overrides?.secretAccessKey !== undefined) {
+    return {
+      accessKeyId: overrides.accessKeyId ?? '',
+      secretAccessKey: overrides.secretAccessKey ?? '',
+      sessionToken: overrides.sessionToken,
+    };
+  }
+
+  const dedicatedAccessKey = env('NEXT_PRIVATE_AWS_KMS_ACCESS_KEY_ID');
+  const dedicatedSecretKey = env('NEXT_PRIVATE_AWS_KMS_SECRET_ACCESS_KEY');
+
+  // Resolve credential bundles atomically so static KMS credentials never inherit an
+  // unrelated ambient ECS/EKS/Lambda AWS_SESSION_TOKEN.
+  if (dedicatedAccessKey || dedicatedSecretKey) {
+    return {
+      accessKeyId: dedicatedAccessKey || '',
+      secretAccessKey: dedicatedSecretKey || '',
+      sessionToken: env('NEXT_PRIVATE_AWS_KMS_SESSION_TOKEN') || undefined,
+    };
+  }
+
+  return {
+    accessKeyId: env('AWS_ACCESS_KEY_ID') || '',
+    secretAccessKey: env('AWS_SECRET_ACCESS_KEY') || '',
+    sessionToken: env('AWS_SESSION_TOKEN') || undefined,
+  };
+};
+
 /**
  * Pure AWS SigV4 KMS REST client (`TrentService.GenerateDataKey` & `TrentService.Decrypt`).
  */
 export const createAwsKmsKeyWrapper = ({
-  accessKeyId = env('NEXT_PRIVATE_AWS_KMS_ACCESS_KEY_ID') || env('AWS_ACCESS_KEY_ID') || '',
-  secretAccessKey = env('NEXT_PRIVATE_AWS_KMS_SECRET_ACCESS_KEY') || env('AWS_SECRET_ACCESS_KEY') || '',
-  sessionToken = env('AWS_SESSION_TOKEN') || undefined,
+  accessKeyId,
+  secretAccessKey,
+  sessionToken,
   fetchImpl = fetch,
 }: {
   accessKeyId?: string;
@@ -235,12 +336,14 @@ export const createAwsKmsKeyWrapper = ({
   sessionToken?: string;
   fetchImpl?: typeof fetch;
 } = {}): KmsKeyWrapper => {
+  const creds = resolveAwsKmsCredentials({ accessKeyId, secretAccessKey, sessionToken });
+
   const invokeKms = async <TResponse>(
     kmsRegion: string,
     action: 'GenerateDataKey' | 'Decrypt',
     payload: Record<string, unknown>,
   ): Promise<TResponse> => {
-    if (!accessKeyId || !secretAccessKey) {
+    if (!creds.accessKeyId || !creds.secretAccessKey) {
       throw new AppError(AppErrorCode.NOT_SETUP, {
         message: 'AWS KMS credentials are not configured',
         statusCode: 503,
@@ -267,7 +370,7 @@ export const createAwsKmsKeyWrapper = ({
       host,
       'x-amz-date': amzDate,
       'x-amz-target': target,
-      ...(sessionToken ? { 'x-amz-security-token': sessionToken } : {}),
+      ...(creds.sessionToken ? { 'x-amz-security-token': creds.sessionToken } : {}),
     };
 
     const sortedKeys = Object.keys(headersToSign).sort();
@@ -278,13 +381,13 @@ export const createAwsKmsKeyWrapper = ({
     const credentialScope = `${dateStamp}/${kmsRegion}/kms/aws4_request`;
     const stringToSign = `AWS4-HMAC-SHA256\n${amzDate}\n${credentialScope}\n${sha256Hex(canonicalRequest)}`;
 
-    const kDate = hmacSha256(`AWS4${secretAccessKey}`, dateStamp);
+    const kDate = hmacSha256(`AWS4${creds.secretAccessKey}`, dateStamp);
     const kRegion = hmacSha256(kDate, kmsRegion);
     const kService = hmacSha256(kRegion, 'kms');
     const kSigning = hmacSha256(kService, 'aws4_request');
     const signature = hmacSha256(kSigning, stringToSign).toString('hex');
 
-    const authorization = `AWS4-HMAC-SHA256 Credential=${accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
+    const authorization = `AWS4-HMAC-SHA256 Credential=${creds.accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
 
     const response = await fetchImpl(`https://${host}/`, {
       method: 'POST',
@@ -293,11 +396,22 @@ export const createAwsKmsKeyWrapper = ({
         Authorization: authorization,
       },
       body,
+      signal: AbortSignal.timeout(AWS_KMS_TIMEOUT_MS),
     });
 
     if (!response.ok) {
+      // Drain error body so Node's HTTP connection pool never leaks sockets.
+      await response.text().catch(() => '');
+
+      if (response.status >= 500 || response.status === 429) {
+        throw new AppError(AppErrorCode.UNKNOWN_ERROR, {
+          message: `AWS KMS ${action} temporarily unavailable (${response.status})`,
+          statusCode: 503,
+        });
+      }
+
       throw new AppError(AppErrorCode.FORBIDDEN, {
-        message: `AWS KMS ${action} failed (${response.status})`,
+        message: `AWS KMS ${action} denied (${response.status})`,
         statusCode: 403,
       });
     }
@@ -307,24 +421,43 @@ export const createAwsKmsKeyWrapper = ({
 
   return {
     generateDataKey: async ({ kmsKeyArn, kmsRegion, encryptionContext }) => {
-      const result = await invokeKms<{ Plaintext: string; CiphertextBlob: string }>(kmsRegion, 'GenerateDataKey', {
-        KeyId: kmsKeyArn,
-        KeySpec: 'AES_256',
-        EncryptionContext: encryptionContext,
-      });
+      const result = await invokeKms<{ Plaintext?: unknown; CiphertextBlob?: unknown; KeyId?: unknown }>(
+        kmsRegion,
+        'GenerateDataKey',
+        {
+          KeyId: kmsKeyArn,
+          KeySpec: 'AES_256',
+          EncryptionContext: encryptionContext,
+        },
+      );
+
+      if (typeof result.Plaintext !== 'string' || typeof result.CiphertextBlob !== 'string') {
+        throw new AppError(AppErrorCode.UNKNOWN_ERROR, {
+          message: 'Malformed AWS KMS GenerateDataKey response',
+          statusCode: 503,
+        });
+      }
 
       return {
         plaintextDek: Buffer.from(result.Plaintext, 'base64'),
         wrappedDekBase64: result.CiphertextBlob,
+        resolvedKeyArn: typeof result.KeyId === 'string' && result.KeyId.length > 0 ? result.KeyId : kmsKeyArn,
       };
     },
 
     decryptDataKey: async ({ kmsKeyArn, kmsRegion, wrappedDekBase64, encryptionContext }) => {
-      const result = await invokeKms<{ Plaintext: string }>(kmsRegion, 'Decrypt', {
+      const result = await invokeKms<{ Plaintext?: unknown }>(kmsRegion, 'Decrypt', {
         KeyId: kmsKeyArn,
         CiphertextBlob: wrappedDekBase64,
         EncryptionContext: encryptionContext,
       });
+
+      if (typeof result.Plaintext !== 'string') {
+        throw new AppError(AppErrorCode.UNKNOWN_ERROR, {
+          message: 'Malformed AWS KMS Decrypt response',
+          statusCode: 503,
+        });
+      }
 
       return Buffer.from(result.Plaintext, 'base64');
     },
@@ -374,7 +507,6 @@ export const encryptEnvelopeBytesForOrg = async ({
     });
   }
 
-  const wrapper = resolveKmsWrapperForArn(orgKey.kmsKeyArn, kmsWrapper);
   const encryptionContext = {
     organisationId,
     envelopeId,
@@ -386,41 +518,77 @@ export const encryptEnvelopeBytesForOrg = async ({
     },
   });
 
-  let plaintextDek: Buffer;
-
-  if (existingDek) {
-    if (existingDek.destroyedAt !== null) {
-      throw new AppError(AppErrorCode.FORBIDDEN, {
-        message: 'Envelope encryption key has been destroyed',
-        statusCode: 403,
-      });
-    }
-
-    plaintextDek = await wrapper.decryptDataKey({
-      kmsKeyArn: existingDek.kmsKeyArn,
-      kmsRegion: orgKey.kmsRegion,
-      wrappedDekBase64: existingDek.wrappedDekBase64,
-      encryptionContext,
-    });
-  } else {
-    const generated = await wrapper.generateDataKey({
-      kmsKeyArn: orgKey.kmsKeyArn,
-      kmsRegion: orgKey.kmsRegion,
-      encryptionContext,
-    });
-    plaintextDek = generated.plaintextDek;
-
-    await prisma.envelopeDek.create({
-      data: {
-        envelopeId,
-        organisationId,
-        kmsKeyArn: orgKey.kmsKeyArn,
-        wrappedDekBase64: generated.wrappedDekBase64,
-      },
-    });
-  }
+  let plaintextDek: Buffer | null = null;
 
   try {
+    if (existingDek) {
+      if (existingDek.organisationId !== organisationId || existingDek.destroyedAt !== null) {
+        throw new AppError(AppErrorCode.FORBIDDEN, {
+          message: 'Envelope encryption key is unavailable or destroyed',
+          statusCode: 403,
+        });
+      }
+
+      const existingWrapper = resolveKmsWrapperForArn(existingDek.kmsKeyArn, kmsWrapper);
+      plaintextDek = await existingWrapper.decryptDataKey({
+        kmsKeyArn: existingDek.kmsKeyArn,
+        kmsRegion: existingDek.kmsRegion,
+        wrappedDekBase64: existingDek.wrappedDekBase64,
+        encryptionContext,
+      });
+    } else {
+      const activeWrapper = resolveKmsWrapperForArn(orgKey.kmsKeyArn, kmsWrapper);
+      const generated = await activeWrapper.generateDataKey({
+        kmsKeyArn: orgKey.kmsKeyArn,
+        kmsRegion: orgKey.kmsRegion,
+        encryptionContext,
+      });
+      plaintextDek = generated.plaintextDek;
+
+      try {
+        await prisma.envelopeDek.create({
+          data: {
+            envelopeId,
+            organisationId,
+            kmsKeyArn: generated.resolvedKeyArn ?? orgKey.kmsKeyArn,
+            kmsRegion: orgKey.kmsRegion,
+            wrappedDekBase64: generated.wrappedDekBase64,
+          },
+        });
+      } catch (err) {
+        const isDuplicate = err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002';
+
+        if (!isDuplicate) {
+          throw err;
+        }
+
+        // Concurrent request won the EnvelopeDek insert race: zero our losing DEK and unwrap the winner.
+        plaintextDek.fill(0);
+        plaintextDek = null;
+
+        const winningDek = await prisma.envelopeDek.findUnique({
+          where: {
+            envelopeId,
+          },
+        });
+
+        if (!winningDek || winningDek.organisationId !== organisationId || winningDek.destroyedAt !== null) {
+          throw new AppError(AppErrorCode.FORBIDDEN, {
+            message: 'Envelope encryption key is unavailable or destroyed',
+            statusCode: 403,
+          });
+        }
+
+        const winnerWrapper = resolveKmsWrapperForArn(winningDek.kmsKeyArn, kmsWrapper);
+        plaintextDek = await winnerWrapper.decryptDataKey({
+          kmsKeyArn: winningDek.kmsKeyArn,
+          kmsRegion: winningDek.kmsRegion,
+          wrappedDekBase64: winningDek.wrappedDekBase64,
+          encryptionContext,
+        });
+      }
+    }
+
     const encryptedBytes = encryptBytesWithDek({
       dek: plaintextDek,
       plaintext,
@@ -433,7 +601,9 @@ export const encryptEnvelopeBytesForOrg = async ({
       bytes: encryptedBytes,
     };
   } finally {
-    plaintextDek.fill(0);
+    if (plaintextDek) {
+      plaintextDek.fill(0);
+    }
   }
 };
 
@@ -465,13 +635,14 @@ export const decryptEnvelopeBytesForOrg = async ({
     }),
   ]);
 
+  // Allow decryption across CMK rotations using the DEK's recorded kmsKeyArn/kmsRegion while
+  // failing closed immediately if the organisation key is REVOKED or the DEK is destroyed.
   if (
     !orgKey ||
     orgKey.status === EncryptionKeyStatus.REVOKED ||
     !dekRecord ||
     dekRecord.destroyedAt !== null ||
-    dekRecord.organisationId !== organisationId ||
-    dekRecord.kmsKeyArn !== orgKey.kmsKeyArn
+    dekRecord.organisationId !== organisationId
   ) {
     throw new AppError(AppErrorCode.FORBIDDEN, {
       message: 'Envelope encryption key is revoked or unavailable',
@@ -479,10 +650,10 @@ export const decryptEnvelopeBytesForOrg = async ({
     });
   }
 
-  const wrapper = resolveKmsWrapperForArn(orgKey.kmsKeyArn, kmsWrapper);
+  const wrapper = resolveKmsWrapperForArn(dekRecord.kmsKeyArn, kmsWrapper);
   const plaintextDek = await wrapper.decryptDataKey({
-    kmsKeyArn: orgKey.kmsKeyArn,
-    kmsRegion: orgKey.kmsRegion,
+    kmsKeyArn: dekRecord.kmsKeyArn,
+    kmsRegion: dekRecord.kmsRegion,
     wrappedDekBase64: dekRecord.wrappedDekBase64,
     encryptionContext: {
       organisationId,

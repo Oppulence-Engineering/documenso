@@ -8,6 +8,21 @@ import { env } from '../../utils/env';
 export const STEP_UP_MAX_AGE_SECONDS = 300;
 export const STEP_UP_MAX_CLOCK_SKEW_SECONDS = 30;
 const STEP_UP_RECEIPT_TYP = 'documenso-step-up+jwt';
+const ALLOWED_ASYMMETRIC_OIDC_ALGS = new Set(['RS256', 'ES256', 'PS256']);
+
+const remoteJwksCache = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
+
+const getCachedRemoteJwks = (jwksUrl: string) => {
+  const existing = remoteJwksCache.get(jwksUrl);
+
+  if (existing) {
+    return existing;
+  }
+
+  const created = createRemoteJWKSet(new URL(jwksUrl));
+  remoteJwksCache.set(jwksUrl, created);
+  return created;
+};
 
 export const ZStepUpMethodSchema = z.enum(['OIDC_JWT', 'WEBAUTHN_PASSKEY', 'MFA_TOTP']);
 
@@ -80,6 +95,17 @@ export const issueStepUpAssertionReceipt = async ({
   authTimeSeconds?: number;
   signingKey?: Uint8Array;
 }): Promise<string> => {
+  assertStepUpAuthCounselCleared();
+
+  const normalizedEmail = email.trim().toLowerCase();
+
+  if (!normalizedEmail) {
+    throw new AppError(AppErrorCode.INVALID_REQUEST, {
+      message: 'Recipient email is required to issue a step-up receipt',
+      statusCode: 400,
+    });
+  }
+
   const key = deriveStepUpReceiptKey(signingKey);
 
   return await new SignJWT({
@@ -89,13 +115,20 @@ export const issueStepUpAssertionReceipt = async ({
     auth_time: authTimeSeconds,
   })
     .setProtectedHeader({ alg: 'HS256', typ: STEP_UP_RECEIPT_TYP })
-    .setSubject(email.trim().toLowerCase())
+    .setSubject(normalizedEmail)
     .setIssuedAt(authTimeSeconds)
     .setExpirationTime(authTimeSeconds + STEP_UP_MAX_AGE_SECONDS)
     .sign(key);
 };
 
 const extractAndValidateAuthTime = (payload: JWTPayload, nowSeconds: number): number => {
+  if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp)) {
+    throw new AppError(AppErrorCode.UNAUTHORIZED, {
+      message: 'Step-up assertion is missing an expiration claim',
+      statusCode: 401,
+    });
+  }
+
   const rawAuthTime = payload.auth_time;
 
   if (typeof rawAuthTime !== 'number' || !Number.isFinite(rawAuthTime) || !Number.isInteger(rawAuthTime)) {
@@ -139,13 +172,21 @@ const verifyOidcAssertionJwt = async ({
 }: VerifyOidcJwtOptions): Promise<JWTPayload> => {
   const issuer = expectedIssuer ?? env('NEXT_PRIVATE_STEP_UP_OIDC_ISSUER') ?? undefined;
   const audience = expectedAudience ?? env('NEXT_PRIVATE_STEP_UP_OIDC_AUDIENCE') ?? undefined;
+
+  if (!issuer || !audience) {
+    throw new AppError(AppErrorCode.UNAUTHORIZED, {
+      message: 'OIDC step-up issuer and audience must be configured',
+      statusCode: 401,
+    });
+  }
+
   const currentDate = new Date(nowSeconds * 1000);
 
   const verifyOptions = {
     currentDate,
     clockTolerance: STEP_UP_MAX_CLOCK_SKEW_SECONDS,
-    ...(issuer ? { issuer } : {}),
-    ...(audience ? { audience } : {}),
+    issuer,
+    audience,
   };
 
   if (oidcVerificationKey) {
@@ -160,7 +201,7 @@ const verifyOidcAssertionJwt = async ({
   const jwksUrl = env('NEXT_PRIVATE_STEP_UP_OIDC_JWKS_URL');
 
   if (jwksUrl) {
-    const jwks = createRemoteJWKSet(new URL(jwksUrl));
+    const jwks = getCachedRemoteJwks(jwksUrl);
     const { payload } = await jwtVerify(token, jwks, {
       ...verifyOptions,
       algorithms: ['RS256', 'ES256', 'PS256'],
@@ -172,10 +213,18 @@ const verifyOidcAssertionJwt = async ({
 
   if (publicKeyPem) {
     const alg = env('NEXT_PRIVATE_STEP_UP_OIDC_ALG') || 'RS256';
+
+    if (!ALLOWED_ASYMMETRIC_OIDC_ALGS.has(alg)) {
+      throw new AppError(AppErrorCode.UNAUTHORIZED, {
+        message: 'Unsupported OIDC step-up signature algorithm',
+        statusCode: 401,
+      });
+    }
+
     const key = await importSPKI(publicKeyPem, alg);
     const { payload } = await jwtVerify(token, key, {
       ...verifyOptions,
-      algorithms: ['RS256', 'ES256', 'PS256'],
+      algorithms: [alg],
     });
     return payload;
   }
@@ -234,6 +283,14 @@ export const verifyStepUpAssertion = async ({
   }
 
   const normalizedExpectedEmail = expectedEmail.trim().toLowerCase();
+
+  if (!normalizedExpectedEmail) {
+    throw new AppError(AppErrorCode.UNAUTHORIZED, {
+      message: 'Recipient email is required for step-up authentication',
+      statusCode: 401,
+    });
+  }
+
   const token = assertionInput.assertion.trim();
 
   let payload: JWTPayload;
@@ -250,9 +307,9 @@ export const verifyStepUpAssertion = async ({
 
       const claimEmail = typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : null;
 
-      if (!claimEmail || claimEmail !== normalizedExpectedEmail) {
+      if (payload.email_verified !== true || !claimEmail || claimEmail !== normalizedExpectedEmail) {
         throw new AppError(AppErrorCode.UNAUTHORIZED, {
-          message: 'Step-up assertion identity does not match recipient',
+          message: 'Step-up assertion identity does not match verified recipient email',
           statusCode: 401,
         });
       }

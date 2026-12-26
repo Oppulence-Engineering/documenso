@@ -3,6 +3,7 @@ import { EnvelopeType } from '@prisma/client';
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
 import { resolveEffectiveAccessPinHash, verifyRecipientPinSessionCookie } from '../auth/access-pin';
+import { assertEnvelopeAccessPolicy } from '../auth/enforce-access-policy';
 import { isRecipientIdvSatisfied } from '../idv/identity-verification-provider';
 import { isRecipientAuthorized } from './is-recipient-authorized';
 import { verifyRecipientOtpSessionCookie } from './recipient-access-otp-session';
@@ -11,17 +12,22 @@ export type AssertRecipientTokenAccessOptions = {
   token: string;
   cookieHeader: string | null | undefined;
   userId?: number;
+  getHeader?: (headerName: string) => string | undefined | null;
+  socketRemoteAddress?: string | null;
 };
 
 /**
  * Enforces recipient pre-view ACCESS authentication (`ACCOUNT`, `TWO_FACTOR_AUTH`,
- * `EXTERNAL_TWO_FACTOR_AUTH`) for token-based tRPC/API routes before returning
- * envelope metadata, items, attachments, or accepting token-scoped mutations.
+ * `EXTERNAL_TWO_FACTOR_AUTH`), network/geo policy, access PIN, and biometric IDV
+ * for token-based tRPC/API routes before returning envelope metadata or accepting
+ * token-scoped mutations.
  */
 export const assertRecipientTokenAccess = async ({
   token,
   cookieHeader,
   userId,
+  getHeader,
+  socketRemoteAddress,
 }: AssertRecipientTokenAccessOptions) => {
   const recipient = await prisma.recipient.findFirst({
     where: {
@@ -35,6 +41,20 @@ export const assertRecipientTokenAccess = async ({
           authOptions: true,
           accessPinHash: true,
           requireIdv: true,
+          accessPolicyJson: true,
+          team: {
+            select: {
+              organisation: {
+                select: {
+                  organisationGlobalSettings: {
+                    select: {
+                      accessPolicyJson: true,
+                    },
+                  },
+                },
+              },
+            },
+          },
         },
       },
     },
@@ -46,6 +66,19 @@ export const assertRecipientTokenAccess = async ({
       statusCode: 404,
     });
   }
+
+  await assertEnvelopeAccessPolicy({
+    envelopeId: recipient.envelope.id,
+    orgAccessPolicy: recipient.envelope.team.organisation.organisationGlobalSettings.accessPolicyJson,
+    envelopeAccessPolicy: recipient.envelope.accessPolicyJson,
+    getHeader: getHeader ?? (() => undefined),
+    remoteAddress: socketRemoteAddress ?? null,
+    recipient: {
+      id: recipient.id,
+      email: recipient.email,
+      name: recipient.name,
+    },
+  });
 
   const effectivePinHash = resolveEffectiveAccessPinHash({
     envelopeAccessPinHash: recipient.envelope.accessPinHash,

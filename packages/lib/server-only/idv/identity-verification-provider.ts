@@ -15,10 +15,15 @@ export type CreatedIdvSession = {
 };
 
 export type ParsedIdvWebhookEvent = {
+  eventId: string | null;
   provider: string;
   sessionId: string;
   status: IdvVerificationStatus;
   verifiedAt: Date | null;
+  metadata?: {
+    envelopeId?: string;
+    recipientId?: number;
+  };
 };
 
 /**

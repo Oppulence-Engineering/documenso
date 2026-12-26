@@ -13,6 +13,7 @@ import { jobs } from '../../jobs/client';
 import { renderEmailWithI18N } from '../../utils/render-email-with-i18n';
 import { buildTeamWhereQuery } from '../../utils/teams';
 import { getEmailContext } from '../email/get-email-context';
+import { assertNoLegalHoldInScope } from '../envelope/legal-hold';
 
 export type DeleteTeamOptions = {
   userId: number;
@@ -63,6 +64,14 @@ export const deleteTeam = async ({ userId, teamId }: DeleteTeamOptions) => {
       message: 'You are not authorized to delete this team',
     });
   }
+
+  await assertNoLegalHoldInScope({
+    where: {
+      teamId,
+    },
+    attemptedAction: 'TEAM_DELETE',
+    actorUser: { id: userId },
+  });
 
   const membersToNotify = uniqueBy(
     team.teamGroups.flatMap((group) =>

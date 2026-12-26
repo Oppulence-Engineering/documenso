@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS "EnvelopeDek" (
   "envelopeId" TEXT NOT NULL,
   "organisationId" TEXT NOT NULL,
   "kmsKeyArn" TEXT NOT NULL,
+  "kmsRegion" TEXT NOT NULL DEFAULT 'us-east-1',
   "wrappedDekBase64" TEXT NOT NULL,
   "algorithm" TEXT NOT NULL DEFAULT 'AES-256-GCM',
   "keyVersion" INTEGER NOT NULL DEFAULT 1,

@@ -12,6 +12,7 @@ import {
   apiV2RateLimit,
   fileUploadRateLimit,
 } from '@documenso/lib/server-only/rate-limit/rate-limits';
+import { registerSiemAuditLogBridge } from '@documenso/lib/server-only/siem/siem-event-stream';
 import { migrateDeletedAccountServiceAccount } from '@documenso/lib/server-only/user/service-accounts/deleted-account';
 import { migrateLegacyServiceAccount } from '@documenso/lib/server-only/user/service-accounts/legacy-service-account';
 import { env } from '@documenso/lib/utils/env';
@@ -213,6 +214,7 @@ app.use(`/api/v2-beta/*`, async (c) =>
 // Start cron scheduler for background jobs (e.g. envelope expiration sweep).
 // No-op for Inngest provider which handles cron externally.
 jobsClient.startCron();
+registerSiemAuditLogBridge();
 
 void migrateDeletedAccountServiceAccount();
 void migrateLegacyServiceAccount();

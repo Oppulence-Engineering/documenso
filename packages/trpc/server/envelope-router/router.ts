@@ -43,6 +43,7 @@ import { getEnvelopeSealProofRoute } from './get-envelope-seal-proof';
 import { getEnvelopeSignerAttachmentsRoute } from './get-envelope-signer-attachments';
 import { getEnvelopeStructuredValuesRoute } from './get-envelope-structured-values';
 import { getEnvelopesByIdsRoute } from './get-envelopes-by-ids';
+import { issueStepUpReceiptRoute } from './issue-step-up-receipt';
 import { redistributeEnvelopeRoute } from './redistribute-envelope';
 import { replaceEnvelopeItemPdfRoute } from './replace-envelope-item-pdf';
 import { saveAsTemplateRoute } from './save-as-template';
@@ -138,6 +139,9 @@ export const envelopeRouter = router({
   shred: {
     execute: shredEnvelopeRoute,
     getCertificate: getEnvelopeShredCertificateRoute,
+  },
+  stepUp: {
+    issueReceipt: issueStepUpReceiptRoute,
   },
   bulk: {
     move: bulkMoveEnvelopesRoute,

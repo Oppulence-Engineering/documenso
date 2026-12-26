@@ -1,8 +1,17 @@
 import { extractRequestMetadata, type RequestMetadata } from '@documenso/lib/universal/extract-request-metadata';
+import { getConnInfo } from '@hono/node-server/conninfo';
 import type { Context, Next } from 'hono';
 
 export type AppContext = {
   requestMetadata: RequestMetadata;
+};
+
+const resolveSocketRemoteAddress = (c: Context): string | null => {
+  try {
+    return getConnInfo(c).remote.address ?? null;
+  } catch {
+    return null;
+  }
 };
 
 /**
@@ -13,8 +22,9 @@ export type AppContext = {
  */
 export const appContext = async (c: Context, next: Next) => {
   const request = c.req.raw;
+  const socketRemoteAddress = resolveSocketRemoteAddress(c);
   setAppContext(c, {
-    requestMetadata: extractRequestMetadata(request),
+    requestMetadata: extractRequestMetadata(request, socketRemoteAddress),
   });
 
   return next();

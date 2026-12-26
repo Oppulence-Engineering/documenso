@@ -61,6 +61,19 @@ describe('automated retention & GDPR crypto-shredding helpers (F029b / #42)', ()
         now,
       }),
     ).toBe(true);
+
+    // Explicit future per-envelope retentionExpiresAt overrides shorter org policy
+    expect(
+      isEnvelopeEligibleForRetentionShred({
+        legalHold: false,
+        shreddedAt: null,
+        retentionExpiresAt: new Date('2027-06-01T00:00:00.000Z'),
+        completedAt: new Date('2026-01-01T00:00:00.000Z'),
+        createdAt: new Date('2025-12-01T00:00:00.000Z'),
+        orgPolicy: { enabled: true, retentionDays: 30 },
+        now,
+      }),
+    ).toBe(false);
   });
 
   it('anonymizes recipient emails irreversibly and produces deterministic SHA-256 shred certificates', () => {

@@ -104,11 +104,105 @@ const publicVerifyPath = {
   },
 };
 
+const adminAuditLogsExportPath = {
+  get: {
+    operationId: 'exportAdminAuditLogs',
+    summary: 'Export redacted audit logs for SIEM ingestion (JSONL or CSV)',
+    description:
+      'Streams redacted audit log records in JSONL or CSV format. Requires an INSTANCE or ORGANISATION scoped API token, or an active instance admin session.',
+    tags: ['SIEM'],
+    parameters: [
+      {
+        name: 'format',
+        in: 'query' as const,
+        required: false,
+        schema: {
+          type: 'string' as const,
+          enum: ['jsonl', 'csv'],
+          default: 'jsonl',
+        },
+      },
+      {
+        name: 'from',
+        in: 'query' as const,
+        required: false,
+        schema: {
+          type: 'string' as const,
+          format: 'date-time',
+        },
+      },
+      {
+        name: 'to',
+        in: 'query' as const,
+        required: false,
+        schema: {
+          type: 'string' as const,
+          format: 'date-time',
+        },
+      },
+      {
+        name: 'organisationId',
+        in: 'query' as const,
+        required: false,
+        schema: {
+          type: 'string' as const,
+        },
+      },
+      {
+        name: 'cursor',
+        in: 'query' as const,
+        required: false,
+        schema: {
+          type: 'string' as const,
+        },
+      },
+      {
+        name: 'limit',
+        in: 'query' as const,
+        required: false,
+        schema: {
+          type: 'integer' as const,
+          minimum: 1,
+          maximum: 10000,
+          default: 1000,
+        },
+      },
+    ],
+    responses: {
+      '200': {
+        description: 'Streamed redacted audit log export',
+        content: {
+          'application/x-ndjson': {
+            schema: {
+              type: 'string' as const,
+            },
+          },
+          'text/csv': {
+            schema: {
+              type: 'string' as const,
+            },
+          },
+        },
+      },
+      '400': {
+        description: 'Invalid query parameters or cursor',
+      },
+      '401': {
+        description: 'Unauthorized',
+      },
+      '403': {
+        description: 'Forbidden for token scope or tenant',
+      },
+    },
+  },
+};
+
 export const openApiDocument = {
   ...generatedDocument,
   paths: {
     ...generatedDocument.paths,
     '/verify/{sha256}': publicVerifyPath,
+    '/admin/audit-logs/export': adminAuditLogsExportPath,
   },
 
   /**

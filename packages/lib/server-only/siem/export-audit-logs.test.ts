@@ -25,6 +25,15 @@ describe('SIEM redacted JSONL/CSV audit export (F030 / #24)', () => {
         token: 'raw_signing_token_xyz',
         secret: 'whsec_dGVzdHNlY3JldGtleTEyMzQ1Njc4OTA=',
         customText: 'SSN 123-45-6789',
+        recipientEmail: 'bob@example.com',
+        recipientName: 'Bob Smith',
+        changes: [
+          {
+            type: 'EMAIL',
+            from: 'old-bob@example.com',
+            to: 'new-bob@example.com',
+          },
+        ],
         note: 'leaked api_abcdefghijklmnop key',
         field: {
           fieldId: 'fld_1',
@@ -46,7 +55,12 @@ describe('SIEM redacted JSONL/CSV audit export (F030 / #24)', () => {
     expect(jsonl).not.toContain('Confidential Salary');
     expect(jsonl).not.toContain('supersecrettoken12345');
     expect(jsonl).not.toContain('alice@example.com');
+    expect(jsonl).not.toContain('bob@example.com');
+    expect(jsonl).not.toContain('Bob Smith');
+    expect(jsonl).not.toContain('old-bob@example.com');
+    expect(jsonl).not.toContain('new-bob@example.com');
     expect(parsed.actorIdHash).toMatch(/^[a-f0-9]{32}$/);
+    expect(parsed.metadata.field.byteLength).toBe(Buffer.byteLength('Confidential Salary $250,000', 'utf8'));
   });
 
   it('neutralizes CSV formula injection and formats UserSecurityAuditLog rows cleanly', () => {

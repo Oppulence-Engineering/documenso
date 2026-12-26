@@ -5,19 +5,29 @@ import { DOCUMENT_AUDIT_LOG_TYPE } from '../../types/document-audit-logs';
 import {
   evaluateAccessPolicy,
   extractTrustedClientNetworkContext,
+  isValidCidr,
   type TAccessPolicy,
   ZAccessPolicySchema,
 } from '../../utils/access-policy';
 import { createDocumentAuditLogData } from '../../utils/document-audit-logs';
 import { env } from '../../utils/env';
 
-const parsePolicySafe = (raw: unknown): TAccessPolicy | null => {
-  if (!raw || typeof raw !== 'object') {
+const parsePolicyFailClosed = (raw: unknown, scope: 'ORGANISATION' | 'ENVELOPE'): TAccessPolicy | null => {
+  if (raw === null || raw === undefined) {
     return null;
   }
 
   const parsed = ZAccessPolicySchema.safeParse(raw);
-  return parsed.success ? parsed.data : null;
+
+  if (!parsed.success) {
+    console.error(`[ACCESS-POLICY]: Malformed ${scope} accessPolicyJson; failing closed`, parsed.error.issues);
+    throw new AppError(AppErrorCode.FORBIDDEN, {
+      message: 'Access denied due to invalid network/geographic access policy configuration',
+      statusCode: 403,
+    });
+  }
+
+  return parsed.data;
 };
 
 const getTrustedProxyConfig = () => {
@@ -25,7 +35,18 @@ const getTrustedProxyConfig = () => {
   const trustedProxyCidrs = rawCidrs
     .split(',')
     .map((entry) => entry.trim())
-    .filter(Boolean);
+    .filter((entry) => {
+      if (!entry) {
+        return false;
+      }
+
+      if (!isValidCidr(entry)) {
+        console.warn(`[ACCESS-POLICY]: Ignoring invalid CIDR in NEXT_PRIVATE_TRUSTED_PROXY_CIDRS: ${entry}`);
+        return false;
+      }
+
+      return true;
+    });
   const trustProxyHeaders = env('NEXT_PRIVATE_TRUST_PROXY_HEADERS') === 'true';
 
   return {
@@ -49,8 +70,8 @@ export const assertEnvelopeAccessPolicy = async ({
   remoteAddress?: string | null;
   recipient?: { id: number; email: string; name: string } | null;
 }): Promise<void> => {
-  const parsedOrgPolicy = parsePolicySafe(orgAccessPolicy);
-  const parsedEnvelopePolicy = parsePolicySafe(envelopeAccessPolicy);
+  const parsedOrgPolicy = parsePolicyFailClosed(orgAccessPolicy, 'ORGANISATION');
+  const parsedEnvelopePolicy = parsePolicyFailClosed(envelopeAccessPolicy, 'ENVELOPE');
 
   if (!parsedOrgPolicy && !parsedEnvelopePolicy) {
     return;
@@ -81,27 +102,31 @@ export const assertEnvelopeAccessPolicy = async ({
     });
 
     if (!result.allowed) {
-      await prisma.documentAuditLog.create({
-        data: createDocumentAuditLogData({
-          type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_ACCESS_POLICY_BLOCKED,
-          envelopeId,
-          user: recipient
-            ? {
-                email: recipient.email,
-                name: recipient.name,
-              }
-            : undefined,
-          requestMetadata: {
-            ipAddress: ipAddress ?? undefined,
-          },
-          data: {
-            scope: check.scope,
-            reason: result.reason,
-            countryCode,
-            recipientId: recipient?.id ?? null,
-          },
-        }),
-      });
+      try {
+        await prisma.documentAuditLog.create({
+          data: createDocumentAuditLogData({
+            type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_ACCESS_POLICY_BLOCKED,
+            envelopeId,
+            user: recipient
+              ? {
+                  email: recipient.email,
+                  name: recipient.name,
+                }
+              : undefined,
+            requestMetadata: {
+              ipAddress: ipAddress ?? undefined,
+            },
+            data: {
+              scope: check.scope,
+              reason: result.reason,
+              countryCode,
+              recipientId: recipient?.id ?? null,
+            },
+          }),
+        });
+      } catch (auditErr) {
+        console.error(`[ACCESS-POLICY]: Failed to persist block audit event for envelope ${envelopeId}`, auditErr);
+      }
 
       throw new AppError(AppErrorCode.FORBIDDEN, {
         message: 'Access denied by organisation or document network/geographic access policy',

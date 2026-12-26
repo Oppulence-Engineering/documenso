@@ -29,26 +29,16 @@ export const createOrganisationSiemSubscriptionRoute = authenticatedProcedure
       userId: ctx.user.id,
     });
 
+    const uniqueCategories = Array.from(new Set(categories));
+
     const created = await Webhook.create({
       scope: WebhookScope.ORGANISATION,
       organisationId,
       userId: ctx.user.id,
       webhookUrl,
       events: [WEBHOOK_V2_EVENT_TYPE.SIEM_AUDIT_EVENT],
+      siemCategories: uniqueCategories,
     });
-
-    const uniqueCategories = Array.from(new Set(categories));
-
-    if (uniqueCategories.length > 0) {
-      await prisma.webhook.update({
-        where: {
-          id: created.id,
-        },
-        data: {
-          siemCategories: uniqueCategories,
-        },
-      });
-    }
 
     return {
       id: created.id,

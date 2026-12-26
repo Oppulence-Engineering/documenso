@@ -11,6 +11,7 @@ import {
   DocumentSigningOrder,
   EnvelopeType,
   FieldType,
+  Prisma,
   RecipientRole,
   SigningStatus,
   WebhookTriggerEvents,
@@ -29,7 +30,10 @@ import { getRecipientsInActiveSigningStep, isRecipientTurnBySigningOrder } from 
 import { isRecipientBefore } from '../../utils/recipients';
 import { evaluateRecipientRoutingCondition } from '../../utils/routing-condition';
 import { resolveEffectiveAccessPinHash, verifyRecipientPinSessionCookie } from '../auth/access-pin';
+import { assertEnvelopeAccessPolicy } from '../auth/enforce-access-policy';
 import {
+  assertStepUpAuthCounselCleared,
+  STEP_UP_MAX_AGE_SECONDS,
   type StepUpAssertionInput,
   type VerifiedStepUpAssertion,
   verifyStepUpAssertion,
@@ -51,6 +55,7 @@ export type CompleteDocumentWithTokenOptions = {
   accessAuthOptions?: TRecipientAccessAuth;
   hasVerifiedAccess2FASession?: boolean;
   cookieHeader?: string | null;
+  getHeader?: (headerName: string) => string | undefined | null;
   requestMetadata?: RequestMetadata;
   nextSigner?: {
     email: string;
@@ -103,6 +108,7 @@ export const completeDocumentWithToken = async ({
   accessAuthOptions,
   hasVerifiedAccess2FASession,
   cookieHeader,
+  getHeader,
   requestMetadata,
   nextSigner: dictatedNextSigner,
   recipientOverride,
@@ -120,6 +126,19 @@ export const completeDocumentWithToken = async ({
     },
     include: {
       documentMeta: true,
+      team: {
+        select: {
+          organisation: {
+            select: {
+              organisationGlobalSettings: {
+                select: {
+                  accessPolicyJson: true,
+                },
+              },
+            },
+          },
+        },
+      },
       recipients: {
         where: {
           token,
@@ -150,6 +169,19 @@ export const completeDocumentWithToken = async ({
   }
 
   const [recipient] = envelope.recipients;
+
+  await assertEnvelopeAccessPolicy({
+    envelopeId: envelope.id,
+    orgAccessPolicy: envelope.team.organisation.organisationGlobalSettings.accessPolicyJson,
+    envelopeAccessPolicy: envelope.accessPolicyJson,
+    getHeader: getHeader ?? (() => undefined),
+    remoteAddress: requestMetadata?.socketRemoteAddress ?? null,
+    recipient: {
+      id: recipient.id,
+      email: recipient.email,
+      name: recipient.name,
+    },
+  });
 
   assertRecipientCanComplete(envelope, recipient);
 
@@ -231,14 +263,34 @@ export const completeDocumentWithToken = async ({
     });
   }
 
-  // Counsel-gated fresh <= 300s OIDC / MFA / Passkey step-up assertion check (F021 / #21).
   let verifiedStepUp: VerifiedStepUpAssertion | null = null;
 
+  if (stepUpAssertion !== undefined || envelope.requireFreshStepUp) {
+    assertStepUpAuthCounselCleared();
+  }
+
   if (envelope.requireFreshStepUp) {
+    let expectedStepUpEmail = recipient.email || recipientOverride?.email || '';
+
+    if (!expectedStepUpEmail) {
+      const emailField = await prisma.field.findFirst({
+        where: {
+          envelopeId: envelope.id,
+          recipientId: recipient.id,
+          type: FieldType.EMAIL,
+        },
+        select: {
+          customText: true,
+        },
+      });
+
+      expectedStepUpEmail = emailField?.customText?.trim() ?? '';
+    }
+
     try {
       verifiedStepUp = await verifyStepUpAssertion({
         assertionInput: stepUpAssertion,
-        expectedEmail: recipient.email || recipientOverride?.email || '',
+        expectedEmail: expectedStepUpEmail,
         expectedEnvelopeId: envelope.id,
         expectedRecipientId: recipient.id,
       });
@@ -328,7 +380,70 @@ export const completeDocumentWithToken = async ({
         });
       }
 
+      const lockedEffectivePinHash = resolveEffectiveAccessPinHash({
+        envelopeAccessPinHash: lockedEnvelope.accessPinHash,
+        recipientAccessPinHash: lockedRecipient.accessPinHash,
+      });
+
+      if (
+        lockedEffectivePinHash &&
+        !verifyRecipientPinSessionCookie({
+          cookieHeader,
+          envelopeId: lockedEnvelope.id,
+          recipientId: lockedRecipient.id,
+          pinHash: lockedEffectivePinHash,
+        })
+      ) {
+        throw new AppError(AppErrorCode.FORBIDDEN, {
+          message: 'Document access PIN verification is required',
+          statusCode: 403,
+        });
+      }
+
+      if (
+        !isRecipientIdvSatisfied({
+          envelopeRequireIdv: lockedEnvelope.requireIdv,
+          recipientRequireIdv: lockedRecipient.requireIdv,
+          idvStatus: lockedRecipient.idvStatus,
+        })
+      ) {
+        throw new AppError(AppErrorCode.FORBIDDEN, {
+          message: 'Identity verification is required before signing this document',
+          statusCode: 403,
+        });
+      }
+
+      if (lockedEnvelope.requireFreshStepUp && !verifiedStepUp) {
+        throw new AppError(AppErrorCode.UNAUTHORIZED, {
+          message: 'Fresh step-up authentication is required before signing',
+          statusCode: 401,
+        });
+      }
+
       if (verifiedStepUp) {
+        // Single-use replay protection: consume the step-up assertion hash atomically under the envelope lock.
+        const replayHash = createHash('sha256')
+          .update(`stepup:${lockedRecipient.id}:${verifiedStepUp.assertionHash}`, 'utf8')
+          .digest('hex');
+
+        try {
+          await tx.consumedRecipientOtp.create({
+            data: {
+              digest: replayHash,
+              expiresAt: new Date(Date.now() + STEP_UP_MAX_AGE_SECONDS * 2 * 1000),
+            },
+          });
+        } catch (error) {
+          if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+            throw new AppError(AppErrorCode.UNAUTHORIZED, {
+              message: 'Step-up assertion has already been used',
+              statusCode: 401,
+            });
+          }
+
+          throw error;
+        }
+
         await tx.documentAuditLog.create({
           data: createDocumentAuditLogData({
             type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_STEP_UP_VERIFIED,

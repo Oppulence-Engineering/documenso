@@ -1,9 +1,9 @@
-import { createHash } from 'node:crypto';
+import { createHmac, hkdfSync } from 'node:crypto';
 import type { UserSecurityAuditLogType } from '@prisma/client';
 
 import type { TDocumentAuditLog } from '../../types/document-audit-logs';
+import { env } from '../../utils/env';
 import {
-  DISALLOWED_AUDIT_LOG_KEYS,
   sanitizeAuditLogPayload,
   sanitizeAuditString,
   sanitizeUserAgent,
@@ -24,17 +24,75 @@ export type SiemExportRecord = {
   metadata: Record<string, unknown>;
 };
 
+const SIEM_PII_KEYS = new Set([
+  'email',
+  'name',
+  'recipientemail',
+  'recipientname',
+  'fieldrecipientemail',
+  'directrecipientemail',
+  'onbehalfofuseremail',
+  'onbehalfofusername',
+  'delegatedowneremail',
+  'delegatedownername',
+  'phone',
+  'phonenumber',
+  'inviteremail',
+  'invitername',
+  'senderemail',
+  'sendername',
+]);
+
+const SIEM_PII_DIFF_TYPES = new Set(['EMAIL', 'NAME', 'EMAIL_REPLY_TO', 'MESSAGE', 'SUBJECT']);
+
+const deriveActorHmacKey = (): Buffer => {
+  const master =
+    env('NEXT_PRIVATE_ENCRYPTION_KEY') ||
+    env('NEXTAUTH_SECRET') ||
+    (process.env.NODE_ENV === 'test' ? 'test-siem-actor-hmac-key-only' : '');
+
+  if (!master) {
+    throw new Error('Server encryption secret is required to derive SIEM actor pseudonymization key');
+  }
+
+  return Buffer.from(
+    hkdfSync(
+      'sha256',
+      Buffer.from(master, 'utf8'),
+      Buffer.from('documenso-siem-actor-hash-v1', 'utf8'),
+      Buffer.from('hmac-sha256', 'utf8'),
+      32,
+    ),
+  );
+};
+
+/**
+ * Pseudonymizes an actor identifier with HKDF-keyed HMAC-SHA256 so SIEM records
+ * are linkable across tables without exposing raw email addresses or allowing
+ * offline dictionary reversal.
+ */
 export const hashActorIdentifier = (actor: string | number | null | undefined): string | null => {
   if (actor === null || actor === undefined || actor === '') {
     return null;
   }
 
-  return createHash('sha256').update(String(actor).trim().toLowerCase(), 'utf8').digest('hex').slice(0, 32);
+  const normalized =
+    typeof actor === 'number'
+      ? `user:${actor}`
+      : String(actor).includes(':')
+        ? String(actor).trim().toLowerCase()
+        : `email:${String(actor).trim().toLowerCase()}`;
+
+  return createHmac('sha256', deriveActorHmacKey()).update(normalized, 'utf8').digest('hex').slice(0, 32);
 };
 
-const deepRedactUnknown = (value: unknown, depth = 0): unknown => {
-  if (depth > 8 || value === null || value === undefined) {
+export const redactSiemPii = (value: unknown, depth = 0): unknown => {
+  if (value === null || value === undefined) {
     return value;
+  }
+
+  if (depth > 8) {
+    return '[redacted]';
   }
 
   if (typeof value === 'string') {
@@ -42,22 +100,32 @@ const deepRedactUnknown = (value: unknown, depth = 0): unknown => {
   }
 
   if (Array.isArray(value)) {
-    return value.map((item) => deepRedactUnknown(item, depth + 1));
+    return value.map((item) => redactSiemPii(item, depth + 1));
   }
 
   if (typeof value !== 'object' || value instanceof Date) {
     return value;
   }
 
+  const record = value as Record<string, unknown>;
+  const isPiiDiffEntry = typeof record.type === 'string' && SIEM_PII_DIFF_TYPES.has(record.type.toUpperCase());
+
   const out: Record<string, unknown> = {};
 
-  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-    if (DISALLOWED_AUDIT_LOG_KEYS.has(key.toLowerCase())) {
+  for (const [key, entry] of Object.entries(record)) {
+    const collapsed = key.toLowerCase().replace(/[_-]/g, '');
+
+    if (SIEM_PII_KEYS.has(collapsed)) {
       out[key] = '[redacted]';
       continue;
     }
 
-    out[key] = deepRedactUnknown(entry, depth + 1);
+    if (isPiiDiffEntry && (collapsed === 'from' || collapsed === 'to')) {
+      out[key] = '[redacted]';
+      continue;
+    }
+
+    out[key] = redactSiemPii(entry, depth + 1);
   }
 
   return out;
@@ -78,8 +146,16 @@ export const normalizeDocumentAuditLogForSiemExport = (row: {
 }): SiemExportRecord => {
   const sanitized = sanitizeAuditLogPayload(
     row.type as TDocumentAuditLog['type'],
-    deepRedactUnknown(row.data ?? {}) as Record<string, unknown>,
+    (row.data ?? {}) as Record<string, unknown>,
   );
+  const piiRedacted = redactSiemPii(sanitized);
+
+  const actorSource =
+    row.userId !== null && row.userId !== undefined
+      ? `user:${row.userId}`
+      : row.email
+        ? `email:${row.email.trim().toLowerCase()}`
+        : null;
 
   return {
     schemaVersion: '1.0',
@@ -90,10 +166,10 @@ export const normalizeDocumentAuditLogForSiemExport = (row: {
     teamId: row.teamId,
     envelopeId: row.envelopeId,
     eventType: row.type,
-    actorIdHash: hashActorIdentifier(row.email || row.userId),
+    actorIdHash: hashActorIdentifier(actorSource),
     ipAddress: row.ipAddress ? sanitizeAuditString(row.ipAddress) : null,
     userAgent: sanitizeUserAgent(row.userAgent),
-    metadata: typeof sanitized === 'object' && sanitized !== null ? (sanitized as Record<string, unknown>) : {},
+    metadata: typeof piiRedacted === 'object' && piiRedacted !== null ? (piiRedacted as Record<string, unknown>) : {},
   };
 };
 
@@ -115,7 +191,7 @@ export const normalizeUserSecurityAuditLogForSiemExport = (row: {
     teamId: null,
     envelopeId: null,
     eventType: row.type,
-    actorIdHash: hashActorIdentifier(row.userId),
+    actorIdHash: hashActorIdentifier(`user:${row.userId}`),
     ipAddress: row.ipAddress ? sanitizeAuditString(row.ipAddress) : null,
     userAgent: sanitizeUserAgent(row.userAgent),
     metadata: {},

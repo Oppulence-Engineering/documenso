@@ -3,11 +3,6 @@ import { getOptionalSession } from '@documenso/auth/server/lib/utils/get-session
 import { EnvelopeRenderProvider } from '@documenso/lib/client-only/providers/envelope-render-provider';
 import { useOptionalSession } from '@documenso/lib/client-only/providers/session';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
-import {
-  resolveEffectiveAccessPinHash,
-  verifyRecipientPinSessionCookie,
-} from '@documenso/lib/server-only/auth/access-pin';
-import { assertEnvelopeAccessPolicy } from '@documenso/lib/server-only/auth/enforce-access-policy';
 import { loadRecipientBrandingByTeamId } from '@documenso/lib/server-only/branding/load-recipient-branding';
 import { getDocumentAndSenderByToken } from '@documenso/lib/server-only/document/get-document-by-token';
 import { verifyRecipientOtpSessionCookie } from '@documenso/lib/server-only/document/recipient-access-otp-session';
@@ -16,7 +11,6 @@ import { getEnvelopeForRecipientSigning } from '@documenso/lib/server-only/envel
 import { getEnvelopeRequiredAccessData } from '@documenso/lib/server-only/envelope/get-envelope-required-access-data';
 import { getCompletedFieldsForToken } from '@documenso/lib/server-only/field/get-completed-fields-for-token';
 import { getFieldsForToken } from '@documenso/lib/server-only/field/get-fields-for-token';
-import { isRecipientIdvSatisfied } from '@documenso/lib/server-only/idv/identity-verification-provider';
 import { getIsRecipientsTurnToSign } from '@documenso/lib/server-only/recipient/get-is-recipient-turn';
 import { getNextPendingRecipient } from '@documenso/lib/server-only/recipient/get-next-pending-recipient';
 import { getRecipientByToken } from '@documenso/lib/server-only/recipient/get-recipient-by-token';
@@ -35,6 +29,7 @@ import { Trans } from '@lingui/react/macro';
 import { DocumentSigningOrder, DocumentStatus, EnvelopeType, RecipientRole, SigningStatus } from '@prisma/client';
 import { Clock8 } from 'lucide-react';
 import { Link, redirect } from 'react-router';
+import { enforceRecipientTokenPageAccess } from 'server/utils/assert-recipient-page-access';
 import { getOptionalLoaderContext } from 'server/utils/get-loader-session';
 import { match } from 'ts-pattern';
 
@@ -44,6 +39,7 @@ import { DocumentSigningAuthProvider } from '~/components/general/document-signi
 import { DocumentSigningOtpGate } from '~/components/general/document-signing/document-signing-otp-gate';
 import { DocumentSigningPageViewV1 } from '~/components/general/document-signing/document-signing-page-view-v1';
 import { DocumentSigningPageViewV2 } from '~/components/general/document-signing/document-signing-page-view-v2';
+import { DocumentSigningPinIdvGate } from '~/components/general/document-signing/document-signing-pin-idv-gate';
 import { DocumentSigningProvider } from '~/components/general/document-signing/document-signing-provider';
 import { DocumentSigningSenderDisabledPage } from '~/components/general/document-signing/document-signing-sender-disabled-page';
 import { EnvelopeSigningProvider } from '~/components/general/document-signing/envelope-signing-provider';
@@ -361,6 +357,27 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
     throw new Response('Not Found', { status: 404 });
   }
 
+  const accessChallenge = await enforceRecipientTokenPageAccess({
+    token,
+    request: loaderArgs.request,
+    returnChallenge: true,
+  });
+
+  if (accessChallenge.status !== 'ALLOWED') {
+    return superLoaderJson(
+      {
+        isSenderDisabled: false,
+        accessChallenge,
+      } as const,
+      {
+        status: 403,
+        headers: {
+          'Cache-Control': 'private, no-store',
+        },
+      },
+    );
+  }
+
   // Only active (non-draft) document recipients may enter the signing flow;
   // template and unsent draft tokens must 404 before any sequential turn or branding lookup.
   const foundRecipient = await prisma.recipient.findFirst({
@@ -368,22 +385,16 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
       token,
       envelope: {
         type: EnvelopeType.DOCUMENT,
+        shreddedAt: null,
         status: {
           not: DocumentStatus.DRAFT,
         },
       },
     },
     select: {
-      id: true,
-      email: true,
-      name: true,
-      envelopeId: true,
       signingStatus: true,
       expiresAt: true,
       authOptions: true,
-      accessPinHash: true,
-      requireIdv: true,
-      idvStatus: true,
       envelope: {
         select: {
           internalVersion: true,
@@ -392,22 +403,6 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
           status: true,
           deletedAt: true,
           authOptions: true,
-          accessPinHash: true,
-          requireIdv: true,
-          accessPolicyJson: true,
-          team: {
-            select: {
-              organisation: {
-                select: {
-                  organisationGlobalSettings: {
-                    select: {
-                      accessPolicyJson: true,
-                    },
-                  },
-                },
-              },
-            },
-          },
         },
       },
     },
@@ -417,71 +412,9 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
     throw new Response('Not Found', { status: 404 });
   }
 
-  try {
-    const { requestMetadata } = getOptionalLoaderContext();
-
-    await assertEnvelopeAccessPolicy({
-      envelopeId: foundRecipient.envelopeId,
-      orgAccessPolicy: foundRecipient.envelope.team.organisation.organisationGlobalSettings.accessPolicyJson,
-      envelopeAccessPolicy: foundRecipient.envelope.accessPolicyJson,
-      getHeader: (headerName) => loaderArgs.request.headers.get(headerName),
-      remoteAddress: requestMetadata?.ipAddress ?? null,
-      recipient: {
-        id: foundRecipient.id,
-        email: foundRecipient.email,
-        name: foundRecipient.name,
-      },
-    });
-  } catch {
-    throw new Response('Access denied by network or geographic access policy.', {
-      status: 403,
-      headers: {
-        'Cache-Control': 'private, no-store',
-      },
-    });
-  }
-
   if (foundRecipient.signingStatus === SigningStatus.SKIPPED_BY_CONDITION) {
     throw new Response('This recipient was skipped because the routing condition was not met.', {
       status: 403,
-    });
-  }
-
-  const effectivePinHash = resolveEffectiveAccessPinHash({
-    envelopeAccessPinHash: foundRecipient.envelope.accessPinHash,
-    recipientAccessPinHash: foundRecipient.accessPinHash,
-  });
-
-  if (effectivePinHash) {
-    const hasVerifiedPin = verifyRecipientPinSessionCookie({
-      cookieHeader: loaderArgs.request.headers.get('cookie'),
-      envelopeId: foundRecipient.envelopeId,
-      recipientId: foundRecipient.id,
-      pinHash: effectivePinHash,
-    });
-
-    if (!hasVerifiedPin) {
-      throw new Response('Document access PIN verification is required.', {
-        status: 403,
-        headers: {
-          'Cache-Control': 'private, no-store',
-        },
-      });
-    }
-  }
-
-  if (
-    !isRecipientIdvSatisfied({
-      envelopeRequireIdv: foundRecipient.envelope.requireIdv,
-      recipientRequireIdv: foundRecipient.requireIdv,
-      idvStatus: foundRecipient.idvStatus,
-    })
-  ) {
-    throw new Response('Identity verification is required before viewing this document.', {
-      status: 403,
-      headers: {
-        'Cache-Control': 'private, no-store',
-      },
     });
   }
 
@@ -570,20 +503,42 @@ export default function SigningPage() {
   const data = useSuperLoaderData<typeof loader>();
   const cspNonce = useCspNonce();
 
-  const recipientLanguage = !data.isSenderDisabled
-    ? data.version === 2
-      ? data.payload.isDocumentAccessValid
-        ? data.payload.envelopeForSigning.envelope.documentMeta?.language
-        : undefined
-      : data.payload.isDocumentAccessValid
-        ? data.payload.document.documentMeta?.language
-        : undefined
-    : undefined;
+  const recipientLanguage =
+    !data.isSenderDisabled && !('accessChallenge' in data)
+      ? data.version === 2
+        ? data.payload.isDocumentAccessValid
+          ? data.payload.envelopeForSigning.envelope.documentMeta?.language
+          : undefined
+        : data.payload.isDocumentAccessValid
+          ? data.payload.document.documentMeta?.language
+          : undefined
+      : undefined;
 
   useActivateRecipientLocale(recipientLanguage);
 
   if (data.isSenderDisabled) {
     return <DocumentSigningSenderDisabledPage />;
+  }
+
+  if ('accessChallenge' in data) {
+    if (data.accessChallenge.status === 'PIN_REQUIRED') {
+      return (
+        <DocumentSigningPinIdvGate
+          mode="PIN"
+          token={data.accessChallenge.token}
+          email={data.accessChallenge.recipientEmail}
+        />
+      );
+    }
+
+    return (
+      <DocumentSigningPinIdvGate
+        mode="IDV"
+        token={data.accessChallenge.token}
+        email={data.accessChallenge.recipientEmail}
+        idvStatus={data.accessChallenge.idvStatus}
+      />
+    );
   }
 
   return (

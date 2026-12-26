@@ -16,10 +16,23 @@ describe('step-up authentication assertion gate (F021 / #21)', () => {
     }
   });
 
-  it('fails closed with 403 when counsel clearance env flag is not enabled', async () => {
+  it('fails closed with 403 on both receipt issuance and verification when counsel clearance env flag is not enabled', async () => {
     delete process.env.NEXT_PRIVATE_STEP_UP_AUTH_COUNSEL_CLEARED;
 
     const now = 1_766_800_000;
+
+    await expect(
+      issueStepUpAssertionReceipt({
+        email: 'signer@example.com',
+        envelopeId: 'env_1',
+        recipientId: 10,
+        method: 'WEBAUTHN_PASSKEY',
+        authTimeSeconds: now - 10,
+        signingKey: RECEIPT_KEY,
+      }),
+    ).rejects.toMatchObject({ statusCode: 403 });
+
+    process.env.NEXT_PRIVATE_STEP_UP_AUTH_COUNSEL_CLEARED = 'true';
     const receipt = await issueStepUpAssertionReceipt({
       email: 'signer@example.com',
       envelopeId: 'env_1',
@@ -28,6 +41,7 @@ describe('step-up authentication assertion gate (F021 / #21)', () => {
       authTimeSeconds: now - 10,
       signingKey: RECEIPT_KEY,
     });
+    delete process.env.NEXT_PRIVATE_STEP_UP_AUTH_COUNSEL_CLEARED;
 
     await expect(
       verifyStepUpAssertion({
@@ -41,15 +55,15 @@ describe('step-up authentication assertion gate (F021 / #21)', () => {
     ).rejects.toMatchObject({ statusCode: 403 });
   });
 
-  it('rejects stale OIDC assertion (> 300s old) with 401 Step-up authentication expired', async () => {
+  it('rejects stale OIDC assertion (> 300s old), missing exp, unverified email, and empty expectedEmail with 401', async () => {
     process.env.NEXT_PRIVATE_STEP_UP_AUTH_COUNSEL_CLEARED = 'true';
 
     const { publicKey, privateKey } = await generateKeyPair('ES256');
     const now = 1_766_800_000;
 
-    // JWT exp is still valid (1h), but auth_time is 301s old -> must fail closed!
     const staleJwt = await new SignJWT({
       email: 'signer@example.com',
+      email_verified: true,
       auth_time: now - (STEP_UP_MAX_AGE_SECONDS + 1),
     })
       .setProtectedHeader({ alg: 'ES256' })
@@ -74,6 +88,57 @@ describe('step-up authentication assertion gate (F021 / #21)', () => {
       statusCode: 401,
       message: 'Step-up authentication expired',
     });
+
+    // Unverified email claim must be rejected even if fresh.
+    const unverifiedEmailJwt = await new SignJWT({
+      email: 'signer@example.com',
+      email_verified: false,
+      auth_time: now - 10,
+    })
+      .setProtectedHeader({ alg: 'ES256' })
+      .setIssuer('https://idp.example.com')
+      .setAudience('documenso-signing')
+      .setIssuedAt(now - 10)
+      .setExpirationTime(now + 600)
+      .sign(privateKey);
+
+    await expect(
+      verifyStepUpAssertion({
+        assertionInput: { method: 'OIDC_JWT', assertion: unverifiedEmailJwt },
+        expectedEmail: 'signer@example.com',
+        expectedEnvelopeId: 'env_1',
+        expectedRecipientId: 10,
+        nowSeconds: now,
+        oidcVerificationKey: publicKey,
+        expectedIssuer: 'https://idp.example.com',
+        expectedAudience: 'documenso-signing',
+      }),
+    ).rejects.toMatchObject({ statusCode: 401 });
+
+    // Missing exp claim must fail closed.
+    const noExpJwt = await new SignJWT({
+      email: 'signer@example.com',
+      email_verified: true,
+      auth_time: now - 10,
+    })
+      .setProtectedHeader({ alg: 'ES256' })
+      .setIssuer('https://idp.example.com')
+      .setAudience('documenso-signing')
+      .setIssuedAt(now - 10)
+      .sign(privateKey);
+
+    await expect(
+      verifyStepUpAssertion({
+        assertionInput: { method: 'OIDC_JWT', assertion: noExpJwt },
+        expectedEmail: 'signer@example.com',
+        expectedEnvelopeId: 'env_1',
+        expectedRecipientId: 10,
+        nowSeconds: now,
+        oidcVerificationKey: publicKey,
+        expectedIssuer: 'https://idp.example.com',
+        expectedAudience: 'documenso-signing',
+      }),
+    ).rejects.toMatchObject({ statusCode: 401 });
   });
 
   it('accepts fresh <= 300s OIDC & Passkey assertions, returns SHA-256 assertionHash, and blocks identity mismatch', async () => {
@@ -84,9 +149,12 @@ describe('step-up authentication assertion gate (F021 / #21)', () => {
 
     const freshJwt = await new SignJWT({
       email: 'Signer@Example.com',
+      email_verified: true,
       auth_time: now - 45,
     })
       .setProtectedHeader({ alg: 'ES256' })
+      .setIssuer('https://idp.example.com')
+      .setAudience('documenso-signing')
       .setIssuedAt(now - 45)
       .setExpirationTime(now + 600)
       .sign(privateKey);
@@ -98,6 +166,8 @@ describe('step-up authentication assertion gate (F021 / #21)', () => {
       expectedRecipientId: 10,
       nowSeconds: now,
       oidcVerificationKey: publicKey,
+      expectedIssuer: 'https://idp.example.com',
+      expectedAudience: 'documenso-signing',
     });
 
     expect(verified.stepUpMethod).toBe('OIDC_JWT');
@@ -113,6 +183,22 @@ describe('step-up authentication assertion gate (F021 / #21)', () => {
         expectedRecipientId: 11,
         nowSeconds: now,
         oidcVerificationKey: publicKey,
+        expectedIssuer: 'https://idp.example.com',
+        expectedAudience: 'documenso-signing',
+      }),
+    ).rejects.toMatchObject({ statusCode: 401 });
+
+    // Empty expectedEmail must fail closed.
+    await expect(
+      verifyStepUpAssertion({
+        assertionInput: { method: 'OIDC_JWT', assertion: freshJwt },
+        expectedEmail: '   ',
+        expectedEnvelopeId: 'env_1',
+        expectedRecipientId: 10,
+        nowSeconds: now,
+        oidcVerificationKey: publicKey,
+        expectedIssuer: 'https://idp.example.com',
+        expectedAudience: 'documenso-signing',
       }),
     ).rejects.toMatchObject({ statusCode: 401 });
 

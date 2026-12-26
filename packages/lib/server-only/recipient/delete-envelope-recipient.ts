@@ -11,6 +11,7 @@ import { canRecipientBeModified, isRecipientEmailValidForSending } from '../../u
 import { buildTeamWhereQuery } from '../../utils/teams';
 import { assertEnvelopeMutable } from '../envelope/assert-envelope-mutable';
 import { getEnvelopeWhereInput } from '../envelope/get-envelope-by-id';
+import { assertEnvelopeNotUnderLegalHold } from '../envelope/legal-hold';
 import { lockEnvelope } from '../envelope/lock-envelope';
 
 export interface DeleteEnvelopeRecipientOptions {
@@ -104,8 +105,15 @@ export const deleteEnvelopeRecipient = async ({
     teamId,
   });
 
-  const deletedRecipient = await prisma.$transaction(async (tx) => {
-    await lockEnvelope(tx, envelope.id);
+  const deleteOutcome = await prisma.$transaction(async (tx) => {
+    const lockedRow = await lockEnvelope(tx, envelope.id);
+
+    if (lockedRow.legalHold) {
+      return {
+        legalHoldBlocked: true as const,
+        legalHoldReason: lockedRow.legalHoldReason,
+      };
+    }
 
     const lockedEnvelope = await tx.envelope.findFirstOrThrow({
       where: {
@@ -161,13 +169,37 @@ export const deleteEnvelopeRecipient = async ({
       });
     }
 
-    return await tx.recipient.delete({
+    const deleted = await tx.recipient.delete({
       where: {
         id: recipientId,
         envelope: envelopeWhereInput,
       },
     });
+
+    return {
+      legalHoldBlocked: false as const,
+      deletedRecipient: deleted,
+    };
   });
+
+  if (deleteOutcome.legalHoldBlocked) {
+    await assertEnvelopeNotUnderLegalHold({
+      envelope: {
+        id: envelope.id,
+        legalHold: true,
+        legalHoldReason: deleteOutcome.legalHoldReason,
+      },
+      attemptedAction: 'RECIPIENT_DELETE',
+      metadata: requestMetadata,
+    });
+
+    throw new AppError(AppErrorCode.ENVELOPE_LEGAL_HOLD_ACTIVE, {
+      message: 'Envelope is under legal hold',
+      statusCode: 409,
+    });
+  }
+
+  const deletedRecipient = deleteOutcome.deletedRecipient;
 
   const isRecipientRemovedEmailEnabled = extractDerivedDocumentEmailSettings(envelope.documentMeta).recipientRemoved;
 

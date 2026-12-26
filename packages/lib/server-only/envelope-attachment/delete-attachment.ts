@@ -3,6 +3,8 @@ import { prisma } from '@documenso/prisma';
 import { DocumentStatus } from '@prisma/client';
 
 import { getEnvelopeWhereInput } from '../envelope/get-envelope-by-id';
+import { assertEnvelopeNotUnderLegalHold } from '../envelope/legal-hold';
+import { lockEnvelope } from '../envelope/lock-envelope';
 
 export type DeleteAttachmentOptions = {
   id: string;
@@ -53,9 +55,36 @@ export const deleteAttachment = async ({ id, userId, teamId }: DeleteAttachmentO
     });
   }
 
-  await prisma.envelopeAttachment.delete({
-    where: {
-      id,
-    },
+  const deleteOutcome = await prisma.$transaction(async (tx) => {
+    const lockedEnvelope = await lockEnvelope(tx, envelope.id);
+
+    if (lockedEnvelope.legalHold) {
+      return {
+        legalHoldBlocked: true as const,
+        legalHoldReason: lockedEnvelope.legalHoldReason,
+      };
+    }
+
+    await tx.envelopeAttachment.delete({
+      where: {
+        id,
+      },
+    });
+
+    return {
+      legalHoldBlocked: false as const,
+    };
   });
+
+  if (deleteOutcome.legalHoldBlocked) {
+    await assertEnvelopeNotUnderLegalHold({
+      envelope: {
+        id: envelope.id,
+        legalHold: true,
+        legalHoldReason: deleteOutcome.legalHoldReason,
+      },
+      attemptedAction: 'ATTACHMENT_DELETE',
+      actorUser: { id: userId },
+    });
+  }
 };

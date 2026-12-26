@@ -2,6 +2,7 @@ import { ZDocumentAccessAuthTypesSchema, ZDocumentActionAuthTypesSchema } from '
 import { ZDocumentMetaUpdateSchema } from '@documenso/lib/types/document-meta';
 import { ZEnvelopeLiteSchema } from '@documenso/lib/types/envelope';
 import { ZEnvelopeManifestSha256Schema, ZEnvelopeMetadataSchema } from '@documenso/lib/types/envelope-metadata';
+import { ZEnvelopeAccessPolicySchema } from '@documenso/lib/utils/access-policy';
 import { TemplateType, ValidationFailMode } from '@prisma/client';
 import { z } from 'zod';
 
@@ -41,6 +42,11 @@ export const ZUpdateEnvelopeRequestSchema = z.object({
       supersededByEnvelopeId: z.string().min(1).nullish(),
       validationWebhookId: z.string().min(1).nullish(),
       validationFailMode: z.nativeEnum(ValidationFailMode).optional(),
+      requireFreshStepUp: z.boolean().optional(),
+      accessPin: z.string().min(4).max(64).nullish(),
+      requireIdv: z.boolean().optional(),
+      accessPolicyJson: ZEnvelopeAccessPolicySchema.nullish(),
+      retentionExpiresAt: z.string().datetime().nullish(),
     })
     .describe('The envelope properties to update.')
     .optional(),

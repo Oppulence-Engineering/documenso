@@ -16,6 +16,14 @@ const ARGON2ID_DK_LEN = 32;
 const ARGON2ID_SALT_BYTES = 16;
 
 const MAX_PIN_SESSION_TTL_SECONDS = 2 * 60 * 60; // 2 hours
+const MAX_PIN_SESSION_GRANTS = 10;
+
+type PinSessionGrant = {
+  eid: string;
+  rid: number;
+  fp: string;
+  exp: number;
+};
 
 /**
  * Hashes a shared document/recipient access-code PIN using RFC 9106 Argon2id.
@@ -57,7 +65,6 @@ export const verifyAccessPin = (candidatePin: string, storedPhcHash: string): bo
 
   const parts = storedPhcHash.split('$');
 
-  // ['', 'argon2id', 'v=19', 'm=...,t=...,p=...', saltB64, hashB64]
   if (parts.length !== 6) {
     return false;
   }
@@ -110,8 +117,15 @@ export const resolveEffectiveAccessPinHash = ({
   return recipientAccessPinHash || envelopeAccessPinHash || null;
 };
 
-const derivePinCookieKey = (): Buffer => {
-  const master = env('NEXT_PRIVATE_ENCRYPTION_KEY') || env('NEXTAUTH_SECRET') || 'documenso-dev-pin-cookie-key';
+const derivePinCookieKey = (overrideSecret?: string): Buffer => {
+  const master = overrideSecret ?? (env('NEXT_PRIVATE_ENCRYPTION_KEY') || env('NEXTAUTH_SECRET'));
+
+  if (!master) {
+    throw new AppError(AppErrorCode.UNKNOWN_ERROR, {
+      message: 'Server signing secret is not configured for recipient PIN sessions',
+      statusCode: 500,
+    });
+  }
 
   return Buffer.from(
     hkdfSync(
@@ -128,32 +142,8 @@ const computePinHashFingerprint = (pinHash: string): string => {
   return createHash('sha256').update(pinHash, 'utf8').digest('hex').slice(0, 16);
 };
 
-const signPinSessionPayload = (payloadB64: string): string => {
-  return createHmac('sha256', derivePinCookieKey()).update(payloadB64, 'utf8').digest('base64url');
-};
-
-export const createRecipientPinSessionCookieValue = ({
-  envelopeId,
-  recipientId,
-  pinHash,
-  nowSeconds = Math.floor(Date.now() / 1000),
-}: {
-  envelopeId: string;
-  recipientId: number;
-  pinHash: string;
-  nowSeconds?: number;
-}): string => {
-  const payload = {
-    eid: envelopeId,
-    rid: recipientId,
-    fp: computePinHashFingerprint(pinHash),
-    exp: nowSeconds + MAX_PIN_SESSION_TTL_SECONDS,
-  };
-
-  const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
-  const sig = signPinSessionPayload(payloadB64);
-
-  return `${payloadB64}.${sig}`;
+const signPinSessionPayload = (payloadB64: string, overrideSecret?: string): string => {
+  return createHmac('sha256', derivePinCookieKey(overrideSecret)).update(payloadB64, 'utf8').digest('base64url');
 };
 
 const extractCookie = (cookieHeader: string | null | undefined, name: string): string | null => {
@@ -178,64 +168,126 @@ const extractCookie = (cookieHeader: string | null | undefined, name: string): s
   return null;
 };
 
+const parseVerifiedPinGrants = ({
+  cookieHeader,
+  nowSeconds,
+  overrideSecret,
+}: {
+  cookieHeader: string | null | undefined;
+  nowSeconds: number;
+  overrideSecret?: string;
+}): PinSessionGrant[] => {
+  const raw = extractCookie(cookieHeader, RECIPIENT_PIN_SESSION_COOKIE_NAME);
+
+  if (!raw) {
+    return [];
+  }
+
+  const dotIndex = raw.indexOf('.');
+
+  if (dotIndex <= 0 || dotIndex === raw.length - 1) {
+    return [];
+  }
+
+  const payloadB64 = raw.slice(0, dotIndex);
+  const sig = raw.slice(dotIndex + 1);
+  const expectedSig = signPinSessionPayload(payloadB64, overrideSecret);
+
+  const sigBuf = Buffer.from(sig, 'utf8');
+  const expectedBuf = Buffer.from(expectedSig, 'utf8');
+
+  if (sigBuf.byteLength !== expectedBuf.byteLength || !timingSafeEqual(sigBuf, expectedBuf)) {
+    return [];
+  }
+
+  try {
+    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as
+      | { grants?: unknown }
+      | { eid?: unknown; rid?: unknown; fp?: unknown; exp?: unknown };
+
+    const rawGrants: unknown[] = 'grants' in parsed && Array.isArray(parsed.grants) ? parsed.grants : [parsed];
+
+    return rawGrants.filter(
+      (entry): entry is PinSessionGrant =>
+        typeof entry === 'object' &&
+        entry !== null &&
+        typeof (entry as PinSessionGrant).eid === 'string' &&
+        typeof (entry as PinSessionGrant).rid === 'number' &&
+        typeof (entry as PinSessionGrant).fp === 'string' &&
+        typeof (entry as PinSessionGrant).exp === 'number' &&
+        (entry as PinSessionGrant).exp >= nowSeconds,
+    );
+  } catch {
+    return [];
+  }
+};
+
+export const createRecipientPinSessionCookieValue = ({
+  envelopeId,
+  recipientId,
+  pinHash,
+  existingCookieHeader,
+  nowSeconds = Math.floor(Date.now() / 1000),
+  overrideSecret,
+}: {
+  envelopeId: string;
+  recipientId: number;
+  pinHash: string;
+  existingCookieHeader?: string | null;
+  nowSeconds?: number;
+  overrideSecret?: string;
+}): string => {
+  const existing = parseVerifiedPinGrants({
+    cookieHeader: existingCookieHeader,
+    nowSeconds,
+    overrideSecret,
+  }).filter((grant) => !(grant.eid === envelopeId && grant.rid === recipientId));
+
+  const nextGrant: PinSessionGrant = {
+    eid: envelopeId,
+    rid: recipientId,
+    fp: computePinHashFingerprint(pinHash),
+    exp: nowSeconds + MAX_PIN_SESSION_TTL_SECONDS,
+  };
+
+  const grants = [...existing, nextGrant].slice(-MAX_PIN_SESSION_GRANTS);
+  const payloadB64 = Buffer.from(JSON.stringify({ grants }), 'utf8').toString('base64url');
+  const sig = signPinSessionPayload(payloadB64, overrideSecret);
+
+  return `${payloadB64}.${sig}`;
+};
+
 export const verifyRecipientPinSessionCookie = ({
   cookieHeader,
   envelopeId,
   recipientId,
   pinHash,
   nowSeconds = Math.floor(Date.now() / 1000),
+  overrideSecret,
 }: {
   cookieHeader: string | null | undefined;
   envelopeId: string;
   recipientId: number;
   pinHash: string;
   nowSeconds?: number;
+  overrideSecret?: string;
 }): boolean => {
-  const raw = extractCookie(cookieHeader, RECIPIENT_PIN_SESSION_COOKIE_NAME);
+  const grants = parseVerifiedPinGrants({
+    cookieHeader,
+    nowSeconds,
+    overrideSecret,
+  });
 
-  if (!raw) {
+  if (grants.length === 0) {
     return false;
   }
 
-  const dotIndex = raw.indexOf('.');
+  const expectedFp = computePinHashFingerprint(pinHash);
 
-  if (dotIndex <= 0 || dotIndex === raw.length - 1) {
-    return false;
-  }
-
-  const payloadB64 = raw.slice(0, dotIndex);
-  const sig = raw.slice(dotIndex + 1);
-  const expectedSig = signPinSessionPayload(payloadB64);
-
-  const sigBuf = Buffer.from(sig, 'utf8');
-  const expectedBuf = Buffer.from(expectedSig, 'utf8');
-
-  if (sigBuf.byteLength !== expectedBuf.byteLength || !timingSafeEqual(sigBuf, expectedBuf)) {
-    return false;
-  }
-
-  try {
-    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as {
-      eid?: unknown;
-      rid?: unknown;
-      fp?: unknown;
-      exp?: unknown;
-    };
-
-    if (
-      parsed.eid !== envelopeId ||
-      parsed.rid !== recipientId ||
-      parsed.fp !== computePinHashFingerprint(pinHash) ||
-      typeof parsed.exp !== 'number' ||
-      parsed.exp < nowSeconds
-    ) {
-      return false;
-    }
-
-    return true;
-  } catch {
-    return false;
-  }
+  return grants.some(
+    (grant) =>
+      grant.eid === envelopeId && grant.rid === recipientId && grant.fp === expectedFp && grant.exp >= nowSeconds,
+  );
 };
 
 export const buildRecipientPinSetCookieHeader = (cookieValue: string, { isSecure }: { isSecure: boolean }): string => {
@@ -243,12 +295,14 @@ export const buildRecipientPinSetCookieHeader = (cookieValue: string, { isSecure
     `${RECIPIENT_PIN_SESSION_COOKIE_NAME}=${cookieValue}`,
     'Path=/',
     'HttpOnly',
-    'SameSite=Lax',
     `Max-Age=${MAX_PIN_SESSION_TTL_SECONDS}`,
   ];
 
+  // Cross-site embedded signing iframes require SameSite=None; Secure; Partitioned.
   if (isSecure) {
-    directives.push('Secure');
+    directives.push('SameSite=None', 'Secure', 'Partitioned');
+  } else {
+    directives.push('SameSite=Lax');
   }
 
   return directives.join('; ');

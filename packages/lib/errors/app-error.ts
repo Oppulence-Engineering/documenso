@@ -39,6 +39,7 @@ export enum AppErrorCode {
   ENVELOPE_REJECTED = 'ENVELOPE_REJECTED',
   ENVELOPE_CANCELLED = 'ENVELOPE_CANCELLED',
   ENVELOPE_LEGACY = 'ENVELOPE_LEGACY',
+  ENVELOPE_LEGAL_HOLD_ACTIVE = 'ENVELOPE_LEGAL_HOLD_ACTIVE',
   /**
    * Authoring mutation rejected because the envelope is an AES/QES envelope
    * past DRAFT — the TSP mutation lock fires at distribution to preserve
@@ -133,6 +134,7 @@ export const genericErrorCodeToTrpcErrorCodeMap: Record<string, { code: string; 
   [AppErrorCode.ENVELOPE_REJECTED]: { code: 'BAD_REQUEST', status: 400 },
   [AppErrorCode.ENVELOPE_CANCELLED]: { code: 'BAD_REQUEST', status: 400 },
   [AppErrorCode.ENVELOPE_LEGACY]: { code: 'BAD_REQUEST', status: 400 },
+  [AppErrorCode.ENVELOPE_LEGAL_HOLD_ACTIVE]: { code: 'CONFLICT', status: 409 },
   [AppErrorCode.ENVELOPE_TSP_LOCKED]: { code: 'BAD_REQUEST', status: 400 },
   [AppErrorCode.SENDER_DISABLED]: { code: 'FORBIDDEN', status: 403 },
   [AppErrorCode.MISSING_SIGNATURE_FIELD]: { code: 'BAD_REQUEST', status: 400 },
@@ -330,7 +332,7 @@ export class AppError extends Error {
   }
 
   static toRestAPIError(err: unknown): {
-    status: 400 | 401 | 403 | 404 | 429 | 500 | 501 | 503;
+    status: 400 | 401 | 403 | 404 | 409 | 413 | 422 | 429 | 500 | 501 | 502 | 503;
     body: { message: string };
   } {
     const error = AppError.parseError(err);
@@ -340,6 +342,42 @@ export class AppError extends Error {
         status: 503,
         body: {
           message: 'Service temporarily unavailable',
+        },
+      };
+    }
+
+    if (error.statusCode === 502) {
+      return {
+        status: 502,
+        body: {
+          message: error.message || 'Upstream service error',
+        },
+      };
+    }
+
+    if (error.statusCode === 413) {
+      return {
+        status: 413,
+        body: {
+          message: error.message || 'Payload too large',
+        },
+      };
+    }
+
+    if (error.statusCode === 409) {
+      return {
+        status: 409,
+        body: {
+          message: error.message || 'Conflict',
+        },
+      };
+    }
+
+    if (error.statusCode === 401 && error.code === AppErrorCode.EXPIRED_CODE) {
+      return {
+        status: 401,
+        body: {
+          message: error.message || 'Token expired',
         },
       };
     }
@@ -368,7 +406,8 @@ export class AppError extends Error {
       .with(AppErrorCode.UNAUTHORIZED, AppErrorCode.TWO_FACTOR_AUTH_FAILED, () => 401 as const)
       .with(AppErrorCode.FORBIDDEN, AppErrorCode.SENDER_DISABLED, AppErrorCode.CSC_UNLICENSED, () => 403 as const)
       .with(AppErrorCode.NOT_FOUND, () => 404 as const)
-      .with(AppErrorCode.TOO_MANY_REQUESTS, () => 429 as const)
+      .with(AppErrorCode.ENVELOPE_LEGAL_HOLD_ACTIVE, () => 409 as const)
+      .with(AppErrorCode.TOO_MANY_REQUESTS, AppErrorCode.LIMIT_EXCEEDED, () => 429 as const)
       .with(AppErrorCode.NOT_IMPLEMENTED, () => 501 as const)
       .otherwise(() => 500 as const);
 

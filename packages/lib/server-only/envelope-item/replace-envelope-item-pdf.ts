@@ -7,6 +7,8 @@ import { prisma } from '@documenso/prisma';
 import { type Envelope, type EnvelopeContent, EnvelopeType, type Field, type Recipient } from '@prisma/client';
 
 import { assertEnvelopeMutable } from '../envelope/assert-envelope-mutable';
+import { assertEnvelopeNotUnderLegalHold } from '../envelope/legal-hold';
+import { lockEnvelope } from '../envelope/lock-envelope';
 import { assertContentCanBeChanged } from '../envelope-content/assert-content-can-be-changed';
 import { reconcileEnvelopeFieldGroups } from '../field/reconcile-envelope-field-groups';
 import { convertPlaceholdersToFieldInputs, extractPdfPlaceholders } from '../pdf/auto-place-fields';
@@ -102,13 +104,26 @@ export const UNSAFE_replaceEnvelopeItemPdf = async ({
       tenant: {
         teamId: envelope.teamId,
       },
+      cmekContext: {
+        teamId: envelope.teamId,
+        envelopeId: envelope.id,
+      },
     },
   );
 
   let didFieldsChange = false;
   let didContentsChange = false;
 
-  const updatedEnvelopeItem = await prisma.$transaction(async (tx) => {
+  const replaceOutcome = await prisma.$transaction(async (tx) => {
+    const lockedEnvelope = await lockEnvelope(tx, envelope.id);
+
+    if (lockedEnvelope.legalHold) {
+      return {
+        legalHoldBlocked: true as const,
+        legalHoldReason: lockedEnvelope.legalHoldReason,
+      };
+    }
+
     await assertContentCanBeChanged(envelope, tx);
 
     await assertEnvelopeMutable(envelope, tx);
@@ -244,8 +259,34 @@ export const UNSAFE_replaceEnvelopeItemPdf = async ({
       }),
     });
 
-    return updatedItem;
+    return {
+      legalHoldBlocked: false as const,
+      updatedItem,
+    };
   });
+
+  if (replaceOutcome.legalHoldBlocked) {
+    await prisma.documentData.deleteMany({
+      where: {
+        id: newDocumentData.id,
+      },
+    });
+
+    await assertEnvelopeNotUnderLegalHold({
+      envelope: {
+        id: envelope.id,
+        legalHold: true,
+        legalHoldReason: replaceOutcome.legalHoldReason,
+      },
+      attemptedAction: 'ITEM_REPLACE',
+      actorUser: user,
+      metadata: apiRequestMetadata,
+    });
+
+    throw new Error('Envelope is under legal hold');
+  }
+
+  const updatedEnvelopeItem = replaceOutcome.updatedItem;
 
   // Delete the old DocumentData (now orphaned).
   await prisma.documentData.delete({

@@ -126,7 +126,13 @@ export const run = async ({ payload }: { payload: TArchiveSealedEnvelopeJobDefin
   if (!hasDigestMismatch) {
     for (const item of envelope.envelopeItems) {
       const expectedProofItem = proofItemsById.get(item.id);
-      const fileBytes = await getFileServerSide(item.documentData);
+      const fileBytes = await getFileServerSide({
+        ...item.documentData,
+        cmekContext: {
+          teamId: envelope.teamId,
+          envelopeId: envelope.id,
+        },
+      });
       const bytes = Buffer.from(fileBytes);
 
       if (!expectedProofItem || sha256Hex(bytes) !== expectedProofItem.postSealSha256) {

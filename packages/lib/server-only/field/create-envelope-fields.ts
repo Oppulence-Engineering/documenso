@@ -143,7 +143,13 @@ export const createEnvelopeFields = async ({
       continue;
     }
 
-    const bytes = await getFileServerSide(item.documentData);
+    const bytes = await getFileServerSide({
+      ...item.documentData,
+      cmekContext: {
+        teamId: envelope.teamId,
+        envelopeId: envelope.id,
+      },
+    });
 
     if (needsPdfForPlaceholder) {
       const pdfDoc = await PDF.load(new Uint8Array(bytes));
@@ -442,6 +448,10 @@ export const createEnvelopeFields = async ({
       {
         tenant: {
           teamId: envelope.teamId,
+        },
+        cmekContext: {
+          teamId: envelope.teamId,
+          envelopeId: envelope.id,
         },
       },
     );

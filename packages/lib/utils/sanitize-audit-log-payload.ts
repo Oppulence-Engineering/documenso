@@ -9,6 +9,7 @@ export const DISALLOWED_AUDIT_LOG_KEYS = new Set([
   'otp',
   'pin',
   'password',
+  'passwd',
   'customtext',
   'authorization',
   'bearer',
@@ -18,15 +19,57 @@ export const DISALLOWED_AUDIT_LOG_KEYS = new Set([
   'accesstoken',
   'refreshtoken',
   'privatekey',
+  'apikey',
+  'cookie',
+  'sad',
   'signatureimageasbase64',
   'typedsignature',
 ]);
+
+const SENSITIVE_KEY_WORDS = new Set([
+  'token',
+  'secret',
+  'password',
+  'passwd',
+  'otp',
+  'pin',
+  'cookie',
+  'authorization',
+  'bearer',
+  'sad',
+]);
+
+const isDisallowedAuditKey = (rawKey: string): boolean => {
+  const collapsed = rawKey.toLowerCase().replace(/[_-]/g, '');
+
+  if (DISALLOWED_AUDIT_LOG_KEYS.has(collapsed)) {
+    return true;
+  }
+
+  if (
+    collapsed.endsWith('apikey') ||
+    collapsed.endsWith('privatekey') ||
+    collapsed.endsWith('accesstoken') ||
+    collapsed.endsWith('refreshtoken') ||
+    collapsed.endsWith('customtext')
+  ) {
+    return true;
+  }
+
+  const words = rawKey
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+
+  return words.some((word) => SENSITIVE_KEY_WORDS.has(word));
+};
 
 const INLINE_SECRET_PATTERNS = [
   /Bearer\s+[A-Za-z0-9._~+/=-]{8,}/gi,
   /\bwhsec_[A-Za-z0-9+/=]{8,}\b/g,
   /\bapi_[A-Za-z0-9_-]{12,}\b/g,
-  /\b(?:token|secret|password|apikey|api_key)=[^\s;&]+/gi,
+  /\b(?:token|secret|password|passwd|apikey|api_key)=[^\s;&]+/gi,
 ];
 
 const MAX_USER_AGENT_LENGTH = 512;
@@ -50,8 +93,12 @@ export const sanitizeUserAgent = (userAgent?: string | null): string | null => {
 };
 
 const sanitizeValue = (value: unknown, depth: number): unknown => {
-  if (depth > 8 || value === null || value === undefined) {
+  if (value === null || value === undefined) {
     return value;
+  }
+
+  if (depth > 8) {
+    return AUDIT_LOG_REDACTED_PLACEHOLDER;
   }
 
   if (typeof value === 'string') {
@@ -70,9 +117,7 @@ const sanitizeValue = (value: unknown, depth: number): unknown => {
   const result: Record<string, unknown> = {};
 
   for (const [key, entryValue] of Object.entries(record)) {
-    const normalizedKey = key.toLowerCase();
-
-    if (DISALLOWED_AUDIT_LOG_KEYS.has(normalizedKey)) {
+    if (isDisallowedAuditKey(key)) {
       result[key] = AUDIT_LOG_REDACTED_PLACEHOLDER;
       continue;
     }

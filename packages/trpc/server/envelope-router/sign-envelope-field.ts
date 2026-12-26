@@ -46,6 +46,8 @@ export const signEnvelopeFieldRoute = procedure
       token,
       cookieHeader: ctx.req.headers.get('cookie'),
       userId: user?.id,
+      getHeader: (headerName) => ctx.req.headers.get(headerName),
+      socketRemoteAddress: metadata.requestMetadata.socketRemoteAddress,
     });
 
     const recipient = await prisma.recipient.findFirst({

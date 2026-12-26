@@ -661,6 +661,7 @@ export const recipientRouter = router({
           accessAuthOptions,
           hasVerifiedAccess2FASession,
           cookieHeader: ctx.req.headers.get('cookie'),
+          getHeader: (headerName) => ctx.req.headers.get(headerName),
           nextSigner,
           recipientOverride,
           esignConsent,
@@ -723,6 +724,8 @@ export const recipientRouter = router({
       token,
       cookieHeader: ctx.req.headers.get('cookie'),
       userId: ctx.user?.id,
+      getHeader: (headerName) => ctx.req.headers.get(headerName),
+      socketRemoteAddress: ctx.metadata.requestMetadata.socketRemoteAddress,
     });
 
     return await rejectDocumentWithToken({

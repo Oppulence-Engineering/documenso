@@ -66,8 +66,9 @@ export const isEnvelopeEligibleForRetentionShred = ({
     return false;
   }
 
-  if (retentionExpiresAt !== null && retentionExpiresAt.getTime() <= now.getTime()) {
-    return true;
+  // An explicit per-envelope retention expiry overrides the organisation default in both directions.
+  if (retentionExpiresAt !== null) {
+    return retentionExpiresAt.getTime() <= now.getTime();
   }
 
   if (orgPolicy && orgPolicy.enabled && orgPolicy.retentionDays >= 1) {
@@ -80,8 +81,8 @@ export const isEnvelopeEligibleForRetentionShred = ({
 };
 
 /**
- * Crypto-shreds a non-held envelope: destroys wrapped DEK, scrubs recipient/field/audit PII,
- * removes hot-tier object storage blobs, emits a `SHRED_EXECUTED` tombstone audit event,
+ * Crypto-shreds a non-held envelope: removes hot-tier object storage blobs, destroys wrapped DEK,
+ * scrubs recipient/field/audit PII, emits a `SHRED_EXECUTED` tombstone audit event,
  * and persists a verifiable `ShredCertificate` while keeping redacted aggregate rows intact.
  *
  * Strictly fails closed with 409 Conflict if `Envelope.legalHold === true`.
@@ -97,7 +98,7 @@ export const shredEnvelope = async ({
   executedBy: string;
   requestMetadata?: RequestMetadata;
 }) => {
-  const { certificate, objectKeysToDelete } = await prisma.$transaction(async (tx) => {
+  const outcome = await prisma.$transaction(async (tx) => {
     await lockEnvelope(tx, envelopeId);
 
     const envelope = await tx.envelope.findUnique({
@@ -118,6 +119,7 @@ export const shredEnvelope = async ({
                 id: true,
                 type: true,
                 data: true,
+                initialData: true,
               },
             },
           },
@@ -153,32 +155,67 @@ export const shredEnvelope = async ({
     }
 
     if (envelope.legalHold) {
-      await assertEnvelopeNotUnderLegalHold({
+      return {
+        kind: 'LEGAL_HOLD' as const,
         envelope: {
           id: envelope.id,
           legalHold: envelope.legalHold,
           legalHoldReason: envelope.legalHoldReason,
         },
-        attemptedAction: 'SHRED',
-        requestMetadata,
-      });
+      };
     }
 
     if (envelope.shreddedAt !== null && envelope.shredCertificate) {
       return {
+        kind: 'SHREDDED' as const,
         certificate: envelope.shredCertificate,
-        objectKeysToDelete: [] as string[],
       };
     }
 
     const shreddedAt = new Date();
-    const objectKeys: string[] = [];
+    const objectKeySet = new Set<string>();
 
     for (const item of envelope.envelopeItems) {
-      if (item.documentData.type === DocumentDataType.S3_PATH && item.documentData.data) {
-        objectKeys.push(item.documentData.data);
-      }
+      if (item.documentData.type === DocumentDataType.S3_PATH) {
+        if (item.documentData.data) {
+          objectKeySet.add(item.documentData.data);
+        }
 
+        if (item.documentData.initialData) {
+          objectKeySet.add(item.documentData.initialData);
+        }
+      }
+    }
+
+    for (const attachment of envelope.signerAttachments) {
+      if (attachment.storageType === DocumentDataType.S3_PATH && attachment.storageKey) {
+        objectKeySet.add(attachment.storageKey);
+      }
+    }
+
+    const objectKeys = Array.from(objectKeySet);
+
+    // Delete external object storage blobs before wiping DB keys and issuing the ShredCertificate
+    // so a transient storage failure never emits a false destruction certificate.
+    if (objectKeys.length > 0) {
+      const provider = getStorageProvider();
+      const results = await Promise.allSettled(
+        objectKeys.map(async (key) => {
+          await provider.deleteFile(key);
+        }),
+      );
+
+      const failedDelete = results.find((result) => result.status === 'rejected');
+
+      if (failedDelete && failedDelete.status === 'rejected') {
+        throw new AppError(AppErrorCode.UNKNOWN_ERROR, {
+          message: 'Failed to delete one or more envelope objects from storage during crypto-shredding',
+          statusCode: 503,
+        });
+      }
+    }
+
+    for (const item of envelope.envelopeItems) {
       await tx.documentData.update({
         where: {
           id: item.documentData.id,
@@ -191,10 +228,6 @@ export const shredEnvelope = async ({
     }
 
     for (const attachment of envelope.signerAttachments) {
-      if (attachment.storageType === DocumentDataType.S3_PATH && attachment.storageKey) {
-        objectKeys.push(attachment.storageKey);
-      }
-
       await tx.envelopeSignerAttachment.update({
         where: {
           id: attachment.id,
@@ -233,6 +266,7 @@ export const shredEnvelope = async ({
           accessPinHash: null,
           idvProvider: null,
           idvSessionId: null,
+          nextReminderAt: null,
         },
       });
     }
@@ -339,20 +373,23 @@ export const shredEnvelope = async ({
     });
 
     return {
+      kind: 'SHREDDED' as const,
       certificate: createdCertificate,
-      objectKeysToDelete: objectKeys,
     };
   });
 
-  if (objectKeysToDelete.length > 0) {
-    const provider = getStorageProvider();
+  if (outcome.kind === 'LEGAL_HOLD') {
+    await assertEnvelopeNotUnderLegalHold({
+      envelope: outcome.envelope,
+      attemptedAction: 'SHRED',
+      requestMetadata,
+    });
 
-    await Promise.allSettled(
-      objectKeysToDelete.map(async (key) => {
-        await provider.deleteFile(key);
-      }),
-    );
+    throw new AppError(AppErrorCode.ENVELOPE_LEGAL_HOLD_ACTIVE, {
+      message: 'Envelope is under legal hold and cannot be deleted, cancelled, or shredded',
+      statusCode: 409,
+    });
   }
 
-  return certificate;
+  return outcome.certificate;
 };

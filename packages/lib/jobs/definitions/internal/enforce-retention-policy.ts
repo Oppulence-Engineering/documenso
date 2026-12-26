@@ -10,9 +10,9 @@ export const ENFORCE_RETENTION_POLICY_JOB_DEFINITION = {
     name: ENFORCE_RETENTION_POLICY_JOB_ID,
     cron: '0 2 * * *',
   },
-  handler: async ({ io }) => {
+  handler: async () => {
     const handler = await import('./enforce-retention-policy.handler');
 
-    await handler.run({ io });
+    await handler.run();
   },
 } as const satisfies JobDefinition<typeof ENFORCE_RETENTION_POLICY_JOB_ID>;

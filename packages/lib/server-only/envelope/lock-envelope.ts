@@ -14,6 +14,12 @@ type LockedEnvelope = {
   status: DocumentStatus;
   signatureLevel: string;
   deletedAt: Date | null;
+  legalHold: boolean;
+  legalHoldReason: string | null;
+  shreddedAt: Date | null;
+  accessPinHash: string | null;
+  requireIdv: boolean;
+  requireFreshStepUp: boolean;
 };
 
 /**
@@ -32,7 +38,17 @@ export const lockEnvelope = async (tx: Prisma.TransactionClient, envelopeId: str
   await tx.$executeRaw`SELECT set_config('lock_timeout', ${ENVELOPE_LOCK_TIMEOUT}, true)`;
 
   const rows = await tx.$queryRaw<LockedEnvelope[]>`
-    SELECT "id", "status", "signatureLevel", "deletedAt"
+    SELECT
+      "id",
+      "status",
+      "signatureLevel",
+      "deletedAt",
+      "legalHold",
+      "legalHoldReason",
+      "shreddedAt",
+      "accessPinHash",
+      "requireIdv",
+      "requireFreshStepUp"
     FROM "Envelope"
     WHERE "id" = ${envelopeId}
     FOR NO KEY UPDATE

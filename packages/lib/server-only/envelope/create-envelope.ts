@@ -37,12 +37,16 @@ import type { TSignatureLevel } from '../../types/signature-level';
 import { mapEnvelopeToWebhookDocumentPayload, ZWebhookDocumentSchema } from '../../types/webhook-payload';
 import { getFileServerSide } from '../../universal/upload/get-file.server';
 import { putPdfFileServerSide } from '../../universal/upload/put-file.server';
+import { type EnvelopeAccessPolicy, ZEnvelopeAccessPolicySchema } from '../../utils/access-policy';
 import { extractDerivedDocumentMeta } from '../../utils/document';
 import { createDocumentAuthOptions, createRecipientAuthOptions } from '../../utils/document-auth';
 import { assertEnvelopeContentSaveWithinLimits } from '../../utils/envelope-content';
 import { assertFieldGroupAllowedForType, assertFieldGroupsValid } from '../../utils/field-groups';
 import type { TRecipientRoutingCondition } from '../../utils/routing-condition';
 import { buildTeamWhereQuery } from '../../utils/teams';
+import { hashAccessPin } from '../auth/access-pin';
+import { assertStepUpAuthCounselCleared } from '../auth/step-up-assertion';
+import { encryptExistingEnvelopeDocumentDataIfCmekEnabled } from '../crypto/encrypt-existing-envelope-data';
 import { incrementDocumentId, incrementTemplateId } from '../envelope/increment-id';
 import { assertOrganisationRatesAndLimits } from '../rate-limit/assert-organisation-rates-and-limits';
 import { assignOmittedRecipientSigningOrders } from '../recipient/assign-omitted-recipient-signing-orders';
@@ -73,6 +77,8 @@ type CreateEnvelopeRecipientOptions = {
   accessAuth?: TRecipientAccessAuthTypes[];
   actionAuth?: TRecipientActionAuthTypes[];
   routingConditionJson?: TRecipientRoutingCondition | null;
+  accessPin?: string | null;
+  requireIdv?: boolean;
   fields?: CreateEnvelopeRecipientFieldOptions[];
 };
 
@@ -125,6 +131,11 @@ export type CreateEnvelopeOptions = {
     supersededByEnvelopeId?: string | null;
     validationWebhookId?: string | null;
     validationFailMode?: ValidationFailMode;
+    requireFreshStepUp?: boolean;
+    accessPin?: string | null;
+    requireIdv?: boolean;
+    accessPolicyJson?: EnvelopeAccessPolicy | null;
+    retentionExpiresAt?: Date | null;
   };
   attachments?: Array<{
     label: string;
@@ -180,7 +191,22 @@ export const createEnvelope = async ({
     supersededByEnvelopeId,
     validationWebhookId,
     validationFailMode,
+    requireFreshStepUp,
+    accessPin,
+    requireIdv,
+    accessPolicyJson,
+    retentionExpiresAt,
   } = data;
+
+  if (requireFreshStepUp) {
+    assertStepUpAuthCounselCleared();
+  }
+
+  const validatedAccessPolicy =
+    accessPolicyJson !== undefined && accessPolicyJson !== null
+      ? ZEnvelopeAccessPolicySchema.parse(accessPolicyJson)
+      : undefined;
+  const envelopeAccessPinHash = accessPin ? hashAccessPin(accessPin) : undefined;
 
   const validatedMetadata = assertValidEnvelopeMetadata(rawMetadata);
 
@@ -518,6 +544,11 @@ export const createEnvelope = async ({
         supersededByEnvelopeId: supersededByEnvelopeId ?? undefined,
         validationWebhookId: validationWebhookId ?? undefined,
         validationFailMode: validationFailMode ?? undefined,
+        requireFreshStepUp: requireFreshStepUp ?? false,
+        accessPinHash: envelopeAccessPinHash,
+        requireIdv: requireIdv ?? false,
+        accessPolicyJson: validatedAccessPolicy,
+        retentionExpiresAt: retentionExpiresAt ?? undefined,
         source: type === EnvelopeType.DOCUMENT ? DocumentSource.DOCUMENT : DocumentSource.TEMPLATE,
         documentMetaId: documentMeta.id,
 
@@ -586,6 +617,8 @@ export const createEnvelope = async ({
             signingStatus: recipient.role === RecipientRole.CC ? SigningStatus.SIGNED : SigningStatus.NOT_SIGNED,
             authOptions: recipientAuthOptions,
             routingConditionJson: recipient.routingConditionJson ?? undefined,
+            accessPinHash: recipient.accessPin ? hashAccessPin(recipient.accessPin) : undefined,
+            requireIdv: recipient.requireIdv ?? false,
             fields: {
               createMany: {
                 data: recipientFieldsToCreate,
@@ -840,6 +873,12 @@ export const createEnvelope = async ({
     }
 
     return createdEnvelope;
+  });
+
+  await encryptExistingEnvelopeDocumentDataIfCmekEnabled({
+    organisationId: team.organisationId,
+    teamId,
+    envelopeId: createdEnvelope.id,
   });
 
   // Trigger webhook outside the transaction to avoid holding the connection

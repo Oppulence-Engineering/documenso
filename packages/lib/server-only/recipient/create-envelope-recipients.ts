@@ -11,6 +11,7 @@ import { AppError, AppErrorCode } from '../../errors/app-error';
 import type { EnvelopeIdOptions } from '../../utils/envelope';
 import { mapRecipientToLegacyRecipient } from '../../utils/recipients';
 import type { TRecipientRoutingCondition } from '../../utils/routing-condition';
+import { hashAccessPin } from '../auth/access-pin';
 import { assertEnvelopeMutable } from '../envelope/assert-envelope-mutable';
 import { getEnvelopeWhereInput } from '../envelope/get-envelope-by-id';
 import { lockEnvelope } from '../envelope/lock-envelope';
@@ -30,6 +31,8 @@ export interface CreateEnvelopeRecipientsOptions {
     accessAuth?: TRecipientAccessAuthTypes[];
     actionAuth?: TRecipientActionAuthTypes[];
     routingConditionJson?: TRecipientRoutingCondition | null;
+    accessPin?: string | null;
+    requireIdv?: boolean;
   }[];
   requestMetadata?: ApiRequestMetadata;
 }
@@ -140,6 +143,8 @@ export const createEnvelopeRecipients = async ({
             signingStatus: recipient.role === RecipientRole.CC ? SigningStatus.SIGNED : SigningStatus.NOT_SIGNED,
             authOptions,
             routingConditionJson: recipient.routingConditionJson ?? undefined,
+            accessPinHash: recipient.accessPin ? hashAccessPin(recipient.accessPin) : undefined,
+            requireIdv: recipient.requireIdv ?? false,
           },
         });
 

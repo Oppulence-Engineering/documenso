@@ -1,14 +1,13 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
+import { prisma, registerAuditLogWriteListener } from '@documenso/prisma';
 import { UserSecurityAuditLogType } from '@prisma/client';
 import { z } from 'zod';
 
 import { jobs } from '../../jobs/client';
 import { DOCUMENT_AUDIT_LOG_TYPE, type TDocumentAuditLogType } from '../../types/document-audit-logs';
-import {
-  DISALLOWED_AUDIT_LOG_KEYS,
-  sanitizeAuditLogPayload,
-  sanitizeAuditString,
-} from '../../utils/sanitize-audit-log-payload';
+import { WEBHOOK_V2_EVENT_TYPE, WEBHOOK_VERSION } from '../../types/webhook-v2';
+import { sanitizeAuditLogPayload } from '../../utils/sanitize-audit-log-payload';
+import { hashActorIdentifier, redactSiemPii } from './export-audit-logs';
 
 export const ZSiemEventCategorySchema = z.enum(['auth', 'signing', 'admin', 'security']);
 export type SiemEventCategory = z.infer<typeof ZSiemEventCategorySchema>;
@@ -119,45 +118,6 @@ export const USER_SECURITY_AUDIT_LOG_SIEM_CATEGORY_MAP: Record<UserSecurityAudit
   [UserSecurityAuditLogType.SIGN_IN_PASSKEY_FAIL]: 'security',
 };
 
-const redactMetadataDeep = (value: unknown, depth = 0): unknown => {
-  if (depth > 8 || value === null || value === undefined) {
-    return value;
-  }
-
-  if (typeof value === 'string') {
-    return sanitizeAuditString(value);
-  }
-
-  if (Array.isArray(value)) {
-    return value.map((item) => redactMetadataDeep(item, depth + 1));
-  }
-
-  if (typeof value !== 'object' || value instanceof Date) {
-    return value;
-  }
-
-  const out: Record<string, unknown> = {};
-
-  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-    if (DISALLOWED_AUDIT_LOG_KEYS.has(key.toLowerCase())) {
-      out[key] = '[redacted]';
-      continue;
-    }
-
-    out[key] = redactMetadataDeep(entry, depth + 1);
-  }
-
-  return out;
-};
-
-const hashSiemActor = (actor: string | number | null | undefined): string | null => {
-  if (actor === null || actor === undefined || actor === '') {
-    return null;
-  }
-
-  return createHash('sha256').update(String(actor).trim().toLowerCase(), 'utf8').digest('hex').slice(0, 32);
-};
-
 export const matchesSiemCategoryFilter = (
   category: SiemEventCategory,
   subscribedCategories: readonly string[] | null | undefined,
@@ -190,7 +150,8 @@ export const buildDocumentSiemAuditEvent = ({
   occurredAt?: Date;
   rawMetadata?: Record<string, unknown>;
 }): SiemAuditEventPayload => {
-  const sanitized = sanitizeAuditLogPayload(eventType, redactMetadataDeep(rawMetadata) as Record<string, unknown>);
+  const sanitized = sanitizeAuditLogPayload(eventType, rawMetadata);
+  const piiRedacted = redactSiemPii(sanitized);
 
   return {
     schemaVersion: '1.0',
@@ -201,10 +162,10 @@ export const buildDocumentSiemAuditEvent = ({
     category: DOCUMENT_AUDIT_LOG_SIEM_CATEGORY_MAP[eventType],
     eventType,
     actorType,
-    actorIdHash: hashSiemActor(actorIdentifier),
+    actorIdHash: hashActorIdentifier(actorIdentifier),
     occurredAt: occurredAt.toISOString(),
     sanitizedMetadata:
-      typeof sanitized === 'object' && sanitized !== null ? (sanitized as Record<string, unknown>) : {},
+      typeof piiRedacted === 'object' && piiRedacted !== null ? (piiRedacted as Record<string, unknown>) : {},
   };
 };
 
@@ -223,6 +184,9 @@ export const buildUserSecuritySiemAuditEvent = ({
   occurredAt?: Date;
   rawMetadata?: Record<string, unknown>;
 }): SiemAuditEventPayload => {
+  const sanitized = sanitizeAuditLogPayload(DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_META_UPDATED, rawMetadata);
+  const piiRedacted = redactSiemPii(sanitized);
+
   return {
     schemaVersion: '1.0',
     eventId,
@@ -232,9 +196,10 @@ export const buildUserSecuritySiemAuditEvent = ({
     category: USER_SECURITY_AUDIT_LOG_SIEM_CATEGORY_MAP[eventType],
     eventType,
     actorType: 'USER',
-    actorIdHash: hashSiemActor(userId),
+    actorIdHash: hashActorIdentifier(`user:${userId}`),
     occurredAt: occurredAt.toISOString(),
-    sanitizedMetadata: (redactMetadataDeep(rawMetadata) as Record<string, unknown>) ?? {},
+    sanitizedMetadata:
+      typeof piiRedacted === 'object' && piiRedacted !== null ? (piiRedacted as Record<string, unknown>) : {},
   };
 };
 
@@ -253,4 +218,173 @@ export const dispatchSiemAuditEventNonBlocking = (event: SiemAuditEventPayload):
     .catch((err) => {
       console.error('[SIEM]: Non-blocking SIEM dispatch enqueue failed', err);
     });
+};
+
+let isSiemBridgeRegistered = false;
+
+const hasEnabledSiemSubscriber = async (organisationId: string | null): Promise<boolean> => {
+  const count = await prisma.webhook.count({
+    where: {
+      enabled: true,
+      version: WEBHOOK_VERSION.V2,
+      events: {
+        has: WEBHOOK_V2_EVENT_TYPE.SIEM_AUDIT_EVENT,
+      },
+      OR: [
+        ...(organisationId
+          ? [
+              {
+                organisationId,
+              },
+            ]
+          : []),
+        {
+          organisationId: null,
+          teamId: null,
+        },
+      ],
+    },
+  });
+
+  return count > 0;
+};
+
+/**
+ * Registers an idempotent non-blocking bridge that streams every committed
+ * `DocumentAuditLog` and `UserSecurityAuditLog` row onto the dedicated SIEM queue.
+ */
+export const registerSiemAuditLogBridge = (): void => {
+  if (isSiemBridgeRegistered) {
+    return;
+  }
+
+  isSiemBridgeRegistered = true;
+
+  registerAuditLogWriteListener((writeEvent) => {
+    void (async () => {
+      if (writeEvent.source === 'DOCUMENT_AUDIT_LOG') {
+        for (const row of writeEvent.rows) {
+          const eventType = row.type as TDocumentAuditLogType | undefined;
+
+          if (!eventType || !(eventType in DOCUMENT_AUDIT_LOG_SIEM_CATEGORY_MAP)) {
+            continue;
+          }
+
+          const envelopeId = typeof row.envelopeId === 'string' ? row.envelopeId : null;
+          let organisationId: string | null = null;
+          let teamId: number | null = null;
+
+          if (envelopeId) {
+            const envelope = await prisma.envelope.findUnique({
+              where: {
+                id: envelopeId,
+              },
+              select: {
+                teamId: true,
+                team: {
+                  select: {
+                    organisationId: true,
+                  },
+                },
+              },
+            });
+
+            if (!envelope) {
+              continue;
+            }
+
+            teamId = envelope.teamId;
+            organisationId = envelope.team.organisationId;
+          }
+
+          if (!(await hasEnabledSiemSubscriber(organisationId))) {
+            continue;
+          }
+
+          const rowId = typeof row.id === 'string' ? row.id : undefined;
+
+          if (rowId) {
+            const committed = await prisma.documentAuditLog.findUnique({
+              where: {
+                id: rowId,
+              },
+              select: {
+                id: true,
+              },
+            });
+
+            if (!committed) {
+              continue;
+            }
+          }
+
+          const userId = typeof row.userId === 'number' ? row.userId : null;
+          const email = typeof row.email === 'string' ? row.email : null;
+          const actorType: 'USER' | 'RECIPIENT' | 'SYSTEM' = userId !== null ? 'USER' : email ? 'RECIPIENT' : 'SYSTEM';
+          const actorIdentifier =
+            userId !== null ? `user:${userId}` : email ? `email:${email.trim().toLowerCase()}` : null;
+
+          const event = buildDocumentSiemAuditEvent({
+            eventId: rowId ? `dal_${rowId}` : undefined,
+            organisationId,
+            teamId,
+            envelopeId,
+            eventType,
+            actorType,
+            actorIdentifier,
+            occurredAt: row.createdAt instanceof Date ? row.createdAt : new Date(),
+            rawMetadata: typeof row.data === 'object' && row.data !== null ? (row.data as Record<string, unknown>) : {},
+          });
+
+          dispatchSiemAuditEventNonBlocking(event);
+        }
+
+        return;
+      }
+
+      if (writeEvent.source === 'USER_SECURITY_AUDIT_LOG') {
+        for (const row of writeEvent.rows) {
+          const eventType = row.type as UserSecurityAuditLogType | undefined;
+          const userId = typeof row.userId === 'number' ? row.userId : null;
+
+          if (!eventType || !(eventType in USER_SECURITY_AUDIT_LOG_SIEM_CATEGORY_MAP) || userId === null) {
+            continue;
+          }
+
+          if (!(await hasEnabledSiemSubscriber(null))) {
+            continue;
+          }
+
+          const rowId = typeof row.id === 'number' ? row.id : undefined;
+
+          if (rowId !== undefined) {
+            const committed = await prisma.userSecurityAuditLog.findUnique({
+              where: {
+                id: rowId,
+              },
+              select: {
+                id: true,
+              },
+            });
+
+            if (!committed) {
+              continue;
+            }
+          }
+
+          const event = buildUserSecuritySiemAuditEvent({
+            eventId: rowId !== undefined ? `usal_${rowId}` : undefined,
+            organisationId: null,
+            eventType,
+            userId,
+            occurredAt: row.createdAt instanceof Date ? row.createdAt : new Date(),
+          });
+
+          dispatchSiemAuditEventNonBlocking(event);
+        }
+      }
+    })().catch((err) => {
+      console.error('[SIEM]: Audit log bridge processing error', err);
+    });
+  });
 };

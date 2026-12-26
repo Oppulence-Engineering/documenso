@@ -120,6 +120,8 @@ model UserSecurityAuditLog {
   ipAddress String?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([createdAt, id])
 }
 
 model PasswordResetToken {
@@ -612,6 +614,7 @@ model EnvelopeDek {
   envelopeId       String    @unique
   organisationId   String
   kmsKeyArn        String
+  kmsRegion        String    @default("us-east-1")
   wrappedDekBase64 String
   algorithm        String    @default("AES-256-GCM")
   keyVersion       Int       @default(1)
@@ -639,7 +642,7 @@ model ShredCertificate {
   id                     String   @id @default(cuid())
   organisationId         String
   teamId                 Int
-  envelopeId             String   @unique
+  envelopeId             String?  @unique
   envelopeSecondaryId    String
   shreddedAt             DateTime @default(now())
   deletedObjectKeysCount Int      @default(0)
@@ -649,7 +652,7 @@ model ShredCertificate {
   executedBy             String
   createdAt              DateTime @default(now())
 
-  envelope Envelope @relation(fields: [envelopeId], references: [id], onDelete: Cascade)
+  envelope Envelope? @relation(fields: [envelopeId], references: [id], onDelete: SetNull)
 
   @@index([organisationId, shreddedAt])
 }

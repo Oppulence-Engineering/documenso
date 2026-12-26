@@ -30,7 +30,7 @@ export const upsertOrganisationRetentionPolicyRoute = authenticatedProcedure
     });
 
     if (!organisation) {
-      throw new AppError(AppErrorCode.UNAUTHORIZED, {
+      throw new AppError(AppErrorCode.FORBIDDEN, {
         message: 'Only organisation administrators can configure retention policies',
         statusCode: 403,
       });

@@ -8,8 +8,46 @@ import type { DB } from './generated/types';
 import { getDatabaseUrl } from './helper';
 import { remember } from './utils/remember';
 
-const prisma = remember(
-  'prisma',
+export type AuditLogWriteEvent =
+  | {
+      source: 'DOCUMENT_AUDIT_LOG';
+      rows: Array<Record<string, unknown>>;
+    }
+  | {
+      source: 'USER_SECURITY_AUDIT_LOG';
+      rows: Array<Record<string, unknown>>;
+    };
+
+export type AuditLogWriteListener = (event: AuditLogWriteEvent) => void;
+
+const auditLogWriteListeners = remember('auditLogWriteListeners', () => new Set<AuditLogWriteListener>());
+
+export const registerAuditLogWriteListener = (listener: AuditLogWriteListener): (() => void) => {
+  auditLogWriteListeners.add(listener);
+
+  return () => {
+    auditLogWriteListeners.delete(listener);
+  };
+};
+
+const notifyAuditLogListeners = (event: AuditLogWriteEvent): void => {
+  if (auditLogWriteListeners.size === 0 || event.rows.length === 0) {
+    return;
+  }
+
+  setImmediate(() => {
+    for (const listener of auditLogWriteListeners) {
+      try {
+        listener(event);
+      } catch (err) {
+        console.error('[PRISMA]: Audit log write listener error', err);
+      }
+    }
+  });
+};
+
+const basePrisma = remember(
+  'basePrisma',
   () =>
     new PrismaClient({
       datasourceUrl: getDatabaseUrl(),
@@ -18,6 +56,72 @@ const prisma = remember(
         timeout: 10000,
       },
     }),
+);
+
+const prisma = remember(
+  'prisma',
+  () =>
+    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+    basePrisma.$extends({
+      query: {
+        documentAuditLog: {
+          async create({ args, query }) {
+            const result = await query(args);
+
+            if (result && typeof result === 'object') {
+              notifyAuditLogListeners({
+                source: 'DOCUMENT_AUDIT_LOG',
+                rows: [result as unknown as Record<string, unknown>],
+              });
+            }
+
+            return result;
+          },
+          async createMany({ args, query }) {
+            const result = await query(args);
+            const rawData = args.data;
+            const rows = Array.isArray(rawData)
+              ? (rawData as unknown as Array<Record<string, unknown>>)
+              : [rawData as unknown as Record<string, unknown>];
+
+            notifyAuditLogListeners({
+              source: 'DOCUMENT_AUDIT_LOG',
+              rows,
+            });
+
+            return result;
+          },
+        },
+        userSecurityAuditLog: {
+          async create({ args, query }) {
+            const result = await query(args);
+
+            if (result && typeof result === 'object') {
+              notifyAuditLogListeners({
+                source: 'USER_SECURITY_AUDIT_LOG',
+                rows: [result as unknown as Record<string, unknown>],
+              });
+            }
+
+            return result;
+          },
+          async createMany({ args, query }) {
+            const result = await query(args);
+            const rawData = args.data;
+            const rows = Array.isArray(rawData)
+              ? (rawData as unknown as Array<Record<string, unknown>>)
+              : [rawData as unknown as Record<string, unknown>];
+
+            notifyAuditLogListeners({
+              source: 'USER_SECURITY_AUDIT_LOG',
+              rows,
+            });
+
+            return result;
+          },
+        },
+      },
+    }) as unknown as PrismaClient,
 );
 
 export const kyselyPrisma = remember('kyselyPrisma', () =>

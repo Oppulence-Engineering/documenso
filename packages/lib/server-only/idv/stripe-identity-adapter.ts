@@ -21,12 +21,19 @@ const ZStripeVerificationSessionResponseSchema = z.object({
 });
 
 const ZStripeIdvWebhookEventSchema = z.object({
+  id: z.string().min(1),
   type: z.string(),
   created: z.number().int().optional(),
   data: z.object({
     object: z.object({
       id: z.string().min(1),
       status: z.string(),
+      metadata: z
+        .object({
+          envelopeId: z.string().min(1).optional(),
+          recipientId: z.string().min(1).optional(),
+        })
+        .optional(),
     }),
   }),
 });
@@ -107,24 +114,43 @@ export const parseStripeIdvWebhookEvent = (rawBody: string): ParsedIdvWebhookEve
     return null;
   }
 
-  const { type, created, data } = parsed.data;
+  const { id: eventId, type, created, data } = parsed.data;
   const sessionId = data.object.id;
 
+  const parsedRecipientId = data.object.metadata?.recipientId
+    ? Number.parseInt(data.object.metadata.recipientId, 10)
+    : undefined;
+
+  const metadata = data.object.metadata
+    ? {
+        envelopeId: data.object.metadata.envelopeId,
+        recipientId: Number.isInteger(parsedRecipientId) ? parsedRecipientId : undefined,
+      }
+    : undefined;
+
   if (type === 'identity.verification_session.verified') {
+    if (data.object.status !== 'verified') {
+      return null;
+    }
+
     return {
+      eventId,
       provider: 'stripe_identity',
       sessionId,
       status: IdvVerificationStatus.VERIFIED,
       verifiedAt: created ? new Date(created * 1000) : new Date(),
+      metadata,
     };
   }
 
   if (type === 'identity.verification_session.requires_input' || type === 'identity.verification_session.canceled') {
     return {
+      eventId,
       provider: 'stripe_identity',
       sessionId,
       status: IdvVerificationStatus.FAILED,
       verifiedAt: null,
+      metadata,
     };
   }
 
@@ -171,9 +197,12 @@ export const createStripeIdentityProvider = ({
           'Content-Type': 'application/x-www-form-urlencoded',
         },
         body: body.toString(),
+        signal: AbortSignal.timeout(10_000),
       });
 
       if (!response.ok) {
+        await response.text().catch(() => '');
+
         throw new AppError(AppErrorCode.UNKNOWN_ERROR, {
           message: `Failed to initialize identity verification session (${response.status})`,
           statusCode: 502,

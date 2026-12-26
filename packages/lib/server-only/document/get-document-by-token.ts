@@ -45,6 +45,7 @@ export const getDocumentByToken = async ({ token }: GetDocumentByTokenOptions) =
   const result = await prisma.envelope.findFirstOrThrow({
     where: {
       type: EnvelopeType.DOCUMENT,
+      shreddedAt: null,
       recipients: {
         some: {
           token,
@@ -72,6 +73,7 @@ export const getDocumentAndSenderByToken = async ({
   const result = await prisma.envelope.findFirstOrThrow({
     where: {
       type: EnvelopeType.DOCUMENT,
+      shreddedAt: null,
       recipients: {
         some: {
           token,
@@ -156,6 +158,11 @@ export const getDocumentAndSenderByToken = async ({
 
   return {
     ...result,
+    accessPinHash: null,
+    recipients: result.recipients.map((entry) => ({
+      ...entry,
+      accessPinHash: null,
+    })),
     user: {
       id: result.user.id,
       email: result.user.email,

@@ -102,6 +102,11 @@ export const createEnvelopeRouteCaller = async ({
     supersededByEnvelopeId,
     validationWebhookId,
     validationFailMode,
+    requireFreshStepUp,
+    accessPin,
+    requireIdv,
+    accessPolicyJson,
+    retentionExpiresAt,
   } = payload;
 
   const { remaining, maximumEnvelopeItemCount, maximumEnvelopeContentCount, maximumEnvelopeContentImageCount } =
@@ -261,6 +266,11 @@ export const createEnvelopeRouteCaller = async ({
       supersededByEnvelopeId,
       validationWebhookId,
       validationFailMode,
+      requireFreshStepUp,
+      accessPin,
+      requireIdv,
+      accessPolicyJson,
+      retentionExpiresAt: retentionExpiresAt ? new Date(retentionExpiresAt) : null,
     },
     attachments,
     meta,

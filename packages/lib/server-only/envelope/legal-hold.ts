@@ -1,4 +1,5 @@
 import { prisma } from '@documenso/prisma';
+import type { Prisma } from '@prisma/client';
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
 import { DOCUMENT_AUDIT_LOG_TYPE } from '../../types/document-audit-logs';
@@ -6,9 +7,21 @@ import type { ApiRequestMetadata, RequestMetadata } from '../../universal/extrac
 import { createDocumentAuditLogData } from '../../utils/document-audit-logs';
 import { lockEnvelope } from './lock-envelope';
 
-export const LEGAL_HOLD_CONFLICT_CODE = 'ENVELOPE_LEGAL_HOLD_ACTIVE';
+export const LEGAL_HOLD_CONFLICT_CODE = AppErrorCode.ENVELOPE_LEGAL_HOLD_ACTIVE;
 
-export type LegalHoldAttemptedAction = 'DELETE' | 'ADMIN_DELETE' | 'CANCEL' | 'SHRED' | 'TEMPLATE_DELETE';
+export type LegalHoldAttemptedAction =
+  | 'DELETE'
+  | 'ADMIN_DELETE'
+  | 'CANCEL'
+  | 'SHRED'
+  | 'TEMPLATE_DELETE'
+  | 'ITEM_DELETE'
+  | 'ITEM_REPLACE'
+  | 'ATTACHMENT_DELETE'
+  | 'RECIPIENT_DELETE'
+  | 'TEAM_DELETE'
+  | 'ORG_DELETE'
+  | 'USER_DELETE';
 
 /**
  * Fails closed with HTTP 409 Conflict and records an immutable audited security event
@@ -51,6 +64,46 @@ export const assertEnvelopeNotUnderLegalHold = async ({
     message: 'Envelope is under legal hold and cannot be deleted, cancelled, or shredded',
     statusCode: 409,
   });
+};
+
+export const assertNoLegalHoldInScope = async ({
+  where,
+  attemptedAction,
+  actorUser,
+  metadata,
+  requestMetadata,
+}: {
+  where: Prisma.EnvelopeWhereInput;
+  attemptedAction: LegalHoldAttemptedAction;
+  actorUser?: { id?: number | null; email?: string | null; name?: string | null };
+  metadata?: ApiRequestMetadata;
+  requestMetadata?: RequestMetadata;
+}): Promise<void> => {
+  const heldEnvelope = await prisma.envelope.findFirst({
+    where: {
+      AND: [
+        where,
+        {
+          legalHold: true,
+        },
+      ],
+    },
+    select: {
+      id: true,
+      legalHold: true,
+      legalHoldReason: true,
+    },
+  });
+
+  if (heldEnvelope) {
+    await assertEnvelopeNotUnderLegalHold({
+      envelope: heldEnvelope,
+      attemptedAction,
+      actorUser,
+      metadata,
+      requestMetadata,
+    });
+  }
 };
 
 export const setEnvelopeLegalHold = async ({

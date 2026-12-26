@@ -339,6 +339,15 @@ export const ApiContractV1Implementation = tsr.router(ApiContractV1, {
         },
       };
     } catch (err) {
+      if (err instanceof AppError && err.code === AppErrorCode.ENVELOPE_LEGAL_HOLD_ACTIVE) {
+        return {
+          status: 409,
+          body: {
+            message: err.message,
+          },
+        };
+      }
+
       return {
         status: 404,
         body: {
@@ -639,6 +648,15 @@ export const ApiContractV1Implementation = tsr.router(ApiContractV1, {
         },
       };
     } catch (err) {
+      if (err instanceof AppError && err.code === AppErrorCode.ENVELOPE_LEGAL_HOLD_ACTIVE) {
+        return {
+          status: 409,
+          body: {
+            message: err.message,
+          },
+        };
+      }
+
       return {
         status: 404,
         body: {

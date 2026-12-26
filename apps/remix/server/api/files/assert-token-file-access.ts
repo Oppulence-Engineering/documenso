@@ -1,4 +1,5 @@
 import { getOptionalSession } from '@documenso/auth/server/lib/utils/get-session';
+import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import {
   resolveEffectiveAccessPinHash,
   verifyRecipientPinSessionCookie,
@@ -87,35 +88,42 @@ export const assertTokenFileAccess = async (c: Context<HonoEnv>, token: string):
     };
   }
 
-  // Enforce organisation & envelope CIDR / ISO-3166 country access policy (F028 / #23).
+  const hasAccessPolicy = Boolean(
+    recipient.envelope.accessPolicyJson ||
+      recipient.envelope.team.organisation.organisationGlobalSettings.accessPolicyJson,
+  );
+
   try {
     await assertEnvelopeAccessPolicy({
       envelopeId: recipient.envelopeId,
       orgAccessPolicy: recipient.envelope.team.organisation.organisationGlobalSettings.accessPolicyJson,
       envelopeAccessPolicy: recipient.envelope.accessPolicyJson,
       getHeader: (headerName) => c.req.header(headerName),
-      remoteAddress: c.get('context')?.requestMetadata?.ipAddress ?? null,
+      remoteAddress: c.get('context')?.requestMetadata?.socketRemoteAddress ?? null,
       recipient: {
         id: recipient.id,
         email: recipient.email,
         name: recipient.name,
       },
     });
-  } catch {
-    c.header('Cache-Control', 'private, no-store');
-    return {
-      allowed: false,
-      response: c.json(
-        {
-          error: 'Access denied by network or geographic access policy',
-          code: 'ACCESS_POLICY_BLOCKED',
-        },
-        403,
-      ),
-    };
+  } catch (error) {
+    if (error instanceof AppError && error.code === AppErrorCode.FORBIDDEN) {
+      c.header('Cache-Control', 'private, no-store');
+      return {
+        allowed: false,
+        response: c.json(
+          {
+            error: 'Access denied by network or geographic access policy',
+            code: 'ACCESS_POLICY_BLOCKED',
+          },
+          403,
+        ),
+      };
+    }
+
+    throw error;
   }
 
-  // Enforce shared Argon2id access-code PIN pre-view gate (F024 / #22).
   const effectivePinHash = resolveEffectiveAccessPinHash({
     envelopeAccessPinHash: recipient.envelope.accessPinHash,
     recipientAccessPinHash: recipient.accessPinHash,
@@ -144,7 +152,6 @@ export const assertTokenFileAccess = async (c: Context<HonoEnv>, token: string):
     }
   }
 
-  // Enforce external biometric IDV pre-view gate (F022 / #22).
   if (
     !isRecipientIdvSatisfied({
       envelopeRequireIdv: recipient.envelope.requireIdv,
@@ -173,7 +180,9 @@ export const assertTokenFileAccess = async (c: Context<HonoEnv>, token: string):
   if (derivedRecipientAccessAuth.length === 0) {
     return {
       allowed: true,
-      requiresAuth: Boolean(effectivePinHash || recipient.envelope.requireIdv || recipient.requireIdv),
+      requiresAuth: Boolean(
+        hasAccessPolicy || effectivePinHash || recipient.envelope.requireIdv || recipient.requireIdv,
+      ),
     };
   }
 

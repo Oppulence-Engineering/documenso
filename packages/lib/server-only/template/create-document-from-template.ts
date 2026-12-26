@@ -60,6 +60,7 @@ import { getCopiedEnvelopeItemTitle, mapSecondaryIdToTemplateId } from '../../ut
 import { buildEnvelopeContentCopyData } from '../../utils/envelope-content';
 import { assertFieldGroupsValid } from '../../utils/field-groups';
 import { buildTeamWhereQuery } from '../../utils/teams';
+import { encryptExistingEnvelopeDocumentDataIfCmekEnabled } from '../crypto/encrypt-existing-envelope-data';
 import { getEnvelopeWhereInput } from '../envelope/get-envelope-by-id';
 import { incrementDocumentId } from '../envelope/increment-id';
 import { insertFormValuesInPdf } from '../pdf/insert-form-values-in-pdf';
@@ -78,6 +79,8 @@ type FinalRecipient = Pick<
 > & {
   templateRecipientId: number;
   fields: Field[];
+  accessPinHash?: string | null;
+  requireIdv?: boolean;
 };
 
 export type CreateDocumentFromTemplateOptions = {
@@ -513,7 +516,13 @@ export const createDocumentFromTemplate = async ({
         });
       }
 
-      let buffer = await getFileServerSide(documentDataToDuplicate);
+      let buffer = await getFileServerSide({
+        ...documentDataToDuplicate,
+        cmekContext: {
+          organisationId: callerTeam.organisationId,
+          envelopeId: template.id,
+        },
+      });
 
       const titleToUse = getCopiedEnvelopeItemTitle({
         customTitle: foundCustomDocumentData?.title,
@@ -672,6 +681,10 @@ export const createDocumentFromTemplate = async ({
         allowNegotiation: template.allowNegotiation,
         validationWebhookId: template.validationWebhookId,
         validationFailMode: template.validationFailMode,
+        requireFreshStepUp: template.requireFreshStepUp,
+        accessPinHash: template.accessPinHash,
+        requireIdv: template.requireIdv,
+        accessPolicyJson: template.accessPolicyJson ?? undefined,
         recipients: {
           createMany: {
             data: allFinalRecipients.map((recipient) => {
@@ -690,6 +703,8 @@ export const createDocumentFromTemplate = async ({
                 signingOrder: recipient.signingOrder,
                 token: recipient.token,
                 routingConditionJson: recipient.routingConditionJson ?? undefined,
+                accessPinHash: recipient.accessPinHash,
+                requireIdv: recipient.requireIdv,
               };
             }),
           },
@@ -940,6 +955,12 @@ export const createDocumentFromTemplate = async ({
     }
 
     return { envelope, createdEnvelope };
+  });
+
+  await encryptExistingEnvelopeDocumentDataIfCmekEnabled({
+    organisationId: callerTeam.organisationId,
+    teamId,
+    envelopeId: envelope.id,
   });
 
   // Trigger webhook outside the transaction to avoid holding the connection

@@ -26,6 +26,8 @@ export const persistEmbedSignatureRoute = maybeAuthenticatedProcedure
       token,
       cookieHeader: ctx.req.headers.get('cookie'),
       userId: ctx.user?.id,
+      getHeader: (headerName) => ctx.req.headers.get(headerName),
+      socketRemoteAddress: ctx.metadata.requestMetadata.socketRemoteAddress,
     });
 
     const recipient = await prisma.recipient.findFirst({

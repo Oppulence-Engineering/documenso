@@ -54,15 +54,20 @@ describe('Stripe Identity biometric IDV adapter (F022 / #22)', () => {
     ).toBe(false);
   });
 
-  it('maps verified and failed webhook events storing only session ref & status (zero raw ID images)', () => {
+  it('maps verified and failed webhook events storing only session ref & status (zero raw ID images) and rejects mismatched object.status', () => {
     const verifiedEvent = parseStripeIdvWebhookEvent(
       JSON.stringify({
+        id: 'evt_verified_1',
         type: 'identity.verification_session.verified',
         created: 1_766_800_000,
         data: {
           object: {
             id: 'vs_verified_1',
             status: 'verified',
+            metadata: {
+              envelopeId: 'env_1',
+              recipientId: '42',
+            },
             last_verification_report: { document: { files: ['file_should_not_be_extracted'] } },
           },
         },
@@ -70,14 +75,36 @@ describe('Stripe Identity biometric IDV adapter (F022 / #22)', () => {
     );
 
     expect(verifiedEvent).toEqual({
+      eventId: 'evt_verified_1',
       provider: 'stripe_identity',
       sessionId: 'vs_verified_1',
       status: IdvVerificationStatus.VERIFIED,
       verifiedAt: new Date(1_766_800_000 * 1000),
+      metadata: {
+        envelopeId: 'env_1',
+        recipientId: 42,
+      },
     });
+
+    // Verified event type with non-verified object.status must fail closed.
+    expect(
+      parseStripeIdvWebhookEvent(
+        JSON.stringify({
+          id: 'evt_spoofed_1',
+          type: 'identity.verification_session.verified',
+          data: {
+            object: {
+              id: 'vs_spoofed_1',
+              status: 'requires_input',
+            },
+          },
+        }),
+      ),
+    ).toBeNull();
 
     const failedEvent = parseStripeIdvWebhookEvent(
       JSON.stringify({
+        id: 'evt_failed_1',
         type: 'identity.verification_session.canceled',
         data: {
           object: {
@@ -89,10 +116,12 @@ describe('Stripe Identity biometric IDV adapter (F022 / #22)', () => {
     );
 
     expect(failedEvent).toEqual({
+      eventId: 'evt_failed_1',
       provider: 'stripe_identity',
       sessionId: 'vs_failed_1',
       status: IdvVerificationStatus.FAILED,
       verifiedAt: null,
+      metadata: undefined,
     });
 
     expect(

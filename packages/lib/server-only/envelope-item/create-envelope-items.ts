@@ -69,6 +69,10 @@ export const UNSAFE_createEnvelopeItems = async ({
           tenant: {
             teamId: envelope.teamId,
           },
+          cmekContext: {
+            teamId: envelope.teamId,
+            envelopeId: envelope.id,
+          },
         },
       );
 

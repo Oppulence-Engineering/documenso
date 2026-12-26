@@ -15,6 +15,7 @@ import { isRecipientEmailValidForSending } from '../../utils/recipients';
 import { getEmailContext } from '../email/get-email-context';
 import { getEnvelopeWhereInput } from '../envelope/get-envelope-by-id';
 import { assertEnvelopeNotUnderLegalHold } from '../envelope/legal-hold';
+import { lockEnvelope } from '../envelope/lock-envelope';
 import { triggerWebhook } from '../webhooks/trigger/trigger-webhook';
 
 export type DeleteDocumentOptions = {
@@ -154,7 +155,16 @@ const handleDocumentOwnerDelete = async ({ envelope, user, requestMetadata }: Ha
 
   // Soft delete completed documents.
   if (isDocumentCompleted(envelope.status)) {
-    return await prisma.$transaction(async (tx) => {
+    const softDeleteOutcome = await prisma.$transaction(async (tx) => {
+      const locked = await lockEnvelope(tx, envelope.id);
+
+      if (locked.legalHold) {
+        return {
+          legalHoldBlocked: true as const,
+          legalHoldReason: locked.legalHoldReason,
+        };
+      }
+
       await tx.documentAuditLog.create({
         data: createDocumentAuditLogData({
           envelopeId: envelope.id,
@@ -166,7 +176,7 @@ const handleDocumentOwnerDelete = async ({ envelope, user, requestMetadata }: Ha
         }),
       });
 
-      return await tx.envelope.update({
+      const updated = await tx.envelope.update({
         where: {
           id: envelope.id,
         },
@@ -174,11 +184,44 @@ const handleDocumentOwnerDelete = async ({ envelope, user, requestMetadata }: Ha
           deletedAt: new Date().toISOString(),
         },
       });
+
+      return {
+        legalHoldBlocked: false as const,
+        envelope: updated,
+      };
     });
+
+    if (softDeleteOutcome.legalHoldBlocked) {
+      await assertEnvelopeNotUnderLegalHold({
+        envelope: {
+          id: envelope.id,
+          legalHold: true,
+          legalHoldReason: softDeleteOutcome.legalHoldReason,
+        },
+        attemptedAction: 'DELETE',
+        metadata: requestMetadata,
+      });
+
+      throw new AppError(AppErrorCode.ENVELOPE_LEGAL_HOLD_ACTIVE, {
+        message: 'Envelope is under legal hold and cannot be deleted, cancelled, or shredded',
+        statusCode: 409,
+      });
+    }
+
+    return softDeleteOutcome.envelope;
   }
 
   // Hard delete draft and pending documents.
-  const deletedEnvelope = await prisma.$transaction(async (tx) => {
+  const hardDeleteOutcome = await prisma.$transaction(async (tx) => {
+    const locked = await lockEnvelope(tx, envelope.id);
+
+    if (locked.legalHold) {
+      return {
+        legalHoldBlocked: true as const,
+        legalHoldReason: locked.legalHoldReason,
+      };
+    }
+
     // Currently redundant since deleting a document will delete the audit logs.
     // However may be useful if we disassociate audit logs and documents if required.
     await tx.documentAuditLog.create({
@@ -192,7 +235,7 @@ const handleDocumentOwnerDelete = async ({ envelope, user, requestMetadata }: Ha
       }),
     });
 
-    return await tx.envelope.delete({
+    const deleted = await tx.envelope.delete({
       where: {
         id: envelope.id,
         status: {
@@ -200,7 +243,31 @@ const handleDocumentOwnerDelete = async ({ envelope, user, requestMetadata }: Ha
         },
       },
     });
+
+    return {
+      legalHoldBlocked: false as const,
+      envelope: deleted,
+    };
   });
+
+  if (hardDeleteOutcome.legalHoldBlocked) {
+    await assertEnvelopeNotUnderLegalHold({
+      envelope: {
+        id: envelope.id,
+        legalHold: true,
+        legalHoldReason: hardDeleteOutcome.legalHoldReason,
+      },
+      attemptedAction: 'DELETE',
+      metadata: requestMetadata,
+    });
+
+    throw new AppError(AppErrorCode.ENVELOPE_LEGAL_HOLD_ACTIVE, {
+      message: 'Envelope is under legal hold and cannot be deleted, cancelled, or shredded',
+      statusCode: 409,
+    });
+  }
+
+  const deletedEnvelope = hardDeleteOutcome.envelope;
 
   const isEnvelopeDeleteEmailEnabled = extractDerivedDocumentEmailSettings(envelope.documentMeta).documentDeleted;
 

@@ -85,7 +85,13 @@ export const run = async ({ payload, io }: { payload: TSendDocumentCompletedEmai
 
   const completedDocumentEmailAttachments = await Promise.all(
     envelope.envelopeItems.map(async (envelopeItem) => {
-      const file = await getFileServerSide(envelopeItem.documentData);
+      const file = await getFileServerSide({
+        ...envelopeItem.documentData,
+        cmekContext: {
+          organisationId,
+          envelopeId: envelope.id,
+        },
+      });
 
       // Use the envelope title for version 1, and the envelope item title for version 2.
       const fileNameToUse = envelope.internalVersion === 1 ? envelope.title : envelopeItem.title;

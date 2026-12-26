@@ -1043,7 +1043,20 @@ export const ZDocumentAuditLogEventDocumentLegalHoldReleasedSchema = z.object({
 export const ZDocumentAuditLogEventDocumentLegalHoldBlockedSchema = z.object({
   type: z.literal(DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_LEGAL_HOLD_BLOCKED),
   data: z.object({
-    attemptedAction: z.enum(['DELETE', 'ADMIN_DELETE', 'CANCEL', 'SHRED', 'TEMPLATE_DELETE']),
+    attemptedAction: z.enum([
+      'DELETE',
+      'ADMIN_DELETE',
+      'CANCEL',
+      'SHRED',
+      'TEMPLATE_DELETE',
+      'ITEM_DELETE',
+      'ITEM_REPLACE',
+      'ATTACHMENT_DELETE',
+      'RECIPIENT_DELETE',
+      'TEAM_DELETE',
+      'ORG_DELETE',
+      'USER_DELETE',
+    ]),
     legalHoldReason: z.string().nullable(),
   }),
 });

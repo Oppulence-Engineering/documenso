@@ -1,4 +1,5 @@
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
+import { validateKmsKeyArnAndRegion } from '@documenso/lib/server-only/crypto/cmek-envelope';
 import { buildOrganisationWhereQuery } from '@documenso/lib/utils/organisations';
 import { prisma } from '@documenso/prisma';
 import { EncryptionKeyStatus, OrganisationMemberRole } from '@prisma/client';
@@ -33,11 +34,16 @@ export const setOrganisationEncryptionKeyRoute = authenticatedProcedure
     });
 
     if (!organisation) {
-      throw new AppError(AppErrorCode.UNAUTHORIZED, {
+      throw new AppError(AppErrorCode.FORBIDDEN, {
         message: 'You must be an organisation administrator to configure encryption keys',
         statusCode: 403,
       });
     }
+
+    validateKmsKeyArnAndRegion({
+      kmsKeyArn,
+      kmsRegion,
+    });
 
     const saved = await prisma.organisationEncryptionKey.upsert({
       where: {
@@ -86,7 +92,7 @@ export const revokeOrganisationEncryptionKeyRoute = authenticatedProcedure
     });
 
     if (!organisation) {
-      throw new AppError(AppErrorCode.UNAUTHORIZED, {
+      throw new AppError(AppErrorCode.FORBIDDEN, {
         message: 'You must be an organisation administrator to revoke encryption keys',
         statusCode: 403,
       });

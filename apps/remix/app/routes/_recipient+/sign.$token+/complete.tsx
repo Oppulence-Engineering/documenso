@@ -24,7 +24,8 @@ import { useLingui } from '@lingui/react';
 import { Trans } from '@lingui/react/macro';
 import { DocumentStatus, FieldType, RecipientRole, SigningStatus } from '@prisma/client';
 import { CheckCircle2, Clock8, DownloadIcon, Loader2 } from 'lucide-react';
-import { Link } from 'react-router';
+import { Link, redirect } from 'react-router';
+import { enforceRecipientTokenPageAccess } from 'server/utils/assert-recipient-page-access';
 import { match } from 'ts-pattern';
 
 import { EnvelopeDownloadDialog } from '~/components/dialogs/envelope-download-dialog';
@@ -44,6 +45,8 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   if (!token) {
     throw new Response('Not Found', { status: 404 });
   }
+
+  await enforceRecipientTokenPageAccess({ token, request });
 
   const document = await getDocumentAndSenderByToken({
     token,
@@ -69,6 +72,10 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     throw new Response('This recipient was skipped because the routing condition was not met.', {
       status: 403,
     });
+  }
+
+  if (document.status !== DocumentStatus.COMPLETED && recipient.signingStatus !== SigningStatus.SIGNED) {
+    throw redirect(`/sign/${token}`);
   }
 
   const hasVerifiedAccess2FASession = verifyRecipientOtpSessionCookie({

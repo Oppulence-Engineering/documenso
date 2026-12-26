@@ -17,6 +17,8 @@ import { createDocumentAuditLogData } from '../../utils/document-audit-logs';
 import { mapSecondaryIdToDocumentId } from '../../utils/envelope';
 import { getRecipientsInActiveSigningStep, isRecipientTurnBySigningOrder } from '../../utils/recipient-groups';
 import { assertEnvelopeMutable } from '../envelope/assert-envelope-mutable';
+import { assertEnvelopeNotUnderLegalHold } from '../envelope/legal-hold';
+import { lockEnvelope } from '../envelope/lock-envelope';
 
 export type AdminDeleteRecipientOptions = {
   recipientId: number;
@@ -83,7 +85,16 @@ export const adminDeleteRecipient = async ({ recipientId, reason, requestMetadat
   // The TSP (AES/QES) lock protects WYSIWYS and is not bypassed for admins.
   await assertEnvelopeMutable(envelope);
 
-  const deletedRecipient = await prisma.$transaction(async (tx) => {
+  const deleteOutcome = await prisma.$transaction(async (tx) => {
+    const lockedEnvelope = await lockEnvelope(tx, envelope.id);
+
+    if (lockedEnvelope.legalHold) {
+      return {
+        legalHoldBlocked: true as const,
+        legalHoldReason: lockedEnvelope.legalHoldReason,
+      };
+    }
+
     await assertEnvelopeMutable(envelope, tx);
 
     await tx.documentAuditLog.create({
@@ -102,12 +113,36 @@ export const adminDeleteRecipient = async ({ recipientId, reason, requestMetadat
       }),
     });
 
-    return await tx.recipient.delete({
+    const deleted = await tx.recipient.delete({
       where: {
         id: recipientId,
       },
     });
+
+    return {
+      legalHoldBlocked: false as const,
+      deletedRecipient: deleted,
+    };
   });
+
+  if (deleteOutcome.legalHoldBlocked) {
+    await assertEnvelopeNotUnderLegalHold({
+      envelope: {
+        id: envelope.id,
+        legalHold: true,
+        legalHoldReason: deleteOutcome.legalHoldReason,
+      },
+      attemptedAction: 'RECIPIENT_DELETE',
+      metadata: requestMetadata,
+    });
+
+    throw new AppError(AppErrorCode.ENVELOPE_LEGAL_HOLD_ACTIVE, {
+      message: 'Envelope is under legal hold',
+      statusCode: 409,
+    });
+  }
+
+  const deletedRecipient = deleteOutcome.deletedRecipient;
 
   const shouldNotifyRecipient = recipient.sendStatus === SendStatus.SENT && recipient.role !== RecipientRole.CC;
 

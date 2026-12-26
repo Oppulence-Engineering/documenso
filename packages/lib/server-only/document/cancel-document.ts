@@ -12,6 +12,7 @@ import { mapSecondaryIdToDocumentId } from '../../utils/envelope';
 import { isMemberManagerOrAbove } from '../../utils/teams';
 import { getEnvelopeWhereInput } from '../envelope/get-envelope-by-id';
 import { assertEnvelopeNotUnderLegalHold } from '../envelope/legal-hold';
+import { lockEnvelope } from '../envelope/lock-envelope';
 import { getMemberRoles } from '../team/get-member-roles';
 import { triggerWebhook } from '../webhooks/trigger/trigger-webhook';
 
@@ -85,7 +86,16 @@ export const cancelDocument = async ({ id, userId, teamId, reason, requestMetada
     metadata: requestMetadata,
   });
 
-  const updatedEnvelope = await prisma.$transaction(async (tx) => {
+  const cancelOutcome = await prisma.$transaction(async (tx) => {
+    const locked = await lockEnvelope(tx, envelope.id);
+
+    if (locked.legalHold) {
+      return {
+        legalHoldBlocked: true as const,
+        legalHoldReason: locked.legalHoldReason,
+      };
+    }
+
     const updated = await tx.envelope.update({
       where: {
         id: envelope.id,
@@ -107,8 +117,30 @@ export const cancelDocument = async ({ id, userId, teamId, reason, requestMetada
       }),
     });
 
-    return updated;
+    return {
+      legalHoldBlocked: false as const,
+      envelope: updated,
+    };
   });
+
+  if (cancelOutcome.legalHoldBlocked) {
+    await assertEnvelopeNotUnderLegalHold({
+      envelope: {
+        id: envelope.id,
+        legalHold: true,
+        legalHoldReason: cancelOutcome.legalHoldReason,
+      },
+      attemptedAction: 'CANCEL',
+      metadata: requestMetadata,
+    });
+
+    throw new AppError(AppErrorCode.ENVELOPE_LEGAL_HOLD_ACTIVE, {
+      message: 'Envelope is under legal hold and cannot be deleted, cancelled, or shredded',
+      statusCode: 409,
+    });
+  }
+
+  const updatedEnvelope = cancelOutcome.envelope;
 
   const legacyDocumentId = mapSecondaryIdToDocumentId(envelope.secondaryId);
 

@@ -12,9 +12,12 @@ import { AppError, AppErrorCode } from '../../errors/app-error';
 import type { TDocumentAccessAuthTypes, TDocumentActionAuthTypes } from '../../types/document-auth';
 import { assertValidEnvelopeMetadata, type EnvelopeMetadata } from '../../types/envelope-metadata';
 import { mapEnvelopeToWebhookDocumentPayload, ZWebhookDocumentSchema } from '../../types/webhook-payload';
+import { type EnvelopeAccessPolicy, ZEnvelopeAccessPolicySchema } from '../../utils/access-policy';
 import { createDocumentAuthOptions, extractDocumentAuthMethods } from '../../utils/document-auth';
 import type { EnvelopeIdOptions } from '../../utils/envelope';
 import { buildTeamWhereQuery, canAccessTeamDocument } from '../../utils/teams';
+import { hashAccessPin } from '../auth/access-pin';
+import { assertStepUpAuthCounselCleared } from '../auth/step-up-assertion';
 import { recomputeNextReminderForEnvelope } from '../recipient/update-recipient-next-reminder';
 import { assertCompatibleDictateNextSigner } from '../signature-level/assert-compatible-dictate-next-signer';
 import { assertCompatibleSigningOrder } from '../signature-level/assert-compatible-signing-order';
@@ -44,6 +47,11 @@ export type UpdateEnvelopeOptions = {
     supersededByEnvelopeId?: string | null;
     validationWebhookId?: string | null;
     validationFailMode?: ValidationFailMode;
+    requireFreshStepUp?: boolean;
+    accessPin?: string | null;
+    requireIdv?: boolean;
+    accessPolicyJson?: EnvelopeAccessPolicy | null;
+    retentionExpiresAt?: string | Date | null;
   };
   meta?: Partial<Omit<DocumentMeta, 'id'>>;
   requestMetadata: ApiRequestMetadata;
@@ -131,6 +139,29 @@ export const updateEnvelope = async ({
       });
     }
   }
+
+  if (data.requireFreshStepUp) {
+    assertStepUpAuthCounselCleared();
+  }
+
+  const nextAccessPinHash =
+    data.accessPin === undefined ? undefined : data.accessPin === null ? null : hashAccessPin(data.accessPin);
+
+  const nextAccessPolicyJson =
+    data.accessPolicyJson === undefined
+      ? undefined
+      : data.accessPolicyJson === null
+        ? Prisma.DbNull
+        : ZEnvelopeAccessPolicySchema.parse(data.accessPolicyJson);
+
+  const nextRetentionExpiresAt =
+    data.retentionExpiresAt === undefined
+      ? undefined
+      : data.retentionExpiresAt === null
+        ? null
+        : data.retentionExpiresAt instanceof Date
+          ? data.retentionExpiresAt
+          : new Date(data.retentionExpiresAt);
 
   if (data.validationWebhookId) {
     await assertValidationWebhookAccessible({
@@ -380,6 +411,11 @@ export const updateEnvelope = async ({
         supersededByEnvelopeId: data.supersededByEnvelopeId,
         validationWebhookId: data.validationWebhookId,
         validationFailMode: data.validationFailMode,
+        requireFreshStepUp: data.requireFreshStepUp,
+        accessPinHash: nextAccessPinHash,
+        requireIdv: data.requireIdv,
+        accessPolicyJson: nextAccessPolicyJson,
+        retentionExpiresAt: nextRetentionExpiresAt,
         authOptions,
         folder: folderUpdateQuery,
         documentMeta: {

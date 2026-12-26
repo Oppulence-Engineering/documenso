@@ -1,3 +1,4 @@
+import { prisma } from '@documenso/prisma';
 import { DocumentDataType } from '@prisma/client';
 import { base64 } from '@scure/base';
 import { match } from 'ts-pattern';
@@ -6,13 +7,37 @@ import { AppError, AppErrorCode } from '../../errors/app-error';
 import { decryptEnvelopeBytesForOrg, isCmekEncryptedPayload } from '../../server-only/crypto/cmek-envelope';
 import { getPresignGetUrl } from './server-actions';
 
+export type CmekContext =
+  | {
+      organisationId: string;
+      envelopeId: string;
+    }
+  | {
+      teamId: number;
+      envelopeId: string;
+    };
+
 export type GetFileOptions = {
   type: DocumentDataType;
   data: string;
-  cmekContext?: {
-    organisationId: string;
-    envelopeId: string;
-  };
+  cmekContext?: CmekContext;
+};
+
+export const resolveCmekOrganisationId = async (cmekContext: CmekContext): Promise<string | null> => {
+  if ('organisationId' in cmekContext) {
+    return cmekContext.organisationId;
+  }
+
+  const team = await prisma.team.findUnique({
+    where: {
+      id: cmekContext.teamId,
+    },
+    select: {
+      organisationId: true,
+    },
+  });
+
+  return team?.organisationId ?? null;
 };
 
 export const getFileServerSide = async ({ type, data, cmekContext }: GetFileOptions) => {
@@ -30,8 +55,17 @@ export const getFileServerSide = async ({ type, data, cmekContext }: GetFileOpti
       });
     }
 
+    const organisationId = await resolveCmekOrganisationId(cmekContext);
+
+    if (!organisationId) {
+      throw new AppError(AppErrorCode.FORBIDDEN, {
+        message: 'Organisation encryption context could not be resolved',
+        statusCode: 403,
+      });
+    }
+
     return await decryptEnvelopeBytesForOrg({
-      organisationId: cmekContext.organisationId,
+      organisationId,
       envelopeId: cmekContext.envelopeId,
       payload: rawBytes,
     });

@@ -7,10 +7,13 @@ describe('CIDR & ISO-3166 geo-fencing access policy engine (F028 / #23)', () => 
     expect(isValidCidr('10.20.0.0/16')).toBe(true);
     expect(isValidCidr('2001:db8::/32')).toBe(true);
     expect(isValidCidr('10.20.0.0/33')).toBe(false);
+    expect(isValidCidr('10.20.0.0/24abc')).toBe(false);
+    expect(isValidCidr('10.20.0.0/024')).toBe(false);
     expect(isValidCidr('not-an-ip/24')).toBe(false);
 
     expect(ipMatchesCidr('10.20.5.9', '10.20.0.0/16')).toBe(true);
     expect(ipMatchesCidr('::ffff:10.20.5.9', '10.20.0.0/16')).toBe(true);
+    expect(ipMatchesCidr('192.0.2.5', '::ffff:192.0.2.0/120')).toBe(true);
     expect(ipMatchesCidr('10.21.0.1', '10.20.0.0/16')).toBe(false);
     expect(ipMatchesCidr('2001:db8:abcd::1', '2001:db8::/32')).toBe(true);
     expect(ipMatchesCidr('2001:db9::1', '2001:db8::/32')).toBe(false);

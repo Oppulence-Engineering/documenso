@@ -25,6 +25,8 @@ export const submitEnvelopeRevisionCommentsRoute = maybeAuthenticatedProcedure
       token,
       cookieHeader: ctx.req.headers.get('cookie'),
       userId: ctx.user?.id,
+      getHeader: (headerName) => ctx.req.headers.get(headerName),
+      socketRemoteAddress: ctx.metadata.requestMetadata.socketRemoteAddress,
     });
 
     return await submitEnvelopeRevisionComments({

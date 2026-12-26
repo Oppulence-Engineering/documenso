@@ -12,6 +12,7 @@ import { extractLegacyIds } from '../../universal/id';
 import type { EnvelopeIdOptions } from '../../utils/envelope';
 import { assertRecipientIdsUnique, mapFieldToLegacyField } from '../../utils/fields';
 import { canRecipientBeModified } from '../../utils/recipients';
+import { hashAccessPin } from '../auth/access-pin';
 import { assertEnvelopeMutable } from '../envelope/assert-envelope-mutable';
 import { getEnvelopeWhereInput } from '../envelope/get-envelope-by-id';
 import { lockEnvelope } from '../envelope/lock-envelope';
@@ -30,6 +31,8 @@ export interface UpdateEnvelopeRecipientsOptions {
     signingOrder?: number | null;
     accessAuth?: TRecipientAccessAuthTypes[];
     actionAuth?: TRecipientActionAuthTypes[];
+    accessPin?: string | null;
+    requireIdv?: boolean;
   }[];
   requestMetadata: ApiRequestMetadata;
 }
@@ -179,6 +182,13 @@ export const updateEnvelopeRecipients = async ({
           ...updateData,
         };
 
+        const nextAccessPinHash =
+          updateData.accessPin === undefined
+            ? undefined
+            : updateData.accessPin === null
+              ? null
+              : hashAccessPin(updateData.accessPin);
+
         const updatedRecipient = await tx.recipient.update({
           where: {
             id: originalRecipient.id,
@@ -193,6 +203,8 @@ export const updateEnvelopeRecipients = async ({
             sendStatus: mergedRecipient.role === RecipientRole.CC ? SendStatus.SENT : SendStatus.NOT_SENT,
             signingStatus: mergedRecipient.role === RecipientRole.CC ? SigningStatus.SIGNED : SigningStatus.NOT_SIGNED,
             authOptions,
+            ...(nextAccessPinHash !== undefined ? { accessPinHash: nextAccessPinHash } : {}),
+            ...(updateData.requireIdv !== undefined ? { requireIdv: updateData.requireIdv } : {}),
           },
           include: {
             fields: true,

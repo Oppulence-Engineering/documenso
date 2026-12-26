@@ -23,6 +23,7 @@ export type CreateWebhookOptions = {
   userId: number;
   webhookUrl: string;
   events: TWebhookV2EventType[];
+  siemCategories?: string[];
 };
 
 export type UpdateWebhookUrlOptions = {
@@ -44,6 +45,7 @@ export type SendWebhookSyncOptions<T extends TWebhookV2EventType> = {
   type: T;
   data: TWebhookV2EventData[T];
   timeoutMs: number;
+  eventId?: string;
 };
 
 export type SendWebhookSyncResult = {
@@ -73,6 +75,7 @@ export class Webhook {
     userId,
     webhookUrl,
     events,
+    siemCategories,
   }: CreateWebhookOptions) {
     assertSecureWebhookUrl(webhookUrl);
     await assertNotPrivateUrl(webhookUrl);
@@ -90,6 +93,7 @@ export class Webhook {
         version: WEBHOOK_VERSION.V2,
         scope,
         events,
+        ...(siemCategories !== undefined ? { siemCategories } : {}),
         secret: generateWebhookSecret(),
         enabled: true,
         userId,
@@ -159,11 +163,12 @@ export class Webhook {
     type,
     data,
     timeoutMs,
+    eventId,
   }: SendWebhookSyncOptions<T>): Promise<SendWebhookSyncResult> {
     const now = new Date();
 
     const event: TWebhookV2Event<T> = {
-      id: prefixedId('evt', 24),
+      id: eventId ?? prefixedId('evt', 24),
       type,
       timestamp: now.toISOString(),
       data,
