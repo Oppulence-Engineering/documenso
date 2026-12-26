@@ -664,6 +664,9 @@ export const createDocumentFromTemplate = async ({
         formValues: formValues ?? undefined,
         metadata: assertValidEnvelopeMetadata(metadata),
         manifestSha256: manifestSha256 ?? undefined,
+        allowNegotiation: template.allowNegotiation,
+        validationWebhookId: template.validationWebhookId,
+        validationFailMode: template.validationFailMode,
         recipients: {
           createMany: {
             data: allFinalRecipients.map((recipient) => {

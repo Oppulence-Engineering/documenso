@@ -483,6 +483,11 @@ model Folder {
   @@index([type])
 }
 
+enum ValidationFailMode {
+  FAIL_CLOSED
+  FAIL_OPEN
+}
+
 enum EnvelopeType {
   DOCUMENT
   TEMPLATE
@@ -526,6 +531,8 @@ model Envelope {
   manifestSha256         String?
   allowNegotiation       Boolean            @default(false)
   supersededByEnvelopeId String?
+  validationWebhookId    String?
+  validationFailMode     ValidationFailMode @default(FAIL_CLOSED)
   visibility             DocumentVisibility @default(EVERYONE)
 
   // Template specific fields.

@@ -11,7 +11,7 @@ import { generateDatabaseId, nanoid, prefixedId } from '@documenso/lib/universal
 import type { CreateDocumentAuditLogDataResponse } from '@documenso/lib/utils/document-audit-logs';
 import { createDocumentAuditLogData } from '@documenso/lib/utils/document-audit-logs';
 import { prisma } from '@documenso/prisma';
-import type { DocumentMeta, DocumentVisibility, TemplateType } from '@prisma/client';
+import type { DocumentMeta, DocumentVisibility, TemplateType, ValidationFailMode } from '@prisma/client';
 import {
   DocumentSource,
   EnvelopeType,
@@ -51,6 +51,7 @@ import { resolveSignatureLevel } from '../signature-level/resolve-signature-leve
 import { getTeamSettings } from '../team/get-team-settings';
 import { assertUserNotDisabledById } from '../user/assert-user-not-disabled';
 import { triggerWebhook } from '../webhooks/trigger/trigger-webhook';
+import { assertValidationWebhookAccessible } from '../webhooks/v2/run-field-validation-hook';
 
 type CreateEnvelopeRecipientFieldOptions = TFieldAndMeta & {
   documentDataId: string;
@@ -120,6 +121,8 @@ export type CreateEnvelopeOptions = {
     manifestSha256?: string | null;
     allowNegotiation?: boolean;
     supersededByEnvelopeId?: string | null;
+    validationWebhookId?: string | null;
+    validationFailMode?: ValidationFailMode;
   };
   attachments?: Array<{
     label: string;
@@ -173,6 +176,8 @@ export const createEnvelope = async ({
     manifestSha256,
     allowNegotiation,
     supersededByEnvelopeId,
+    validationWebhookId,
+    validationFailMode,
   } = data;
 
   const validatedMetadata = assertValidEnvelopeMetadata(rawMetadata);
@@ -196,6 +201,14 @@ export const createEnvelope = async ({
   if (!team) {
     throw new AppError(AppErrorCode.NOT_FOUND, {
       message: 'Team not found',
+    });
+  }
+
+  if (validationWebhookId) {
+    await assertValidationWebhookAccessible({
+      validationWebhookId,
+      teamId,
+      organisationId: team.organisationId,
     });
   }
 
@@ -482,6 +495,8 @@ export const createEnvelope = async ({
         manifestSha256: manifestSha256 ?? undefined,
         allowNegotiation: allowNegotiation ?? false,
         supersededByEnvelopeId: supersededByEnvelopeId ?? undefined,
+        validationWebhookId: validationWebhookId ?? undefined,
+        validationFailMode: validationFailMode ?? undefined,
         source: type === EnvelopeType.DOCUMENT ? DocumentSource.DOCUMENT : DocumentSource.TEMPLATE,
         documentMetaId: documentMeta.id,
 

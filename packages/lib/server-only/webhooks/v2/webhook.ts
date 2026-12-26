@@ -53,6 +53,7 @@ export type SendWebhookSyncResult = {
    * The HTTP status of the response, or 0 when no response arrived.
    */
   responseCode: number;
+  responseBody?: Prisma.InputJsonValue;
   error?: string;
 };
 
@@ -207,6 +208,7 @@ export class Webhook {
         eventId: event.id,
         success: response.ok,
         responseCode: response.status,
+        responseBody,
       };
     } catch (err) {
       const error = err instanceof Error ? err.message : 'Unknown error';

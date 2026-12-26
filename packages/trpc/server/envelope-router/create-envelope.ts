@@ -100,6 +100,8 @@ export const createEnvelopeRouteCaller = async ({
     manifestSha256,
     allowNegotiation,
     supersededByEnvelopeId,
+    validationWebhookId,
+    validationFailMode,
   } = payload;
 
   const { remaining, maximumEnvelopeItemCount, maximumEnvelopeContentCount, maximumEnvelopeContentImageCount } =
@@ -256,6 +258,8 @@ export const createEnvelopeRouteCaller = async ({
       manifestSha256,
       allowNegotiation,
       supersededByEnvelopeId,
+      validationWebhookId,
+      validationFailMode,
     },
     attachments,
     meta,

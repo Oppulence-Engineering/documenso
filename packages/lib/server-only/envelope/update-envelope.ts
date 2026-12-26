@@ -3,7 +3,7 @@ import type { ApiRequestMetadata } from '@documenso/lib/universal/extract-reques
 import type { CreateDocumentAuditLogDataResponse } from '@documenso/lib/utils/document-audit-logs';
 import { createDocumentAuditLogData } from '@documenso/lib/utils/document-audit-logs';
 import { prisma } from '@documenso/prisma';
-import type { DocumentMeta, DocumentVisibility, TemplateType } from '@prisma/client';
+import type { DocumentMeta, DocumentVisibility, TemplateType, ValidationFailMode } from '@prisma/client';
 import { DocumentStatus, EnvelopeType, FolderType, Prisma, WebhookTriggerEvents } from '@prisma/client';
 import { isDeepEqual } from 'remeda';
 
@@ -19,6 +19,7 @@ import { recomputeNextReminderForEnvelope } from '../recipient/update-recipient-
 import { assertCompatibleDictateNextSigner } from '../signature-level/assert-compatible-dictate-next-signer';
 import { assertCompatibleSigningOrder } from '../signature-level/assert-compatible-signing-order';
 import { triggerWebhook } from '../webhooks/trigger/trigger-webhook';
+import { assertValidationWebhookAccessible } from '../webhooks/v2/run-field-validation-hook';
 import { assertEnvelopeMutable } from './assert-envelope-mutable';
 import { getEnvelopeWhereInput } from './get-envelope-by-id';
 
@@ -41,6 +42,8 @@ export type UpdateEnvelopeOptions = {
     manifestSha256?: string | null;
     allowNegotiation?: boolean;
     supersededByEnvelopeId?: string | null;
+    validationWebhookId?: string | null;
+    validationFailMode?: ValidationFailMode;
   };
   meta?: Partial<Omit<DocumentMeta, 'id'>>;
   requestMetadata: ApiRequestMetadata;
@@ -127,6 +130,14 @@ export const updateEnvelope = async ({
         statusCode: 404,
       });
     }
+  }
+
+  if (data.validationWebhookId) {
+    await assertValidationWebhookAccessible({
+      validationWebhookId: data.validationWebhookId,
+      teamId: envelope.teamId,
+      organisationId: envelope.team.organisationId,
+    });
   }
 
   // If no data just return the document since this function is normally chained after a meta update.
@@ -367,6 +378,8 @@ export const updateEnvelope = async ({
         manifestSha256: data.manifestSha256,
         allowNegotiation: data.allowNegotiation,
         supersededByEnvelopeId: data.supersededByEnvelopeId,
+        validationWebhookId: data.validationWebhookId,
+        validationFailMode: data.validationFailMode,
         authOptions,
         folder: folderUpdateQuery,
         documentMeta: {

@@ -30,6 +30,7 @@ import { lockEnvelope } from '../envelope/lock-envelope';
 import { getIsRecipientsTurnToSign } from '../recipient/get-is-recipient-turn';
 import { assertSenderNotDisabled } from '../user/assert-user-not-disabled';
 import { triggerWebhook } from '../webhooks/trigger/trigger-webhook';
+import { runFieldValidationWebhookHook } from '../webhooks/v2/run-field-validation-hook';
 import { assertRecipientAccess2FA } from './assert-recipient-access-2fa';
 import { assertRecipientCanComplete } from './assert-recipient-can-complete';
 import { isRecipientAuthorized } from './is-recipient-authorized';
@@ -158,6 +159,40 @@ export const completeDocumentWithToken = async ({
     userId,
     requestMetadata,
   });
+
+  // Synchronous pre-seal `field.validate` hook (F092/F093 / #19): executed BEFORE
+  // acquiring the envelope row lock, marking the recipient signed, or enqueueing sealing.
+  if (envelope.validationWebhookId) {
+    const recipientFieldsForValidation = await prisma.field.findMany({
+      where: {
+        envelopeId: envelope.id,
+        recipientId: recipient.id,
+      },
+      select: {
+        secondaryId: true,
+        externalId: true,
+        groupId: true,
+        type: true,
+        customText: true,
+        inserted: true,
+      },
+    });
+
+    await runFieldValidationWebhookHook({
+      envelope: {
+        id: envelope.id,
+        externalId: envelope.externalId,
+        teamId: envelope.teamId,
+        validationWebhookId: envelope.validationWebhookId,
+        validationFailMode: envelope.validationFailMode,
+      },
+      recipient: {
+        id: recipient.id,
+        email: recipient.email || recipientOverride?.email || '',
+      },
+      fields: recipientFieldsForValidation,
+    });
+  }
 
   // Signing a field takes the same lock, so no field can change between the checks below and
   // the recipient being marked as signed.

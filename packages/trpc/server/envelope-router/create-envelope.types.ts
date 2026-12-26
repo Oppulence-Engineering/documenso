@@ -15,7 +15,7 @@ import {
 } from '@documenso/lib/types/field';
 import { ZEnvelopeFieldAndMetaSchema } from '@documenso/lib/types/field-meta';
 import { zEmail } from '@documenso/lib/utils/zod';
-import { EnvelopeType } from '@prisma/client';
+import { EnvelopeType, ValidationFailMode } from '@prisma/client';
 import { z } from 'zod';
 import { zfd } from 'zod-form-data';
 
@@ -51,6 +51,8 @@ export const ZCreateEnvelopePayloadSchema = z.object({
   manifestSha256: ZEnvelopeManifestSha256Schema.nullish(),
   allowNegotiation: z.boolean().optional(),
   supersededByEnvelopeId: z.string().min(1).nullish(),
+  validationWebhookId: z.string().min(1).nullish(),
+  validationFailMode: z.nativeEnum(ValidationFailMode).optional(),
   folderId: z
     .string()
     .describe(
