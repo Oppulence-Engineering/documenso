@@ -1,3 +1,4 @@
+import { ZReminderScheduleSchema } from '@documenso/lib/server-only/envelope/scheduling-policy';
 import { ZDocumentAccessAuthTypesSchema, ZDocumentActionAuthTypesSchema } from '@documenso/lib/types/document-auth';
 import { ZDocumentMetaUpdateSchema } from '@documenso/lib/types/document-meta';
 import { ZEnvelopeLiteSchema } from '@documenso/lib/types/envelope';
@@ -48,6 +49,9 @@ export const ZUpdateEnvelopeRequestSchema = z.object({
       accessPolicyJson: ZEnvelopeAccessPolicySchema.nullish(),
       retentionExpiresAt: z.string().datetime().nullish(),
       reassignmentPolicy: z.nativeEnum(ReassignmentPolicy).optional(),
+      scheduledSendAt: z.string().datetime().nullish(),
+      expiresAt: z.string().datetime().nullish(),
+      reminderScheduleJson: ZReminderScheduleSchema.nullish(),
     })
     .describe('The envelope properties to update.')
     .optional(),

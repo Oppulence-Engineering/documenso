@@ -64,6 +64,7 @@ export const WEBHOOK_V2_EVENT_TYPE = {
   SIEM_AUDIT_EVENT: 'siem.audit_event',
   ENVELOPE_ACTIVITY: 'envelope.activity',
   RECIPIENT_REASSIGNED: 'recipient.reassigned',
+  ENVELOPE_EXPIRED: 'envelope.expired',
 } as const;
 
 export type TWebhookV2EventType = (typeof WEBHOOK_V2_EVENT_TYPE)[keyof typeof WEBHOOK_V2_EVENT_TYPE];
@@ -222,6 +223,13 @@ export type TWebhookV2EventData = {
     initiatedBy: 'RECIPIENT' | 'TEAM_MEMBER';
     reassignedAt: string;
   };
+  [WEBHOOK_V2_EVENT_TYPE.ENVELOPE_EXPIRED]: {
+    envelopeId: string;
+    externalId: string | null;
+    title: string;
+    expiresAt: string;
+    expiredAt: string;
+  };
 };
 
 /**
@@ -251,6 +259,7 @@ export const WEBHOOK_V2_REDACTED_FIELDS: Record<TWebhookV2EventType, string[]> =
   [WEBHOOK_V2_EVENT_TYPE.SIEM_AUDIT_EVENT]: [],
   [WEBHOOK_V2_EVENT_TYPE.ENVELOPE_ACTIVITY]: [],
   [WEBHOOK_V2_EVENT_TYPE.RECIPIENT_REASSIGNED]: [],
+  [WEBHOOK_V2_EVENT_TYPE.ENVELOPE_EXPIRED]: [],
 };
 
 export const isWebhookV2ReplayableEventType = (eventType: string | null | undefined): boolean => {

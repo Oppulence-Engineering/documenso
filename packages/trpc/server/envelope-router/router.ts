@@ -31,6 +31,7 @@ import { getEnvelopeRecipientRoute } from './envelope-recipients/get-envelope-re
 import { rejectEnvelopeRecipientOnBehalfOfRoute } from './envelope-recipients/reject-envelope-recipient-on-behalf-of';
 import { reportRecipientRoute } from './envelope-recipients/report-recipient';
 import { updateEnvelopeRecipientsRoute } from './envelope-recipients/update-envelope-recipients';
+import { setEnvelopeScheduleRoute } from './envelope-schedule';
 import {
   diffEnvelopeVersionsRoute,
   getEnvelopeVersionsRoute,
@@ -155,6 +156,9 @@ export const envelopeRouter = router({
   versions: {
     get: getEnvelopeVersionsRoute,
     diff: diffEnvelopeVersionsRoute,
+  },
+  schedule: {
+    set: setEnvelopeScheduleRoute,
   },
   legalHold: {
     set: setEnvelopeLegalHoldRoute,

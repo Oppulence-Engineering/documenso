@@ -31,6 +31,7 @@ import { triggerWebhook } from '../webhooks/trigger/trigger-webhook';
 import { assertValidationWebhookAccessible } from '../webhooks/v2/run-field-validation-hook';
 import { assertEnvelopeMutable } from './assert-envelope-mutable';
 import { getEnvelopeWhereInput } from './get-envelope-by-id';
+import { assertValidScheduleWindow, type ReminderSchedule, ZReminderScheduleSchema } from './scheduling-policy';
 
 export type UpdateEnvelopeOptions = {
   userId: number;
@@ -59,6 +60,9 @@ export type UpdateEnvelopeOptions = {
     accessPolicyJson?: EnvelopeAccessPolicy | null;
     retentionExpiresAt?: string | Date | null;
     reassignmentPolicy?: ReassignmentPolicy;
+    scheduledSendAt?: string | Date | null;
+    expiresAt?: string | Date | null;
+    reminderScheduleJson?: ReminderSchedule | null;
   };
   meta?: Partial<Omit<DocumentMeta, 'id'>>;
   requestMetadata: ApiRequestMetadata;
@@ -169,6 +173,36 @@ export const updateEnvelope = async ({
         : data.retentionExpiresAt instanceof Date
           ? data.retentionExpiresAt
           : new Date(data.retentionExpiresAt);
+
+  const nextScheduledSendAt =
+    data.scheduledSendAt === undefined
+      ? undefined
+      : data.scheduledSendAt === null
+        ? null
+        : data.scheduledSendAt instanceof Date
+          ? data.scheduledSendAt
+          : new Date(data.scheduledSendAt);
+
+  const nextExpiresAt =
+    data.expiresAt === undefined
+      ? undefined
+      : data.expiresAt === null
+        ? null
+        : data.expiresAt instanceof Date
+          ? data.expiresAt
+          : new Date(data.expiresAt);
+
+  assertValidScheduleWindow({
+    scheduledSendAt: nextScheduledSendAt === undefined ? envelope.scheduledSendAt : nextScheduledSendAt,
+    expiresAt: nextExpiresAt === undefined ? envelope.expiresAt : nextExpiresAt,
+  });
+
+  const nextReminderScheduleJson =
+    data.reminderScheduleJson === undefined
+      ? undefined
+      : data.reminderScheduleJson === null
+        ? Prisma.DbNull
+        : ZReminderScheduleSchema.parse(data.reminderScheduleJson);
 
   if (data.validationWebhookId) {
     await assertValidationWebhookAccessible({
@@ -424,6 +458,9 @@ export const updateEnvelope = async ({
         accessPolicyJson: nextAccessPolicyJson,
         retentionExpiresAt: nextRetentionExpiresAt,
         reassignmentPolicy: data.reassignmentPolicy,
+        scheduledSendAt: nextScheduledSendAt,
+        expiresAt: nextExpiresAt,
+        reminderScheduleJson: nextReminderScheduleJson,
         authOptions,
         folder: folderUpdateQuery,
         documentMeta: {

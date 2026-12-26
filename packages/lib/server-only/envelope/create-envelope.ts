@@ -67,6 +67,7 @@ import { getTeamSettings } from '../team/get-team-settings';
 import { assertUserNotDisabledById } from '../user/assert-user-not-disabled';
 import { triggerWebhook } from '../webhooks/trigger/trigger-webhook';
 import { assertValidationWebhookAccessible } from '../webhooks/v2/run-field-validation-hook';
+import { assertValidScheduleWindow, type ReminderSchedule, ZReminderScheduleSchema } from './scheduling-policy';
 
 type CreateEnvelopeRecipientFieldOptions = TFieldAndMeta & {
   documentDataId: string;
@@ -147,6 +148,9 @@ export type CreateEnvelopeOptions = {
     accessPolicyJson?: EnvelopeAccessPolicy | null;
     retentionExpiresAt?: Date | null;
     reassignmentPolicy?: ReassignmentPolicy;
+    scheduledSendAt?: Date | null;
+    expiresAt?: Date | null;
+    reminderScheduleJson?: ReminderSchedule | null;
   };
   attachments?: Array<{
     label: string;
@@ -208,6 +212,9 @@ export const createEnvelope = async ({
     accessPolicyJson,
     retentionExpiresAt,
     reassignmentPolicy,
+    scheduledSendAt,
+    expiresAt,
+    reminderScheduleJson,
   } = data;
 
   if (requireFreshStepUp) {
@@ -217,6 +224,16 @@ export const createEnvelope = async ({
   const validatedAccessPolicy =
     accessPolicyJson !== undefined && accessPolicyJson !== null
       ? ZEnvelopeAccessPolicySchema.parse(accessPolicyJson)
+      : undefined;
+
+  assertValidScheduleWindow({
+    scheduledSendAt,
+    expiresAt,
+  });
+
+  const validatedReminderSchedule =
+    reminderScheduleJson !== undefined && reminderScheduleJson !== null
+      ? ZReminderScheduleSchema.parse(reminderScheduleJson)
       : undefined;
   const envelopeAccessPinHash = accessPin ? hashAccessPin(accessPin) : undefined;
 
@@ -573,6 +590,9 @@ export const createEnvelope = async ({
         accessPolicyJson: validatedAccessPolicy,
         retentionExpiresAt: retentionExpiresAt ?? undefined,
         reassignmentPolicy: reassignmentPolicy ?? undefined,
+        scheduledSendAt: scheduledSendAt ?? undefined,
+        expiresAt: expiresAt ?? undefined,
+        reminderScheduleJson: validatedReminderSchedule,
         source: type === EnvelopeType.DOCUMENT ? DocumentSource.DOCUMENT : DocumentSource.TEMPLATE,
         documentMetaId: documentMeta.id,
 
