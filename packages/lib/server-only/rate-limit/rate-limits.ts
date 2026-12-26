@@ -198,3 +198,9 @@ export const envelopeContentRateLimit = createRateLimit({
   max: 20,
   window: '1m',
 });
+
+export const publicVerifyRateLimit = createRateLimit({
+  action: 'api.public-verify',
+  max: 60,
+  window: '1m',
+});

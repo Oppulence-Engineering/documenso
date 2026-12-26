@@ -364,16 +364,22 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
         },
       });
 
+      const itemHashes = sealProof.items.map((item) => item.postSealSha256);
+
       await tx.envelopeSealProof.upsert({
         where: {
           envelopeId: envelope.id,
         },
         create: {
           envelopeId: envelope.id,
+          postSealSha256: sealProof.postSealSha256,
+          itemHashes,
           // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
           proof: sealProof as unknown as Prisma.InputJsonValue,
         },
         update: {
+          postSealSha256: sealProof.postSealSha256,
+          itemHashes,
           // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
           proof: sealProof as unknown as Prisma.InputJsonValue,
         },

@@ -1511,10 +1511,14 @@ model ApiIdempotencyKey {
 }
 
 model EnvelopeSealProof {
-  id         String   @id @default(cuid())
-  envelopeId String   @unique
-  envelope   Envelope @relation(fields: [envelopeId], references: [id], onDelete: Cascade)
-  proof      Json
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  id             String   @id @default(cuid())
+  envelopeId     String   @unique
+  envelope       Envelope @relation(fields: [envelopeId], references: [id], onDelete: Cascade)
+  postSealSha256 String?
+  itemHashes     String[] @default([])
+  proof          Json
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([postSealSha256])
 }
