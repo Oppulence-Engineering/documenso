@@ -53,6 +53,11 @@ export type CompleteDocumentWithTokenOptions = {
     email?: string;
     name?: string;
   };
+  esignConsent?: {
+    accepted: true;
+    consentedAtIso: string;
+    disclosureVersion?: string;
+  };
 };
 
 export const completeDocumentWithToken = async ({
@@ -64,6 +69,7 @@ export const completeDocumentWithToken = async ({
   requestMetadata,
   nextSigner: dictatedNextSigner,
   recipientOverride,
+  esignConsent,
 }: CompleteDocumentWithTokenOptions) => {
   const envelope = await prisma.envelope.findFirst({
     where: {
@@ -345,6 +351,7 @@ export const completeDocumentWithToken = async ({
           recipientId: lockedRecipient.id,
           recipientRole: lockedRecipient.role,
           actionAuth: authOptions.derivedRecipientActionAuth,
+          ...(esignConsent ? { esignConsent } : {}),
         },
       }),
     });

@@ -1,13 +1,15 @@
+import { useCurrentEnvelopeRender } from '@documenso/lib/client-only/providers/envelope-render-provider';
 import { Button } from '@documenso/ui/primitives/button';
 
 import { Plural, Trans } from '@lingui/react/macro';
 import { RecipientRole } from '@prisma/client';
 import { motion } from 'framer-motion';
 import { LucideChevronDown, LucideChevronUp } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { match } from 'ts-pattern';
 
-import { SIGNING_VIEWPORT_OVERLAY_ATTRIBUTE } from '~/utils/scroll-to-signing-field';
+import { useSigningDraftAutosave } from '~/hooks/use-signing-draft-autosave';
+import { SIGNING_VIEWPORT_OVERLAY_ATTRIBUTE, scrollToSigningField } from '~/utils/scroll-to-signing-field';
 
 import EnvelopeSignerForm from '../envelope-signing/envelope-signer-form';
 import { EnvelopeSignerCompleteDialog } from '../envelope-signing/envelope-signing-complete-dialog';
@@ -15,8 +17,38 @@ import { useRequiredEnvelopeSigningContext } from './envelope-signing-provider';
 
 export const DocumentSigningMobileWidget = () => {
   const [isExpanded, setIsExpanded] = useState(false);
+  const [isVirtualKeyboardOpen, setIsVirtualKeyboardOpen] = useState(false);
+  const hasAutoResumedRef = useRef(false);
 
-  const { recipientFieldsRemaining, recipient, requiredRecipientFields } = useRequiredEnvelopeSigningContext();
+  const { currentEnvelopeItem, setCurrentEnvelopeItem } = useCurrentEnvelopeRender();
+  const {
+    envelope,
+    recipientFields,
+    recipientFieldsRemaining,
+    pendingRecipientSigningItems,
+    recipient,
+    requiredRecipientFields,
+    fullName,
+    email,
+    setFullName,
+    setEmail,
+  } = useRequiredEnvelopeSigningContext();
+
+  const { isOffline } = useSigningDraftAutosave({
+    envelopeId: envelope.id,
+    recipientId: recipient.id,
+    fullName,
+    email,
+    onRestoreIdentity: ({ fullName: savedName, email: savedEmail }) => {
+      if (savedName && !fullName) {
+        setFullName(savedName);
+      }
+
+      if (savedEmail && !email) {
+        setEmail(savedEmail);
+      }
+    },
+  });
 
   /**
    * Pre open the widget for assistants to let them know it's there.
@@ -25,12 +57,63 @@ export const DocumentSigningMobileWidget = () => {
     if (recipient.role === RecipientRole.ASSISTANT) {
       setIsExpanded(true);
     }
+  }, [recipient.role]);
+
+  // Resume returning signers directly at the next uncompleted required field when progress already exists.
+  useEffect(() => {
+    if (hasAutoResumedRef.current) {
+      return;
+    }
+
+    const hasAlreadySignedFields = recipientFields.some((field) => field.inserted);
+    const nextField = pendingRecipientSigningItems[0]?.primaryField;
+
+    if (hasAlreadySignedFields && nextField) {
+      hasAutoResumedRef.current = true;
+      scrollToSigningField({
+        field: nextField,
+        currentEnvelopeItemId: currentEnvelopeItem?.id,
+        setCurrentEnvelopeItem,
+      });
+    }
+  }, [currentEnvelopeItem?.id, pendingRecipientSigningItems, recipientFields, setCurrentEnvelopeItem]);
+
+  // Avoid obscuring active inputs when mobile virtual keyboards open.
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.visualViewport) {
+      return;
+    }
+
+    const viewport = window.visualViewport;
+    const handleViewportResize = () => {
+      const keyboardHeight = window.innerHeight - viewport.height;
+      setIsVirtualKeyboardOpen(keyboardHeight > 150);
+    };
+
+    viewport.addEventListener('resize', handleViewportResize);
+
+    return () => {
+      viewport.removeEventListener('resize', handleViewportResize);
+    };
   }, []);
 
+  if (isVirtualKeyboardOpen) {
+    return null;
+  }
+
   return (
-    <div className="pointer-events-none fixed right-0 bottom-0 left-0 z-50 flex justify-center px-2 pb-2 sm:px-4 sm:pb-6">
+    <div className="pointer-events-none fixed right-0 bottom-0 left-0 z-50 flex justify-center px-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] sm:px-4 sm:pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
       <div className="pointer-events-auto w-full max-w-[760px]" {...{ [SIGNING_VIEWPORT_OVERLAY_ATTRIBUTE]: '' }}>
         <div className="overflow-hidden rounded-xl border border-border bg-card shadow-2xl">
+          {isOffline && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="bg-amber-500/15 px-4 py-1.5 text-amber-800 text-xs dark:text-amber-200"
+            >
+              <Trans>Offline — progress saved locally until connection returns.</Trans>
+            </div>
+          )}
           {/* Main Header Bar */}
           <div className="flex items-center justify-between gap-4 p-4">
             <div className="flex-1">

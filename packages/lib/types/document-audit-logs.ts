@@ -575,6 +575,13 @@ export const ZDocumentAuditLogEventDocumentRecipientCompleteSchema = z.object({
 
       return Array.isArray(unknownValue) ? unknownValue : [unknownValue];
     }, z.array(ZRecipientActionAuthTypesSchema)),
+    esignConsent: z
+      .object({
+        accepted: z.boolean(),
+        consentedAtIso: z.string(),
+        disclosureVersion: z.string().optional(),
+      })
+      .optional(),
   }),
 });
 

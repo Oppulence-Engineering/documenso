@@ -49,10 +49,10 @@ import { DocumentSigningRejectDialog } from '~/components/general/document-signi
 import { DocumentSigningSignatureField } from '~/components/general/document-signing/document-signing-signature-field';
 import { DocumentSigningTextField } from '~/components/general/document-signing/document-signing-text-field';
 import PDFViewerLazy from '~/components/general/pdf-viewer/pdf-viewer-lazy';
-
+import { SIGNING_VIEWPORT_OVERLAY_ATTRIBUTE } from '~/utils/scroll-to-signing-field';
 import { AccessibleFieldSummaryV1 } from './accessible-field-summary';
 import { useRequiredDocumentSigningAuthContext } from './document-signing-auth-provider';
-import { DocumentSigningCompleteDialog } from './document-signing-complete-dialog';
+import { DocumentSigningCompleteDialog, type EsignConsentPayload } from './document-signing-complete-dialog';
 import { DocumentSigningRecipientProvider } from './document-signing-recipient-provider';
 
 type DocumentSigningBranding = {
@@ -117,13 +117,15 @@ export const DocumentSigningPageViewV1 = ({
   const completeDocument = async (options: {
     accessAuthOptions?: TRecipientAccessAuth;
     nextSigner?: { email: string; name: string };
+    esignConsent?: EsignConsentPayload;
   }) => {
-    const { accessAuthOptions, nextSigner } = options;
+    const { accessAuthOptions, nextSigner, esignConsent } = options;
 
     const payload = {
       token: recipient.token,
       documentId: document.id,
       accessAuthOptions,
+      esignConsent,
       ...(nextSigner?.email && nextSigner?.name ? { nextSigner } : {}),
     };
 
@@ -277,8 +279,9 @@ export const DocumentSigningPageViewV1 = ({
 
           <div
             key={isExpanded ? 'expanded' : 'collapsed'}
-            className="group/document-widget fixed bottom-6 left-0 z-50 h-fit max-h-[calc(100dvh-2rem)] w-full flex-shrink-0 px-4 md:sticky md:top-4 md:bottom-[unset] md:z-auto md:w-[350px] md:px-0"
+            className="group/document-widget fixed bottom-0 left-0 z-50 h-fit max-h-[calc(100dvh-2rem)] w-full flex-shrink-0 px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] md:sticky md:top-4 md:bottom-[unset] md:z-auto md:w-[350px] md:px-0 md:pb-0"
             data-expanded={isExpanded || undefined}
+            {...{ [SIGNING_VIEWPORT_OVERLAY_ATTRIBUTE]: '' }}
           >
             <div className="flex w-full flex-col rounded-xl border border-border bg-widget px-4 py-4 md:py-6">
               <div className="flex items-center justify-between gap-x-2">
@@ -306,9 +309,12 @@ export const DocumentSigningPageViewV1 = ({
                           isComplete={!fieldsContainUnsignedRequiredField(fields)}
                           fieldsValidated={fieldsValidated}
                           disabled={!isRecipientsTurn}
-                          onSignatureComplete={async (nextSigner, accessAuthOptions) =>
-                            completeDocument({ nextSigner, accessAuthOptions })
-                          }
+                          onSignatureComplete={async (
+                            nextSigner,
+                            accessAuthOptions,
+                            _recipientOverride,
+                            esignConsent,
+                          ) => completeDocument({ nextSigner, accessAuthOptions, esignConsent })}
                           recipient={recipient}
                           allowDictateNextSigner={nextRecipient && documentMeta?.allowDictateNextSigner}
                           defaultNextSigner={

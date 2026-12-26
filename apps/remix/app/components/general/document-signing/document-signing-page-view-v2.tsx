@@ -274,8 +274,8 @@ export const DocumentSigningPageViewV2 = () => {
                 </div>
               )}
 
-              {/* Mobile widget - Additional padding to allow users to scroll */}
-              <div className="block pb-28 lg:hidden">
+              {/* Mobile widget - Additional bottom clearance prevents overlapping virtual keyboards or AGPL footer */}
+              <div className="block pb-44 lg:hidden">
                 <DocumentSigningMobileWidget />
               </div>
             </div>

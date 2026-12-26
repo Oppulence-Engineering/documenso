@@ -174,6 +174,13 @@ export const ZCompleteDocumentWithTokenMutationSchema = z.object({
       name: z.string().max(255).optional(),
     })
     .optional(),
+  esignConsent: z
+    .object({
+      accepted: z.literal(true),
+      consentedAtIso: z.string().datetime(),
+      disclosureVersion: z.string().max(64).optional(),
+    })
+    .optional(),
 });
 
 export type TCompleteDocumentWithTokenMutationSchema = z.infer<typeof ZCompleteDocumentWithTokenMutationSchema>;

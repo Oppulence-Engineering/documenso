@@ -79,7 +79,16 @@ export const buildEsignConsentSummary = ({
   completedLog,
 }: {
   openedLog?: Pick<TDocumentAuditLogBaseSchema, 'createdAt' | 'ipAddress' | 'userAgent'> | null;
-  completedLog?: Pick<TDocumentAuditLogBaseSchema, 'createdAt' | 'ipAddress' | 'userAgent'> | null;
+  completedLog?:
+    | (Pick<TDocumentAuditLogBaseSchema, 'createdAt' | 'ipAddress' | 'userAgent'> & {
+        data?: {
+          esignConsent?: {
+            accepted?: boolean;
+            consentedAtIso?: string;
+          };
+        } | null;
+      })
+    | null;
 }): EsignConsentSummary => {
   const consentLog = completedLog ?? openedLog ?? null;
 
@@ -91,8 +100,13 @@ export const buildEsignConsentSummary = ({
     };
   }
 
+  const explicitConsentedAt =
+    completedLog?.data?.esignConsent?.accepted && completedLog.data.esignConsent.consentedAtIso
+      ? completedLog.data.esignConsent.consentedAtIso
+      : null;
+
   return {
-    consentedAtIso: consentLog.createdAt.toISOString(),
+    consentedAtIso: explicitConsentedAt ?? consentLog.createdAt.toISOString(),
     ipAddress: consentLog.ipAddress ?? null,
     userAgent: consentLog.userAgent ?? null,
   };

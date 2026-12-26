@@ -33,6 +33,12 @@ import { getSigningCompletionErrorMessage } from '~/utils/toast-error-messages';
 
 import { useRequiredDocumentSigningAuthContext } from './document-signing-auth-provider';
 
+export type EsignConsentPayload = {
+  accepted: true;
+  consentedAtIso: string;
+  disclosureVersion: string;
+};
+
 export type DocumentSigningCompleteDialogProps = {
   isSubmitting: boolean;
   documentTitle: string;
@@ -47,6 +53,7 @@ export type DocumentSigningCompleteDialogProps = {
     nextSigner?: { name: string; email: string },
     accessAuthOptions?: TRecipientAccessAuth,
     directRecipient?: { name: string; email: string },
+    esignConsent?: EsignConsentPayload,
   ) => void | Promise<void>;
   recipient: Pick<Recipient, 'name' | 'email' | 'role' | 'token'>;
   disabled?: boolean;
@@ -110,6 +117,8 @@ export const DocumentSigningCompleteDialog = ({
 
   const [showTwoFactorForm, setShowTwoFactorForm] = useState(false);
   const [twoFactorValidationError, setTwoFactorValidationError] = useState<string | null>(null);
+  const [hasEsignConsent, setHasEsignConsent] = useState(false);
+  const [esignConsentedAtIso, setEsignConsentedAtIso] = useState<string | null>(null);
 
   const { derivedRecipientAccessAuth } = useRequiredDocumentSigningAuthContext();
 
@@ -179,7 +188,15 @@ export const DocumentSigningCompleteDialog = ({
       const nextSigner =
         allowDictateNextSigner && data.name && data.email ? { name: data.name, email: data.email } : undefined;
 
-      await onSignatureComplete(nextSigner, data.accessAuthOptions, recipientOverridePayload);
+      const esignConsent: EsignConsentPayload | undefined = hasEsignConsent
+        ? {
+            accepted: true,
+            consentedAtIso: esignConsentedAtIso ?? new Date().toISOString(),
+            disclosureVersion: 'esign-ueta-v1',
+          }
+        : undefined;
+
+      await onSignatureComplete(nextSigner, data.accessAuthOptions, recipientOverridePayload, esignConsent);
     } catch (error) {
       const err = AppError.parseError(error);
 
@@ -409,19 +426,32 @@ export const DocumentSigningCompleteDialog = ({
                     </div>
                   )}
 
-                  <DocumentSigningDisclosure />
+                  <DocumentSigningDisclosure
+                    requireExplicitConsent={true}
+                    consented={hasEsignConsent}
+                    onConsentedChange={(checked) => {
+                      setHasEsignConsent(checked);
+                      setEsignConsentedAtIso(checked ? new Date().toISOString() : null);
+                    }}
+                  />
 
-                  <DialogFooter className="mt-4">
+                  <DialogFooter className="mt-4 gap-2">
                     <Button
                       type="button"
                       variant="secondary"
+                      className="min-h-11"
                       onClick={() => setShowDialog(false)}
                       disabled={form.formState.isSubmitting}
                     >
                       <Trans>Cancel</Trans>
                     </Button>
 
-                    <Button type="submit" disabled={!isComplete} loading={form.formState.isSubmitting}>
+                    <Button
+                      type="submit"
+                      className="min-h-11"
+                      disabled={!isComplete || !hasEsignConsent}
+                      loading={form.formState.isSubmitting}
+                    >
                       {match(recipient.role)
                         .with(RecipientRole.VIEWER, () => <Trans>Mark as Viewed</Trans>)
                         .with(RecipientRole.SIGNER, () => <Trans>Sign</Trans>)
