@@ -23,6 +23,7 @@ import { DocumentSigningRecipientProvider } from '~/components/general/document-
 import { EnvelopeSigningProvider } from '~/components/general/document-signing/envelope-signing-provider';
 import { superLoaderJson, useSuperLoaderData } from '~/utils/super-json-loader';
 
+import { getEmbedAllowedOriginsForTeamId } from '../../../../server/embed-csp';
 import type { Route } from './+types/direct.$token';
 
 async function handleV1Loader({ params, request }: Route.LoaderArgs) {
@@ -42,7 +43,10 @@ async function handleV1Loader({ params, request }: Route.LoaderArgs) {
     throw new Response('Not found', { status: 404 });
   }
 
-  const organisationClaim = await getOrganisationClaimByTeamId({ teamId: template.teamId });
+  const [organisationClaim, embedAllowedOrigins] = await Promise.all([
+    getOrganisationClaimByTeamId({ teamId: template.teamId }),
+    getEmbedAllowedOriginsForTeamId(template.teamId),
+  ]);
 
   const allowEmbedSigningWhitelabel = organisationClaim.flags.embedSigningWhiteLabel;
   const hidePoweredBy = organisationClaim.flags.hidePoweredBy;
@@ -127,6 +131,7 @@ async function handleV1Loader({ params, request }: Route.LoaderArgs) {
     fields,
     hidePoweredBy,
     allowEmbedSigningWhitelabel,
+    embedAllowedOrigins,
   };
 }
 
@@ -242,12 +247,15 @@ async function handleV2Loader({ params, request }: Route.LoaderArgs) {
     });
   });
 
+  const embedAllowedOrigins = await getEmbedAllowedOriginsForTeamId(envelope.teamId);
+
   return {
     token,
     user,
     envelopeForSigning,
     hidePoweredBy,
     allowEmbedSigningWhitelabel,
+    embedAllowedOrigins,
   };
 }
 
@@ -322,7 +330,8 @@ export default function EmbedDirectTemplatePage() {
 }
 
 const EmbedDirectTemplatePageV1 = ({ data }: { data: Awaited<ReturnType<typeof handleV1Loader>> }) => {
-  const { token, user, template, recipient, fields, hidePoweredBy, allowEmbedSigningWhitelabel } = data;
+  const { token, user, template, recipient, fields, hidePoweredBy, allowEmbedSigningWhitelabel, embedAllowedOrigins } =
+    data;
 
   return (
     <DocumentSigningProvider
@@ -345,6 +354,7 @@ const EmbedDirectTemplatePageV1 = ({ data }: { data: Awaited<ReturnType<typeof h
             metadata={template.templateMeta}
             hidePoweredBy={hidePoweredBy}
             allowWhiteLabelling={allowEmbedSigningWhitelabel}
+            embedAllowedOrigins={embedAllowedOrigins}
           />
         </DocumentSigningRecipientProvider>
       </DocumentSigningAuthProvider>
@@ -353,7 +363,7 @@ const EmbedDirectTemplatePageV1 = ({ data }: { data: Awaited<ReturnType<typeof h
 };
 
 const EmbedDirectTemplatePageV2 = ({ data }: { data: Awaited<ReturnType<typeof handleV2Loader>> }) => {
-  const { token, user, envelopeForSigning, hidePoweredBy, allowEmbedSigningWhitelabel } = data;
+  const { token, user, envelopeForSigning, hidePoweredBy, allowEmbedSigningWhitelabel, embedAllowedOrigins } = data;
 
   const { envelope, recipient } = envelopeForSigning;
 
@@ -380,6 +390,7 @@ const EmbedDirectTemplatePageV2 = ({ data }: { data: Awaited<ReturnType<typeof h
           <EmbedSignDocumentV2ClientPage
             hidePoweredBy={hidePoweredBy}
             allowWhitelabelling={allowEmbedSigningWhitelabel}
+            embedAllowedOrigins={embedAllowedOrigins}
           />
         </EnvelopeRenderProvider>
       </DocumentSigningAuthProvider>

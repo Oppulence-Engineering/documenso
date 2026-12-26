@@ -30,8 +30,9 @@ import { filesRoute } from './api/files/files';
 import { bodyLimitMiddleware } from './body-limit-middleware';
 import { type AppContext, appContext } from './context';
 import { csrfMiddleware } from './csrf-middleware';
+import { resolveEmbedSigningFrameAncestors } from './embed-csp';
 import { appMiddleware } from './middleware';
-import { securityHeadersMiddleware } from './security-headers';
+import { FRAME_ANCESTORS_OVERRIDE_KEY, securityHeadersMiddleware } from './security-headers';
 import { openApiTrpcServerHandler } from './trpc/hono-trpc-open-api';
 import { reactRouterTrpcServer } from './trpc/hono-trpc-remix';
 
@@ -45,6 +46,7 @@ export interface HonoEnv {
     context: AppContext;
     logger: Logger;
     cspNonce: string;
+    frameAncestorsOverride?: string | null;
   };
 }
 
@@ -75,6 +77,13 @@ app.use(appContext);
  * carries the header.
  */
 app.use(securityHeadersMiddleware);
+app.use('/embed/*', async (c, next) => {
+  const frameAncestors = await resolveEmbedSigningFrameAncestors(c.req.path, c.req.raw).catch(() => null);
+  if (frameAncestors) {
+    c.set(FRAME_ANCESTORS_OVERRIDE_KEY, frameAncestors);
+  }
+  await next();
+});
 
 /**
  * RR7 app middleware.

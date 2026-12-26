@@ -33,6 +33,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useState } from 'react';
 
 import PDFViewerLazy from '~/components/general/pdf-viewer/pdf-viewer-lazy';
 import { injectCss } from '~/utils/css-vars';
+import { postEmbedParentMessage } from '~/utils/embed-post-message';
 import { getSigningCompletionErrorMessage } from '~/utils/toast-error-messages';
 
 import { DocumentSigningAttachmentsPopover } from '../general/document-signing/document-signing-attachments-popover';
@@ -60,6 +61,7 @@ export type EmbedSignDocumentV1ClientPageProps = {
   allowWhitelabelling?: boolean;
   allRecipients?: RecipientWithFields[];
   clientUserId?: string | null;
+  embedAllowedOrigins?: string[];
 };
 
 export const EmbedSignDocumentV1ClientPage = ({
@@ -77,6 +79,7 @@ export const EmbedSignDocumentV1ClientPage = ({
   allowWhitelabelling = false,
   allRecipients = [],
   clientUserId = null,
+  embedAllowedOrigins = [],
 }: EmbedSignDocumentV1ClientPageProps) => {
   const { _ } = useLingui();
   const { toast } = useToast();
@@ -154,15 +157,13 @@ export const EmbedSignDocumentV1ClientPage = ({
 
       // TSP envelopes return a CSC authorize URL that only the v2 embed can run.
       if (result.status === 'REDIRECT') {
-        if (window.parent) {
-          window.parent.postMessage(
-            {
-              action: 'document-error',
-              data: null,
-            },
-            '*',
-          );
-        }
+        postEmbedParentMessage(
+          {
+            action: 'document-error',
+            data: null,
+          },
+          embedAllowedOrigins,
+        );
 
         toast({
           title: _(msg`Unable to sign document`),
@@ -173,19 +174,17 @@ export const EmbedSignDocumentV1ClientPage = ({
         return;
       }
 
-      if (window.parent) {
-        window.parent.postMessage(
-          {
-            action: 'document-completed',
-            data: {
-              token,
-              documentId,
-              recipientId: recipient.id,
-            },
+      postEmbedParentMessage(
+        {
+          action: 'document-completed',
+          data: {
+            token,
+            documentId,
+            recipientId: recipient.id,
           },
-          '*',
-        );
-      }
+        },
+        embedAllowedOrigins,
+      );
 
       setHasCompletedDocument(true);
     } catch (err) {
@@ -197,15 +196,13 @@ export const EmbedSignDocumentV1ClientPage = ({
         envelopeId,
       });
 
-      if (window.parent) {
-        window.parent.postMessage(
-          {
-            action: 'document-error',
-            data: null,
-          },
-          '*',
-        );
-      }
+      postEmbedParentMessage(
+        {
+          action: 'document-error',
+          data: null,
+        },
+        embedAllowedOrigins,
+      );
 
       const error = AppError.parseError(err);
       const toastMessage = getSigningCompletionErrorMessage(error.code);
@@ -219,20 +216,18 @@ export const EmbedSignDocumentV1ClientPage = ({
   };
 
   const onDocumentRejected = (reason: string) => {
-    if (window.parent) {
-      window.parent.postMessage(
-        {
-          action: 'document-rejected',
-          data: {
-            token,
-            documentId,
-            recipientId: recipient.id,
-            reason,
-          },
+    postEmbedParentMessage(
+      {
+        action: 'document-rejected',
+        data: {
+          token,
+          documentId,
+          recipientId: recipient.id,
+          reason,
         },
-        '*',
-      );
-    }
+      },
+      embedAllowedOrigins,
+    );
 
     setHasRejectedDocument(true);
   };
@@ -297,12 +292,8 @@ export const EmbedSignDocumentV1ClientPage = ({
   }, []);
 
   useEffect(() => {
-    if (!window.parent) {
-      return;
-    }
-
     if (hasRejectedDocument) {
-      window.parent.postMessage(
+      postEmbedParentMessage(
         {
           action: 'document-rejected',
           data: {
@@ -311,14 +302,14 @@ export const EmbedSignDocumentV1ClientPage = ({
             recipientId: recipient.id,
           },
         },
-        '*',
+        embedAllowedOrigins,
       );
 
       return;
     }
 
     if (hasCompletedDocument) {
-      window.parent.postMessage(
+      postEmbedParentMessage(
         {
           action: 'document-completed',
           data: {
@@ -327,7 +318,7 @@ export const EmbedSignDocumentV1ClientPage = ({
             recipientId: recipient.id,
           },
         },
-        '*',
+        embedAllowedOrigins,
       );
     }
 
@@ -335,16 +326,16 @@ export const EmbedSignDocumentV1ClientPage = ({
   }, []);
 
   useEffect(() => {
-    if (hasFinishedInit && hasDocumentLoaded && window.parent) {
-      window.parent.postMessage(
+    if (hasFinishedInit && hasDocumentLoaded) {
+      postEmbedParentMessage(
         {
           action: 'document-ready',
           data: null,
         },
-        '*',
+        embedAllowedOrigins,
       );
     }
-  }, [hasFinishedInit, hasDocumentLoaded]);
+  }, [hasFinishedInit, hasDocumentLoaded, embedAllowedOrigins]);
 
   if (hasRejectedDocument) {
     return <EmbedDocumentRejected />;

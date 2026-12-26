@@ -1,22 +1,24 @@
 import { Trans } from '@lingui/react/macro';
 import { useEffect, useState } from 'react';
 
-export const EmbedSenderDisabled = () => {
+import { postEmbedParentMessage } from '~/utils/embed-post-message';
+
+export const EmbedSenderDisabled = ({ embedAllowedOrigins }: { embedAllowedOrigins?: string[] } = {}) => {
   const [hasPostedMessage, setHasPostedMessage] = useState(false);
 
   useEffect(() => {
-    if (window.parent && !hasPostedMessage) {
-      window.parent.postMessage(
+    if (!hasPostedMessage) {
+      postEmbedParentMessage(
         {
           action: 'sender-disabled',
           data: null,
         },
-        '*',
+        embedAllowedOrigins,
       );
     }
 
     setHasPostedMessage(true);
-  }, [hasPostedMessage]);
+  }, [hasPostedMessage, embedAllowedOrigins]);
 
   if (!hasPostedMessage) {
     return null;

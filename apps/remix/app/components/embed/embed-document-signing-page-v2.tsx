@@ -8,6 +8,7 @@ import { EnvelopeType } from '@prisma/client';
 import { useEffect, useLayoutEffect, useState } from 'react';
 
 import { injectCss } from '~/utils/css-vars';
+import { postEmbedParentMessage } from '~/utils/embed-post-message';
 
 import { DocumentSigningPageViewV2 } from '../general/document-signing/document-signing-page-view-v2';
 import { useRequiredEnvelopeSigningContext } from '../general/document-signing/envelope-signing-provider';
@@ -21,12 +22,14 @@ export type EmbedSignDocumentV2ClientPageProps = {
   hidePoweredBy?: boolean;
   allowWhitelabelling?: boolean;
   clientUserId?: string | null;
+  embedAllowedOrigins?: string[];
 };
 
 export const EmbedSignDocumentV2ClientPage = ({
   hidePoweredBy = false,
   allowWhitelabelling = false,
   clientUserId = null,
+  embedAllowedOrigins = [],
 }: EmbedSignDocumentV2ClientPageProps) => {
   const { _ } = useLingui();
   const analytics = useAnalytics();
@@ -62,63 +65,53 @@ export const EmbedSignDocumentV2ClientPage = ({
   }) => {
     setHasCompletedDocument(true);
 
-    if (window.parent) {
-      window.parent.postMessage(
-        {
-          action: 'document-completed',
-          data,
-        },
-        '*',
-      );
-    }
+    postEmbedParentMessage(
+      {
+        action: 'document-completed',
+        data,
+      },
+      embedAllowedOrigins,
+    );
   };
 
   const onDocumentError = () => {
-    if (window.parent) {
-      window.parent.postMessage(
-        {
-          action: 'document-error',
-          data: null,
-        },
-        '*',
-      );
-    }
+    postEmbedParentMessage(
+      {
+        action: 'document-error',
+        data: null,
+      },
+      embedAllowedOrigins,
+    );
   };
 
   const onDocumentReady = () => {
-    if (window.parent) {
-      window.parent.postMessage(
-        {
-          action: 'document-ready',
-          data: null,
-        },
-        '*',
-      );
-    }
+    postEmbedParentMessage(
+      {
+        action: 'document-ready',
+        data: null,
+      },
+      embedAllowedOrigins,
+    );
   };
 
   const onFieldSigned = (data: { fieldId?: number; value?: string; isBase64?: boolean }) => {
-    if (window.parent) {
-      window.parent.postMessage(
-        {
-          action: 'field-signed',
-          data,
-        },
-        '*',
-      );
-    }
+    postEmbedParentMessage(
+      {
+        action: 'field-signed',
+        data,
+      },
+      embedAllowedOrigins,
+    );
   };
 
   const onFieldUnsigned = (data: { fieldId?: number }) => {
-    if (window.parent) {
-      window.parent.postMessage(
-        {
-          action: 'field-unsigned',
-          data,
-        },
-        '*',
-      );
-    }
+    postEmbedParentMessage(
+      {
+        action: 'field-unsigned',
+        data,
+      },
+      embedAllowedOrigins,
+    );
   };
 
   const onDocumentRejected = (data: {
@@ -130,15 +123,13 @@ export const EmbedSignDocumentV2ClientPage = ({
   }) => {
     setHasRejectedDocument(true);
 
-    if (window.parent) {
-      window.parent.postMessage(
-        {
-          action: 'document-rejected',
-          data,
-        },
-        '*',
-      );
-    }
+    postEmbedParentMessage(
+      {
+        action: 'document-rejected',
+        data,
+      },
+      embedAllowedOrigins,
+    );
   };
 
   useLayoutEffect(() => {

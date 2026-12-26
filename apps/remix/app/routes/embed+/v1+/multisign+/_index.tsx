@@ -18,6 +18,7 @@ import { DocumentSigningAuthProvider } from '~/components/general/document-signi
 import { DocumentSigningProvider } from '~/components/general/document-signing/document-signing-provider';
 import { DocumentSigningRecipientProvider } from '~/components/general/document-signing/document-signing-recipient-provider';
 import { injectCss } from '~/utils/css-vars';
+import { postEmbedParentMessage } from '~/utils/embed-post-message';
 import { superLoaderJson, useSuperLoaderData } from '~/utils/super-json-loader';
 
 import { MultiSignDocumentList } from '../../../../components/embed/multisign/multi-sign-document-list';
@@ -150,89 +151,59 @@ export default function MultisignPage() {
   };
 
   const onDocumentCompleted = (data: { token: string; documentId: number; recipientId: number }) => {
-    // Send postMessage for individual document completion
-    if (window.parent) {
-      window.parent.postMessage(
-        {
-          action: 'document-completed',
-          data: {
-            token: data.token,
-            documentId: data.documentId,
-            recipientId: data.recipientId,
-          },
-        },
-        '*',
-      );
-    }
+    postEmbedParentMessage({
+      action: 'document-completed',
+      data: {
+        token: data.token,
+        documentId: data.documentId,
+        recipientId: data.recipientId,
+      },
+    });
   };
 
   const onDocumentRejected = (data: { token: string; documentId: number; recipientId: number; reason: string }) => {
-    // Send postMessage for document rejection
-    if (window.parent) {
-      window.parent.postMessage(
-        {
-          action: 'document-rejected',
-          data: {
-            token: data.token,
-            documentId: data.documentId,
-            recipientId: data.recipientId,
-            reason: data.reason,
-          },
-        },
-        '*',
-      );
-    }
+    postEmbedParentMessage({
+      action: 'document-rejected',
+      data: {
+        token: data.token,
+        documentId: data.documentId,
+        recipientId: data.recipientId,
+        reason: data.reason,
+      },
+    });
   };
 
   const onDocumentError = () => {
-    // Send postMessage for document error
-    if (window.parent) {
-      window.parent.postMessage(
-        {
-          action: 'document-error',
-          data: null,
-        },
-        '*',
-      );
-    }
+    postEmbedParentMessage({
+      action: 'document-error',
+      data: null,
+    });
   };
 
   const onDocumentReady = () => {
-    // Send postMessage when document is ready
-    if (window.parent) {
-      window.parent.postMessage(
-        {
-          action: 'document-ready',
-          data: null,
-        },
-        '*',
-      );
-    }
+    postEmbedParentMessage({
+      action: 'document-ready',
+      data: null,
+    });
   };
 
   const onAllDocumentsCompleted = () => {
-    // Send postMessage for all documents completion
-    if (window.parent) {
-      window.parent.postMessage(
-        {
-          action: 'all-documents-completed',
-          data: {
-            documents: envelopes.map((envelope) => ({
-              token: envelope.recipient.token,
-              documentId: envelope.document.id,
-              recipientId: envelope.recipient.id,
-              action:
-                envelope.recipient.signingStatus === SigningStatus.SIGNED ? 'document-completed' : 'document-rejected',
-              reason:
-                envelope.recipient.signingStatus === SigningStatus.REJECTED
-                  ? envelope.recipient.rejectionReason
-                  : undefined,
-            })),
-          },
-        },
-        '*',
-      );
-    }
+    postEmbedParentMessage({
+      action: 'all-documents-completed',
+      data: {
+        documents: envelopes.map((envelope) => ({
+          token: envelope.recipient.token,
+          documentId: envelope.document.id,
+          recipientId: envelope.recipient.id,
+          action:
+            envelope.recipient.signingStatus === SigningStatus.SIGNED ? 'document-completed' : 'document-rejected',
+          reason:
+            envelope.recipient.signingStatus === SigningStatus.REJECTED
+              ? envelope.recipient.rejectionReason
+              : undefined,
+        })),
+      },
+    });
   };
 
   useEffect(() => {

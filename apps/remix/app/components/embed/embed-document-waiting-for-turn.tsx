@@ -1,22 +1,24 @@
 import { Trans } from '@lingui/react/macro';
 import { useEffect, useState } from 'react';
 
-export const EmbedDocumentWaitingForTurn = () => {
+import { postEmbedParentMessage } from '~/utils/embed-post-message';
+
+export const EmbedDocumentWaitingForTurn = ({ embedAllowedOrigins }: { embedAllowedOrigins?: string[] } = {}) => {
   const [hasPostedMessage, setHasPostedMessage] = useState(false);
 
   useEffect(() => {
-    if (window.parent && !hasPostedMessage) {
-      window.parent.postMessage(
+    if (!hasPostedMessage) {
+      postEmbedParentMessage(
         {
           action: 'document-waiting-for-turn',
           data: null,
         },
-        '*',
+        embedAllowedOrigins,
       );
     }
 
     setHasPostedMessage(true);
-  }, [hasPostedMessage]);
+  }, [hasPostedMessage, embedAllowedOrigins]);
 
   if (!hasPostedMessage) {
     return null;
