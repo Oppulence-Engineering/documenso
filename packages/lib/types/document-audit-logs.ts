@@ -349,6 +349,67 @@ export const ZDocumentAuditLogEventDocumentCancelledSchema = z.object({
   }),
 });
 
+const ZRedactedFieldMetaShape = {
+  fieldId: z.string().optional(),
+  fieldType: z.nativeEnum(FieldType).optional(),
+  valueSha256: z.string().optional(),
+  byteLength: z.number().int().nonnegative().optional(),
+  redacted: z.boolean().optional(),
+};
+
+const ZAuditLogFieldPayloadSchema = z.union([
+  z.object({
+    type: z.literal(FieldType.INITIALS),
+    data: z.string(),
+    ...ZRedactedFieldMetaShape,
+  }),
+  z.object({
+    type: z.literal(FieldType.EMAIL),
+    data: z.string(),
+    ...ZRedactedFieldMetaShape,
+  }),
+  z.object({
+    type: z.literal(FieldType.DATE),
+    data: z.string(),
+    ...ZRedactedFieldMetaShape,
+  }),
+  z.object({
+    type: z.literal(FieldType.NAME),
+    data: z.string(),
+    ...ZRedactedFieldMetaShape,
+  }),
+  z.object({
+    type: z.literal(FieldType.TEXT),
+    data: z.string(),
+    ...ZRedactedFieldMetaShape,
+  }),
+  z.object({
+    type: z.union([z.literal(FieldType.SIGNATURE), z.literal(FieldType.FREE_SIGNATURE)]),
+    data: z.string(),
+    ...ZRedactedFieldMetaShape,
+  }),
+  z.object({
+    type: z.literal(FieldType.RADIO),
+    data: z.string(),
+    ...ZRedactedFieldMetaShape,
+  }),
+  z.object({
+    type: z.literal(FieldType.CHECKBOX),
+    data: z.string(),
+    ...ZRedactedFieldMetaShape,
+  }),
+  z.object({
+    type: z.literal(FieldType.DROPDOWN),
+    data: z.string(),
+    ...ZRedactedFieldMetaShape,
+  }),
+  z.object({
+    type: z.literal(FieldType.NUMBER),
+    data: z.string(),
+    ...ZRedactedFieldMetaShape,
+  }),
+]);
+
 /**
  * Event: Document field inserted.
  */
@@ -356,50 +417,7 @@ export const ZDocumentAuditLogEventDocumentFieldInsertedSchema = z.object({
   type: z.literal(DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_FIELD_INSERTED),
   data: ZBaseRecipientDataSchema.extend({
     fieldId: z.string(),
-
-    // Organised into union to allow us to extend each field if required.
-    field: z.union([
-      z.object({
-        type: z.literal(FieldType.INITIALS),
-        data: z.string(),
-      }),
-      z.object({
-        type: z.literal(FieldType.EMAIL),
-        data: z.string(),
-      }),
-      z.object({
-        type: z.literal(FieldType.DATE),
-        data: z.string(),
-      }),
-      z.object({
-        type: z.literal(FieldType.NAME),
-        data: z.string(),
-      }),
-      z.object({
-        type: z.literal(FieldType.TEXT),
-        data: z.string(),
-      }),
-      z.object({
-        type: z.union([z.literal(FieldType.SIGNATURE), z.literal(FieldType.FREE_SIGNATURE)]),
-        data: z.string(),
-      }),
-      z.object({
-        type: z.literal(FieldType.RADIO),
-        data: z.string(),
-      }),
-      z.object({
-        type: z.literal(FieldType.CHECKBOX),
-        data: z.string(),
-      }),
-      z.object({
-        type: z.literal(FieldType.DROPDOWN),
-        data: z.string(),
-      }),
-      z.object({
-        type: z.literal(FieldType.NUMBER),
-        data: z.string(),
-      }),
-    ]),
+    field: ZAuditLogFieldPayloadSchema,
     fieldSecurity: z.preprocess(
       (input) => {
         const legacyNoneSecurityType = JSON.stringify({
@@ -456,50 +474,7 @@ export const ZDocumentAuditLogEventDocumentFieldPrefilledSchema = z.object({
   type: z.literal(DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_FIELD_PREFILLED),
   data: ZBaseRecipientDataSchema.extend({
     fieldId: z.string(),
-
-    // Organised into union to allow us to extend each field if required.
-    field: z.union([
-      z.object({
-        type: z.literal(FieldType.INITIALS),
-        data: z.string(),
-      }),
-      z.object({
-        type: z.literal(FieldType.EMAIL),
-        data: z.string(),
-      }),
-      z.object({
-        type: z.literal(FieldType.DATE),
-        data: z.string(),
-      }),
-      z.object({
-        type: z.literal(FieldType.NAME),
-        data: z.string(),
-      }),
-      z.object({
-        type: z.literal(FieldType.TEXT),
-        data: z.string(),
-      }),
-      z.object({
-        type: z.union([z.literal(FieldType.SIGNATURE), z.literal(FieldType.FREE_SIGNATURE)]),
-        data: z.string(),
-      }),
-      z.object({
-        type: z.literal(FieldType.RADIO),
-        data: z.string(),
-      }),
-      z.object({
-        type: z.literal(FieldType.CHECKBOX),
-        data: z.string(),
-      }),
-      z.object({
-        type: z.literal(FieldType.DROPDOWN),
-        data: z.string(),
-      }),
-      z.object({
-        type: z.literal(FieldType.NUMBER),
-        data: z.string(),
-      }),
-    ]),
+    field: ZAuditLogFieldPayloadSchema,
     fieldSecurity: z.preprocess(
       (input) => {
         const legacyNoneSecurityType = JSON.stringify({

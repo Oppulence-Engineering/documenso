@@ -15,6 +15,7 @@ import {
 } from '@documenso/lib/utils/envelope-signing';
 import { getRecipientFieldsWhereInput } from '@documenso/lib/utils/recipient-queries';
 import { assertRecipientNotExpired } from '@documenso/lib/utils/recipients';
+import { redactAuditFieldValue } from '@documenso/lib/utils/redact-audit-field';
 import { prisma } from '@documenso/prisma';
 import { DocumentStatus, type Field, FieldType, type Recipient, RecipientRole, SigningStatus } from '@prisma/client';
 import { match } from 'ts-pattern';
@@ -324,18 +325,27 @@ export const signEnvelopeFieldRoute = procedure
               recipientRole: lockedRecipient.role,
               fieldId: insertedField.secondaryId,
               field: match(insertedField.type)
-                .with(FieldType.SIGNATURE, FieldType.FREE_SIGNATURE, (type) => ({
-                  type,
-                  data: signatureImageAsBase64 || typedSignature || '',
-                }))
-                .with(FieldType.DATE, FieldType.EMAIL, FieldType.NAME, FieldType.TEXT, FieldType.INITIALS, (type) => ({
-                  type,
-                  data: insertedField.customText,
-                }))
-                .with(FieldType.NUMBER, FieldType.RADIO, FieldType.CHECKBOX, FieldType.DROPDOWN, (type) => ({
-                  type,
-                  data: insertedField.customText,
-                }))
+                .with(FieldType.SIGNATURE, FieldType.FREE_SIGNATURE, (type) =>
+                  redactAuditFieldValue({
+                    fieldId: insertedField.secondaryId,
+                    fieldType: type,
+                    value: signatureImageAsBase64 || typedSignature || '',
+                  }),
+                )
+                .with(FieldType.DATE, FieldType.EMAIL, FieldType.NAME, FieldType.TEXT, FieldType.INITIALS, (type) =>
+                  redactAuditFieldValue({
+                    fieldId: insertedField.secondaryId,
+                    fieldType: type,
+                    value: insertedField.customText,
+                  }),
+                )
+                .with(FieldType.NUMBER, FieldType.RADIO, FieldType.CHECKBOX, FieldType.DROPDOWN, (type) =>
+                  redactAuditFieldValue({
+                    fieldId: insertedField.secondaryId,
+                    fieldType: type,
+                    value: insertedField.customText,
+                  }),
+                )
                 .exhaustive(),
               fieldSecurity: derivedRecipientActionAuth
                 ? {
