@@ -119,6 +119,7 @@ export const DocumentSigningCompleteDialog = ({
   const [twoFactorValidationError, setTwoFactorValidationError] = useState<string | null>(null);
   const [hasEsignConsent, setHasEsignConsent] = useState(false);
   const [esignConsentedAtIso, setEsignConsentedAtIso] = useState<string | null>(null);
+  const requiresEsignConsent = recipient.role === RecipientRole.SIGNER;
 
   const { derivedRecipientAccessAuth } = useRequiredDocumentSigningAuthContext();
 
@@ -159,6 +160,8 @@ export const DocumentSigningCompleteDialog = ({
         name: defaultNextSigner?.name ?? '',
         email: defaultNextSigner?.email ?? '',
       });
+      setHasEsignConsent(false);
+      setEsignConsentedAtIso(null);
     }
 
     setShowDialog(open);
@@ -188,13 +191,14 @@ export const DocumentSigningCompleteDialog = ({
       const nextSigner =
         allowDictateNextSigner && data.name && data.email ? { name: data.name, email: data.email } : undefined;
 
-      const esignConsent: EsignConsentPayload | undefined = hasEsignConsent
-        ? {
-            accepted: true,
-            consentedAtIso: esignConsentedAtIso ?? new Date().toISOString(),
-            disclosureVersion: 'esign-ueta-v1',
-          }
-        : undefined;
+      const esignConsent: EsignConsentPayload | undefined =
+        requiresEsignConsent && hasEsignConsent
+          ? {
+              accepted: true,
+              consentedAtIso: esignConsentedAtIso ?? new Date().toISOString(),
+              disclosureVersion: 'esign-ueta-v1',
+            }
+          : undefined;
 
       await onSignatureComplete(nextSigner, data.accessAuthOptions, recipientOverridePayload, esignConsent);
     } catch (error) {
@@ -260,18 +264,17 @@ export const DocumentSigningCompleteDialog = ({
           className="min-h-11 w-full min-w-11"
           type="button"
           size={buttonSize}
+          aria-description={
+            !isComplete && remainingRequiredCount && remainingRequiredCount > 0
+              ? t`${remainingRequiredCount} required fields remaining`
+              : undefined
+          }
           onClick={fieldsValidated}
           loading={isSubmitting}
           disabled={disabled}
         >
           {match({ isComplete, role: recipient.role })
-            .with({ isComplete: false }, () =>
-              remainingRequiredCount && remainingRequiredCount > 0 ? (
-                <Trans>Next Required Field ({remainingRequiredCount} left)</Trans>
-              ) : (
-                <Trans>Next Field</Trans>
-              ),
-            )
+            .with({ isComplete: false }, () => <Trans>Next Field</Trans>)
             .with({ isComplete: true, role: RecipientRole.APPROVER }, () => <Trans>Approve</Trans>)
             .with({ isComplete: true, role: RecipientRole.VIEWER }, () => <Trans>Mark as viewed</Trans>)
             .with({ isComplete: true }, () => <Trans>Complete</Trans>)
@@ -427,7 +430,7 @@ export const DocumentSigningCompleteDialog = ({
                   )}
 
                   <DocumentSigningDisclosure
-                    requireExplicitConsent={true}
+                    requireExplicitConsent={requiresEsignConsent}
                     consented={hasEsignConsent}
                     onConsentedChange={(checked) => {
                       setHasEsignConsent(checked);
@@ -449,7 +452,7 @@ export const DocumentSigningCompleteDialog = ({
                     <Button
                       type="submit"
                       className="min-h-11"
-                      disabled={!isComplete || !hasEsignConsent}
+                      disabled={!isComplete || (requiresEsignConsent && !hasEsignConsent)}
                       loading={form.formState.isSubmitting}
                     >
                       {match(recipient.role)

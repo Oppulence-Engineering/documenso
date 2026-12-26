@@ -65,6 +65,17 @@ export const run = async ({ payload }: { payload: TArchiveSealedEnvelopeJobDefin
 
   const parsedProof = ZEnvelopeSealProofSchema.parse(envelope.sealProof.proof);
 
+  // Idempotency guard: avoid writing duplicate immutable WORM versions on job redelivery.
+  if (parsedProof.archive) {
+    return {
+      archived: true,
+      skipped: true,
+      bucket: parsedProof.archive.bucket,
+      prefix: parsedProof.archive.prefix,
+      objectCount: parsedProof.archive.objects.length,
+    };
+  }
+
   const sealedPdfs: Array<{
     artifactName: string;
     bytes: Buffer;

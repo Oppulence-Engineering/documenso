@@ -40,9 +40,13 @@ describe('Gotenberg 8 PDF conversion hardening & Typst adapter', () => {
       'http://192.168.1.50/admin',
       'http://127.0.0.1:5432/',
       'http://localhost:3000/api/health',
+      'http://localhost.:3000/api/health',
+      'http://metadata.google.internal./computeMetadata/v1/',
       'http://[::1]:3000/',
       'http://[::ffff:169.254.169.254]/latest/meta-data/',
+      'http://[64:ff9b::169.254.169.254]/latest/meta-data/',
       'file:///etc/passwd',
+      'data:text/html,<script>alert(1)</script>',
       'http://2130706433/',
     ];
 
@@ -51,6 +55,7 @@ describe('Gotenberg 8 PDF conversion hardening & Typst adapter', () => {
     }
 
     expect(isBlockedConversionUrl('https://cdn.example.com/logo.png')).toBe(false);
+    expect(isBlockedConversionUrl('data:image/png;base64,iVBORw0KGgo=')).toBe(false);
     expect(isBlockedConversionUrl('./assets/logo.png')).toBe(false);
   });
 
@@ -76,6 +81,14 @@ describe('Gotenberg 8 PDF conversion hardening & Typst adapter', () => {
 
     expect(() =>
       assertHtmlNoSsrfReferences('<html><style>@import "http://10.20.30.40/evil.css";</style></html>'),
+    ).toThrow(AppError);
+
+    expect(() =>
+      assertHtmlNoSsrfReferences('<html><body><script>fetch("http://169.254.169.254")</script></body></html>'),
+    ).toThrow(AppError);
+
+    expect(() =>
+      assertHtmlNoSsrfReferences('<html><body><img src="&#104;ttp://169.254.169.254/latest/" /></body></html>'),
     ).toThrow(AppError);
   });
 
@@ -178,6 +191,16 @@ describe('Gotenberg 8 PDF conversion hardening & Typst adapter', () => {
     await expect(
       compileTypstToPdf({
         source: '#read("/etc/passwd")',
+        enabledOverride: true,
+      }),
+    ).rejects.toMatchObject({
+      code: 'CONVERSION_SSRF_BLOCKED',
+      statusCode: 422,
+    });
+
+    await expect(
+      compileTypstToPdf({
+        source: '#import "@preview/cetz:0.3.0": canvas',
         enabledOverride: true,
       }),
     ).rejects.toMatchObject({

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -17,10 +17,15 @@ import { assertConversionPayloadSize, assertValidConvertedPdf } from './guards';
 const execFileAsync = promisify(execFile);
 
 const SAFE_ASSET_NAME = /^[a-zA-Z0-9._-]+$/;
+const RESERVED_ASSET_NAMES = new Set(['main.typ', 'output.pdf']);
+const DEFAULT_MAX_OUTPUT_PDF_BYTES = 50 * 1024 * 1024;
 
-// Reject Typst source directives that attempt to escape the sandboxed --root directory.
-const TYPST_TRAVERSAL_PATTERN =
-  /#(?:read|include|import|image|csv|json|toml|yaml|xml|bytes)\s*\([^)]*(?:\.\.|\/etc\/|\/proc\/|\/sys\/|file:\/\/)/i;
+// Reject Typst directives that attempt filesystem traversal or outbound/host package imports.
+const TYPST_DISALLOWED_PATTERNS = [
+  /(?:#|\b)(?:read|include|import|image|csv|json|toml|yaml|xml|bytes)\s*\([^)]*(?:\.\.|\/etc\/|\/proc\/|\/sys\/|file:\/\/|@preview\/|@local\/)/i,
+  /(?:#|\b)(?:include|import)\s+["'][^"']*(?:\.\.|\/etc\/|\/proc\/|\/sys\/|file:\/\/|@preview\/|@local\/)/i,
+  /["']@(?:preview|local)\/[^"']+["']/i,
+];
 
 export type TypstCompileExecutor = (options: {
   binaryPath: string;
@@ -28,6 +33,7 @@ export type TypstCompileExecutor = (options: {
   outputPath: string;
   rootDir: string;
   timeoutMs: number;
+  maxOutputBytes: number;
 }) => Promise<Buffer>;
 
 export type CompileTypstToPdfOptions = {
@@ -37,6 +43,7 @@ export type CompileTypstToPdfOptions = {
     content: Buffer | string;
   }>;
   maxBytes?: number;
+  maxOutputBytes?: number;
   maxPages?: number;
   timeoutMs?: number;
   enabledOverride?: boolean;
@@ -49,11 +56,29 @@ const defaultTypstExecutor: TypstCompileExecutor = async ({
   outputPath,
   rootDir,
   timeoutMs,
+  maxOutputBytes,
 }) => {
+  // Isolate environment so Typst cannot read host secrets or $XDG_DATA_HOME local packages.
   await execFileAsync(binaryPath, ['compile', '--root', rootDir, inputPath, outputPath], {
     timeout: timeoutMs,
     maxBuffer: 4 * 1024 * 1024,
+    env: {
+      PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
+      HOME: rootDir,
+      XDG_CACHE_HOME: rootDir,
+      XDG_DATA_HOME: rootDir,
+    },
   });
+
+  const fileStat = await stat(outputPath);
+
+  if (fileStat.size > maxOutputBytes) {
+    throw new AppError('CONVERSION_OUTPUT_TOO_LARGE', {
+      message: `Typst output PDF (${fileStat.size} bytes) exceeds limit (${maxOutputBytes} bytes)`,
+      userMessage: 'Compiled PDF exceeds the maximum allowed size.',
+      statusCode: 422,
+    });
+  }
 
   return readFile(outputPath);
 };
@@ -67,6 +92,7 @@ export const compileTypstToPdf = async ({
   source,
   assets = [],
   maxBytes = DOCUMENT_CONVERSION_MAX_BYTES(),
+  maxOutputBytes = DEFAULT_MAX_OUTPUT_PDF_BYTES,
   maxPages = DOCUMENT_CONVERSION_MAX_PAGES(),
   timeoutMs = DOCUMENT_CONVERSION_TIMEOUT_MS(),
   enabledOverride,
@@ -84,11 +110,19 @@ export const compileTypstToPdf = async ({
 
   const sourceBuffer = Buffer.from(source, 'utf-8');
   let totalBytes = sourceBuffer.byteLength;
+  const typstSourcesToScan: string[] = [source];
 
   for (const asset of assets) {
-    if (!SAFE_ASSET_NAME.test(asset.filename) || asset.filename === '.' || asset.filename === '..') {
+    const lowerName = asset.filename.toLowerCase();
+
+    if (
+      !SAFE_ASSET_NAME.test(asset.filename) ||
+      asset.filename === '.' ||
+      asset.filename === '..' ||
+      RESERVED_ASSET_NAMES.has(lowerName)
+    ) {
       throw new AppError('CONVERSION_INVALID_ASSET', {
-        message: `Invalid Typst asset filename: ${asset.filename}`,
+        message: `Invalid or reserved Typst asset filename: ${asset.filename}`,
         userMessage: 'Invalid template asset filename.',
         statusCode: 422,
       });
@@ -96,16 +130,22 @@ export const compileTypstToPdf = async ({
 
     const buf = typeof asset.content === 'string' ? Buffer.from(asset.content, 'utf-8') : asset.content;
     totalBytes += buf.byteLength;
+
+    if (lowerName.endsWith('.typ') || typeof asset.content === 'string') {
+      typstSourcesToScan.push(buf.toString('utf-8'));
+    }
   }
 
   assertConversionPayloadSize(totalBytes, maxBytes);
 
-  if (TYPST_TRAVERSAL_PATTERN.test(source)) {
-    throw new AppError('CONVERSION_SSRF_BLOCKED', {
-      message: 'Typst source contains disallowed filesystem path traversal reference',
-      userMessage: 'Template references a disallowed file path.',
-      statusCode: 422,
-    });
+  for (const candidateSource of typstSourcesToScan) {
+    if (TYPST_DISALLOWED_PATTERNS.some((pattern) => pattern.test(candidateSource))) {
+      throw new AppError('CONVERSION_SSRF_BLOCKED', {
+        message: 'Typst source contains disallowed filesystem path traversal or external package import',
+        userMessage: 'Template references a disallowed file path or external package.',
+        statusCode: 422,
+      });
+    }
   }
 
   const workDir = await mkdtemp(path.join(os.tmpdir(), 'documenso-typst-'));
@@ -128,7 +168,16 @@ export const compileTypstToPdf = async ({
       outputPath,
       rootDir: workDir,
       timeoutMs,
+      maxOutputBytes,
     });
+
+    if (pdfBuffer.byteLength > maxOutputBytes) {
+      throw new AppError('CONVERSION_OUTPUT_TOO_LARGE', {
+        message: `Typst output PDF (${pdfBuffer.byteLength} bytes) exceeds limit (${maxOutputBytes} bytes)`,
+        userMessage: 'Compiled PDF exceeds the maximum allowed size.',
+        statusCode: 422,
+      });
+    }
 
     await assertValidConvertedPdf(pdfBuffer, maxPages);
 
@@ -138,8 +187,9 @@ export const compileTypstToPdf = async ({
       throw err;
     }
 
+    const isKilled = err instanceof Error && 'killed' in err && Boolean((err as { killed?: unknown }).killed);
     const isTimeout =
-      err instanceof Error && ('killed' in err || err.name === 'AbortError' || /timed?\s*out/i.test(err.message));
+      isKilled || (err instanceof Error && (err.name === 'AbortError' || /timed?\s*out/i.test(err.message)));
 
     if (isTimeout) {
       throw new AppError('CONVERSION_TIMEOUT', {

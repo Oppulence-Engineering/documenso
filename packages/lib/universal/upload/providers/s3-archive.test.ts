@@ -37,7 +37,21 @@ describe('Dual-tier S3 Object Lock (WORM) archival provider', () => {
 
         return undefined;
       }),
-    ).toThrow(/NEXT_PRIVATE_ARCHIVE_RETENTION_DAYS is required/);
+    ).toThrow(/must be configured together/);
+
+    expect(() =>
+      resolveArchiveStorageConfig((key) => {
+        if (key === 'NEXT_PRIVATE_ARCHIVE_S3_BUCKET') {
+          return 'worm-archive-bucket';
+        }
+
+        if (key === 'NEXT_PRIVATE_ARCHIVE_RETENTION_DAYS') {
+          return '365';
+        }
+
+        return undefined;
+      }),
+    ).toThrow(/must be configured together/);
   });
 
   it('replicates sealed PDF, completion cert, and detached proof JSON with SHA-256, ContentMD5, and Object Lock WORM headers', async () => {

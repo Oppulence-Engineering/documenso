@@ -1,4 +1,5 @@
 import {
+  type Attachment,
   type MessageHeader,
   type MessageTag,
   SESv2Client,
@@ -227,8 +228,40 @@ export const buildSesv2SendEmailCommandInput = (
   const emailTags = buildSesv2Tags(headers, sesTier);
 
   const linkOnly = options.linkOnly !== false;
-  const attachmentCount = Array.isArray(mailData.attachments) ? mailData.attachments.length : 0;
-  const strippedAttachmentsCount = linkOnly ? attachmentCount : 0;
+  const rawAttachments = Array.isArray(mailData.attachments) ? mailData.attachments : [];
+  const strippedAttachmentsCount = linkOnly ? rawAttachments.length : 0;
+
+  let sesAttachments: Attachment[] | undefined;
+
+  if (!linkOnly && rawAttachments.length > 0) {
+    sesAttachments = rawAttachments.map((attachment, index) => {
+      let rawContent: Uint8Array;
+
+      if (Buffer.isBuffer(attachment.content)) {
+        rawContent = attachment.content;
+      } else if (attachment.content instanceof Uint8Array) {
+        rawContent = attachment.content;
+      } else if (typeof attachment.content === 'string') {
+        rawContent = Buffer.from(attachment.content, attachment.encoding === 'base64' ? 'base64' : 'utf-8');
+      } else {
+        throw new Error(
+          `SESv2 attachment #${index + 1} (${attachment.filename ?? 'unnamed'}) must provide Buffer, Uint8Array, or string content`,
+        );
+      }
+
+      return {
+        RawContent: rawContent,
+        FileName: attachment.filename || `attachment-${index + 1}`,
+        ...(attachment.contentType ? { ContentType: attachment.contentType } : {}),
+        ...(attachment.contentDisposition === 'inline' || attachment.contentDisposition === 'attachment'
+          ? {
+              ContentDisposition: attachment.contentDisposition === 'inline' ? 'INLINE' : 'ATTACHMENT',
+            }
+          : {}),
+        ...(attachment.cid ? { ContentId: attachment.cid } : {}),
+      };
+    });
+  }
 
   // Stamp explicit tier & delivery mode markers in custom headers for bounce/audit tracing.
   headers.push({
@@ -286,6 +319,7 @@ export const buildSesv2SendEmailCommandInput = (
             : {}),
         },
         Headers: headers,
+        ...(sesAttachments && sesAttachments.length > 0 ? { Attachments: sesAttachments } : {}),
       },
     },
   };

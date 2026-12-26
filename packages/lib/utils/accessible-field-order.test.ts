@@ -1,7 +1,7 @@
 import { FieldType } from '@prisma/client';
 import { describe, expect, it } from 'vitest';
 
-import { buildAccessibleFieldLabel, sortFieldsInReadingOrder } from './accessible-field-order';
+import { buildAccessibleFieldLabel, isFieldMetaRequired, sortFieldsInReadingOrder } from './accessible-field-order';
 
 describe('WCAG 2.1 AA deterministic keyboard field reading order', () => {
   it('sorts fields by page, then top-to-bottom row (within 2% tolerance), then left-to-right', () => {
@@ -36,5 +36,23 @@ describe('WCAG 2.1 AA deterministic keyboard field reading order', () => {
     );
 
     expect(label).toBe('Field 1 of 3: Signature (Authorized Signer), page 2, Required, pending');
+  });
+
+  it('produces permutation-invariant order for near-adjacent row chains and respects optional field defaults', () => {
+    const a = { id: 1, page: 1, positionX: 70, positionY: 10.0, type: FieldType.TEXT };
+    const b = { id: 2, page: 1, positionX: 40, positionY: 11.5, type: FieldType.TEXT };
+    const c = { id: 3, page: 1, positionX: 10, positionY: 13.0, type: FieldType.TEXT };
+
+    const order1 = sortFieldsInReadingOrder([a, b, c]).map((f) => f.id);
+    const order2 = sortFieldsInReadingOrder([c, b, a]).map((f) => f.id);
+    const order3 = sortFieldsInReadingOrder([b, c, a]).map((f) => f.id);
+
+    expect(order1).toEqual(order2);
+    expect(order2).toEqual(order3);
+
+    expect(isFieldMetaRequired(null, FieldType.SIGNATURE)).toBe(true);
+    expect(isFieldMetaRequired(null, FieldType.TEXT)).toBe(false);
+    expect(isFieldMetaRequired({ required: true }, FieldType.TEXT)).toBe(true);
+    expect(isFieldMetaRequired({ required: false }, FieldType.SIGNATURE)).toBe(false);
   });
 });

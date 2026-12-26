@@ -44,8 +44,12 @@ export const loader = async () => {
     overallStatus = 'error';
   }
 
-  // Gotenberg is optional/non-fatal: report its readiness accurately without failing liveness.
-  checks.conversion = await checkGotenbergHealth();
+  // Gotenberg is optional/non-fatal: report its readiness accurately without leaking internal error strings.
+  const conversionHealth = await checkGotenbergHealth();
+  checks.conversion = {
+    status: conversionHealth.status,
+    ...(conversionHealth.latencyMs !== undefined ? { latencyMs: conversionHealth.latencyMs } : {}),
+  };
 
   if (checks.conversion.status === 'degraded' && overallStatus === 'ok') {
     overallStatus = 'warning';

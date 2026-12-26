@@ -67,10 +67,18 @@ export const resolveArchiveStorageConfig = (
 
   const objectLockMode = parseObjectLockMode(envLookup('NEXT_PRIVATE_ARCHIVE_OBJECT_LOCK_MODE'));
   const retentionDays = parseRetentionDays(envLookup('NEXT_PRIVATE_ARCHIVE_RETENTION_DAYS'));
+  const accessKeyId = envLookup('NEXT_PRIVATE_ARCHIVE_S3_ACCESS_KEY_ID')?.trim() || undefined;
+  const secretAccessKey = envLookup('NEXT_PRIVATE_ARCHIVE_S3_SECRET_ACCESS_KEY')?.trim() || undefined;
 
-  if (objectLockMode && !retentionDays) {
+  if (Boolean(objectLockMode) !== Boolean(retentionDays)) {
     throw new Error(
-      'NEXT_PRIVATE_ARCHIVE_RETENTION_DAYS is required when NEXT_PRIVATE_ARCHIVE_OBJECT_LOCK_MODE is set',
+      'NEXT_PRIVATE_ARCHIVE_OBJECT_LOCK_MODE and NEXT_PRIVATE_ARCHIVE_RETENTION_DAYS must be configured together',
+    );
+  }
+
+  if (Boolean(accessKeyId) !== Boolean(secretAccessKey)) {
+    throw new Error(
+      'NEXT_PRIVATE_ARCHIVE_S3_ACCESS_KEY_ID and NEXT_PRIVATE_ARCHIVE_S3_SECRET_ACCESS_KEY must be configured together',
     );
   }
 
@@ -79,8 +87,8 @@ export const resolveArchiveStorageConfig = (
     endpoint: envLookup('NEXT_PRIVATE_ARCHIVE_S3_ENDPOINT')?.trim() || undefined,
     region: envLookup('NEXT_PRIVATE_ARCHIVE_S3_REGION')?.trim() || 'us-east-1',
     forcePathStyle: envLookup('NEXT_PRIVATE_ARCHIVE_S3_FORCE_PATH_STYLE') === 'true',
-    accessKeyId: envLookup('NEXT_PRIVATE_ARCHIVE_S3_ACCESS_KEY_ID')?.trim() || undefined,
-    secretAccessKey: envLookup('NEXT_PRIVATE_ARCHIVE_S3_SECRET_ACCESS_KEY')?.trim() || undefined,
+    accessKeyId,
+    secretAccessKey,
     objectLockMode,
     retentionDays,
   };
@@ -161,6 +169,14 @@ export const buildArchivePutObjectInput = ({
   sha256Hex: string;
   contentMd5: string;
 } => {
+  if (Boolean(objectLockMode) !== Boolean(retainUntilDate)) {
+    throw new Error('objectLockMode and retainUntilDate must both be provided together');
+  }
+
+  if (retainUntilDate && (!Number.isFinite(retainUntilDate.getTime()) || retainUntilDate.getTime() <= Date.now())) {
+    throw new Error('ObjectLockRetainUntilDate must be a valid future timestamp');
+  }
+
   const sha256Digest = createHash('sha256').update(body).digest();
   const sha256Hex = sha256Digest.toString('hex');
   const checksumSha256Base64 = sha256Digest.toString('base64');
@@ -220,22 +236,25 @@ export const archiveSealedEnvelopeArtifacts = async ({
   detachedProofJson,
   now = new Date(),
 }: ArchiveSealedEnvelopeArtifactsInput): Promise<EnvelopeSealProofArchive> => {
-  const s3Client: ArchiveS3ClientLike =
-    client ??
-    new S3Client({
-      endpoint: config.endpoint,
-      forcePathStyle: config.forcePathStyle,
-      region: config.region,
-      requestChecksumCalculation: 'WHEN_REQUIRED',
-      responseChecksumValidation: 'WHEN_REQUIRED',
-      credentials:
-        config.accessKeyId && config.secretAccessKey
-          ? {
-              accessKeyId: config.accessKeyId,
-              secretAccessKey: config.secretAccessKey,
-            }
-          : undefined,
-    });
+  const ownsClient = !client;
+  const createdClient = ownsClient
+    ? new S3Client({
+        endpoint: config.endpoint,
+        forcePathStyle: config.forcePathStyle,
+        region: config.region,
+        requestChecksumCalculation: 'WHEN_REQUIRED',
+        responseChecksumValidation: 'WHEN_REQUIRED',
+        credentials:
+          config.accessKeyId && config.secretAccessKey
+            ? {
+                accessKeyId: config.accessKeyId,
+                secretAccessKey: config.secretAccessKey,
+              }
+            : undefined,
+      })
+    : null;
+
+  const s3Client: ArchiveS3ClientLike = client ?? createdClient!;
 
   const retainUntilDate =
     config.objectLockMode && config.retentionDays
@@ -276,32 +295,38 @@ export const archiveSealedEnvelopeArtifacts = async ({
 
   const uploadedObjects: EnvelopeSealProofArchive['objects'] = [];
 
-  for (const artifact of artifacts) {
-    const key = buildArchiveObjectKey({
-      organisationId,
-      teamId,
-      envelopeId,
-      artifactName: artifact.name,
-    });
+  try {
+    for (const artifact of artifacts) {
+      const key = buildArchiveObjectKey({
+        organisationId,
+        teamId,
+        envelopeId,
+        artifactName: artifact.name,
+      });
 
-    const { input, sha256Hex, contentMd5 } = buildArchivePutObjectInput({
-      bucket: config.bucket,
-      key,
-      body: artifact.body,
-      contentType: artifact.contentType,
-      objectLockMode: config.objectLockMode,
-      retainUntilDate,
-    });
+      const { input, sha256Hex, contentMd5 } = buildArchivePutObjectInput({
+        bucket: config.bucket,
+        key,
+        body: artifact.body,
+        contentType: artifact.contentType,
+        objectLockMode: config.objectLockMode,
+        retainUntilDate,
+      });
 
-    await s3Client.send(new PutObjectCommand(input));
+      await s3Client.send(new PutObjectCommand(input));
 
-    uploadedObjects.push({
-      name: artifact.name,
-      key,
-      sha256: sha256Hex,
-      contentMd5,
-      byteLength: artifact.body.byteLength,
-    });
+      uploadedObjects.push({
+        name: artifact.name,
+        key,
+        sha256: sha256Hex,
+        contentMd5,
+        byteLength: artifact.body.byteLength,
+      });
+    }
+  } finally {
+    if (createdClient) {
+      createdClient.destroy();
+    }
   }
 
   return {

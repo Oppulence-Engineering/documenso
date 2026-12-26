@@ -32,36 +32,41 @@ export const useSigningDraftAutosave = ({
 }: UseSigningDraftAutosaveOptions) => {
   const { t } = useLingui();
   const { toast } = useToast();
-  const [isOffline, setIsOffline] = useState(typeof navigator !== 'undefined' ? !navigator.onLine : false);
+  // Always initialize false so SSR (where Node 22 globalThis.navigator.onLine is undefined)
+  // matches the initial client hydration render.
+  const [isOffline, setIsOffline] = useState(false);
   const [pendingOps, setPendingOps] = useState<PendingOfflineFieldOp[]>([]);
-  const hasRestoredRef = useRef(false);
+  const [restoredKey, setRestoredKey] = useState<string | null>(null);
+  const onRestoreIdentityRef = useRef(onRestoreIdentity);
+  onRestoreIdentityRef.current = onRestoreIdentity;
 
-  useEffect(() => {
-    if (typeof window === 'undefined' || hasRestoredRef.current) {
-      return;
-    }
-
-    hasRestoredRef.current = true;
-    const saved = loadSigningSessionDraft(window.sessionStorage, envelopeId, recipientId);
-
-    if (!saved) {
-      return;
-    }
-
-    if (saved.fullName || saved.email) {
-      onRestoreIdentity?.({
-        fullName: saved.fullName,
-        email: saved.email,
-      });
-    }
-
-    if (saved.pendingOfflineOps.length > 0) {
-      setPendingOps(saved.pendingOfflineOps);
-    }
-  }, [envelopeId, recipientId, onRestoreIdentity]);
+  const currentKey = `${envelopeId}:${recipientId}`;
 
   useEffect(() => {
     if (typeof window === 'undefined') {
+      return;
+    }
+
+    const saved = loadSigningSessionDraft(window.sessionStorage, envelopeId, recipientId);
+
+    if (saved) {
+      if (saved.fullName || saved.email) {
+        onRestoreIdentityRef.current?.({
+          fullName: saved.fullName,
+          email: saved.email,
+        });
+      }
+
+      if (saved.pendingOfflineOps.length > 0) {
+        setPendingOps(saved.pendingOfflineOps);
+      }
+    }
+
+    setRestoredKey(currentKey);
+  }, [currentKey, envelopeId, recipientId]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || restoredKey !== currentKey) {
       return;
     }
 
@@ -73,7 +78,7 @@ export const useSigningDraftAutosave = ({
       directTemplateFields: [],
       pendingOfflineOps: pendingOps,
     });
-  }, [envelopeId, recipientId, fullName, email, pendingOps]);
+  }, [currentKey, envelopeId, recipientId, fullName, email, pendingOps, restoredKey]);
 
   const flushPendingOps = useCallback(async () => {
     if (!onReplayOfflineOp || pendingOps.length === 0) {
@@ -103,6 +108,10 @@ export const useSigningDraftAutosave = ({
   useEffect(() => {
     if (typeof window === 'undefined') {
       return;
+    }
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setIsOffline(true);
     }
 
     const handleOffline = () => {

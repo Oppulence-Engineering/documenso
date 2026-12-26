@@ -120,21 +120,40 @@ export const createEnvelopeFields = async ({
   }
 
   const hasPlaceholderFields = fields.some((field) => isPlaceholderPosition(field));
+  const targetedCoordinateItemIds = new Set(
+    fields
+      .filter((field) => !isPlaceholderPosition(field))
+      .map((field) => field.envelopeItemId || firstEnvelopeItem.id),
+  );
 
   /*
     Cache of loaded PDF documents keyed by envelope item ID.
-    Only loaded when at least one field uses placeholder positioning.
-    We keep the full PDF objects so we can both read text and draw white boxes
-    over resolved placeholders before saving back.
+    Used for placeholder resolution/whiteout and page-count bounds checking on coordinate fields.
   */
   const pdfCache = new Map<string, PDF>();
+  const pageCountCache = new Map<string, number>();
 
-  if (hasPlaceholderFields) {
-    for (const item of envelope.envelopeItems) {
-      const bytes = await getFileServerSide(item.documentData);
+  for (const item of envelope.envelopeItems) {
+    const needsPdfForPlaceholder = hasPlaceholderFields;
+    const needsPageCount = targetedCoordinateItemIds.has(item.id);
+
+    if (!needsPdfForPlaceholder && !needsPageCount) {
+      continue;
+    }
+
+    const bytes = await getFileServerSide(item.documentData);
+
+    if (needsPdfForPlaceholder) {
       const pdfDoc = await PDF.load(new Uint8Array(bytes));
-
       pdfCache.set(item.id, pdfDoc);
+      pageCountCache.set(item.id, pdfDoc.getPageCount());
+      continue;
+    }
+
+    // Only parse real PDF headers for coordinate page bounds so synthetic fixtures without PDF bytes do not break.
+    if (bytes.length >= 4 && Buffer.from(bytes.subarray(0, 4)).toString('ascii') === '%PDF') {
+      const pdfDoc = await PDF.load(new Uint8Array(bytes));
+      pageCountCache.set(item.id, pdfDoc.getPageCount());
     }
   }
 
@@ -263,6 +282,7 @@ export const createEnvelopeFields = async ({
       width: field.width,
       height: field.height,
       coordinateSpace: field.coordinateSpace ?? coordinateSpace,
+      pageCount: pageCountCache.get(envelopeItemId),
     });
 
     return {

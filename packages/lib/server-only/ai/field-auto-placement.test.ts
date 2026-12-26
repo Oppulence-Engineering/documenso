@@ -253,7 +253,7 @@ describe('Field auto-placement: normalized [0..1] bbox adapter, Idempotency-Key 
         },
       }),
     ).rejects.toMatchObject({
-      code: 'UNAUTHORIZED',
+      code: 'FORBIDDEN',
       statusCode: 403,
     });
 

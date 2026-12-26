@@ -23,10 +23,19 @@ describe('Recipient locale resolution and pt -> pt-BR aliasing', () => {
     expect(resolveLanguageFromAcceptHeader('es-ES,es;q=0.9')).toBe('es');
   });
 
-  it('falls back to en for unsupported or empty locales', () => {
+  it('falls back to en for unsupported, prototype-key, or empty locales', () => {
     expect(resolveSupportedLanguageOrNull('xx-YY')).toBeNull();
+    expect(resolveSupportedLanguageOrNull('constructor')).toBeNull();
+    expect(resolveSupportedLanguageOrNull('__proto__')).toBeNull();
+    expect(resolveSupportedLanguageOrNull('toString')).toBeNull();
     expect(resolveSupportedLanguage('xx-YY')).toBe('en');
     expect(resolveSupportedLanguage(null)).toBe('en');
     expect(resolveSupportedLanguage('')).toBe('en');
+  });
+
+  it('ranks Accept-Language candidates by RFC 9110 q-weight and ignores q=0', () => {
+    expect(resolveLanguageFromAcceptHeader('en;q=0.5,fr;q=0.9')).toBe('fr');
+    expect(resolveLanguageFromAcceptHeader('fr;q=0,es;q=0.7')).toBe('es');
+    expect(resolveLanguageFromAcceptHeader('en;q=0')).toBe('en');
   });
 });

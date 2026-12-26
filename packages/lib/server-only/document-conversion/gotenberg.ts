@@ -17,6 +17,7 @@ type ConvertDocxToPdfViaGotenbergOptions = {
   filename: string;
   pdfa?: DocumentConversionPdfaFormat;
   maxBytes?: number;
+  maxOutputBytes?: number;
   maxPages?: number;
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
@@ -31,6 +32,7 @@ export type ConvertHtmlToPdfViaGotenbergOptions = {
   }>;
   pdfa?: DocumentConversionPdfaFormat;
   maxBytes?: number;
+  maxOutputBytes?: number;
   maxPages?: number;
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
@@ -51,7 +53,14 @@ const CONVERSION_FAILED_USER_MESSAGE =
   "We couldn't convert this file. Please check it's a valid document or upload a PDF instead.";
 
 const MAX_ERROR_BODY_CHARS = 500;
+const MAX_ERROR_BODY_BYTES = 16 * 1024;
+const DEFAULT_MAX_OUTPUT_PDF_BYTES = 50 * 1024 * 1024;
 const HEALTH_PROBE_TIMEOUT_MS = 3_000;
+const HEALTH_CACHE_TTL_MS = 5_000;
+const SAFE_ASSET_FILENAME = /^[a-zA-Z0-9._-]+$/;
+const SCANNABLE_ASSET_EXTENSIONS = /\.(?:css|svg|html|htm|xhtml|xml|js|mjs|cjs)$/i;
+
+let cachedHealthStatus: { baseUrl: string; expiresAtMs: number; value: GotenbergHealthStatus } | null = null;
 
 const buildAuthHeaders = (): Record<string, string> => {
   const auth = DOCUMENT_CONVERSION_AUTH();
@@ -67,15 +76,73 @@ const buildAuthHeaders = (): Record<string, string> => {
   };
 };
 
+const readBoundedBuffer = async (response: Response, maxBytes: number, errorCode: string): Promise<Buffer> => {
+  const contentLength = Number(response.headers.get('content-length'));
+
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    await response.body?.cancel();
+    throw new AppError(errorCode, {
+      message: `Conversion output size (${contentLength} bytes) exceeds limit (${maxBytes} bytes)`,
+      userMessage: 'Converted PDF exceeds the maximum allowed file size.',
+      statusCode: 422,
+    });
+  }
+
+  if (!response.body) {
+    const ab = await response.arrayBuffer();
+    if (ab.byteLength > maxBytes) {
+      throw new AppError(errorCode, {
+        message: `Conversion output size (${ab.byteLength} bytes) exceeds limit (${maxBytes} bytes)`,
+        userMessage: 'Converted PDF exceeds the maximum allowed file size.',
+        statusCode: 422,
+      });
+    }
+    return Buffer.from(ab);
+  }
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+
+      if (done) {
+        break;
+      }
+
+      total += value.byteLength;
+
+      if (total > maxBytes) {
+        await reader.cancel();
+        throw new AppError(errorCode, {
+          message: `Conversion output exceeded limit (${maxBytes} bytes)`,
+          userMessage: 'Converted PDF exceeds the maximum allowed file size.',
+          statusCode: 422,
+        });
+      }
+
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  return Buffer.concat(chunks);
+};
+
 const postGotenbergForm = async ({
   endpointPath,
   formData,
+  maxOutputBytes = DEFAULT_MAX_OUTPUT_PDF_BYTES,
   maxPages,
   timeoutMs = DOCUMENT_CONVERSION_TIMEOUT_MS(),
   fetchImpl = fetch,
 }: {
   endpointPath: string;
   formData: FormData;
+  maxOutputBytes?: number;
   maxPages?: number;
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
@@ -108,7 +175,8 @@ const postGotenbergForm = async ({
       let body = '';
 
       try {
-        body = await response.text();
+        const errBuf = await readBoundedBuffer(response, MAX_ERROR_BODY_BYTES, 'CONVERSION_FAILED');
+        body = errBuf.toString('utf-8');
       } catch {
         body = '';
       }
@@ -130,8 +198,7 @@ const postGotenbergForm = async ({
       });
     }
 
-    const arrayBuffer = await response.arrayBuffer();
-    const pdfBuffer = Buffer.from(arrayBuffer);
+    const pdfBuffer = await readBoundedBuffer(response, maxOutputBytes, 'CONVERSION_OUTPUT_TOO_LARGE');
 
     await assertValidConvertedPdf(pdfBuffer, maxPages ?? DOCUMENT_CONVERSION_MAX_PAGES());
 
@@ -172,6 +239,7 @@ export const convertDocxToPdfViaGotenberg = async ({
   filename,
   pdfa = DOCUMENT_CONVERSION_PDFA_FORMAT(),
   maxBytes = DOCUMENT_CONVERSION_MAX_BYTES(),
+  maxOutputBytes = DEFAULT_MAX_OUTPUT_PDF_BYTES,
   maxPages = DOCUMENT_CONVERSION_MAX_PAGES(),
   timeoutMs = DOCUMENT_CONVERSION_TIMEOUT_MS(),
   fetchImpl = fetch,
@@ -193,6 +261,7 @@ export const convertDocxToPdfViaGotenberg = async ({
   return postGotenbergForm({
     endpointPath: '/forms/libreoffice/convert',
     formData,
+    maxOutputBytes,
     maxPages,
     timeoutMs,
     fetchImpl,
@@ -209,6 +278,7 @@ export const convertHtmlToPdfViaGotenberg = async ({
   assets = [],
   pdfa = DOCUMENT_CONVERSION_PDFA_FORMAT(),
   maxBytes = DOCUMENT_CONVERSION_MAX_BYTES(),
+  maxOutputBytes = DEFAULT_MAX_OUTPUT_PDF_BYTES,
   maxPages = DOCUMENT_CONVERSION_MAX_PAGES(),
   timeoutMs = DOCUMENT_CONVERSION_TIMEOUT_MS(),
   fetchImpl = fetch,
@@ -218,16 +288,28 @@ export const convertHtmlToPdfViaGotenberg = async ({
   const textAssetsToScan: string[] = [];
 
   for (const asset of assets) {
+    const lowerName = asset.filename.toLowerCase();
+
+    if (
+      !SAFE_ASSET_FILENAME.test(asset.filename) ||
+      asset.filename === '.' ||
+      asset.filename === '..' ||
+      lowerName === 'index.html'
+    ) {
+      throw new AppError('CONVERSION_INVALID_ASSET', {
+        message: `Invalid HTML conversion asset filename: ${asset.filename}`,
+        userMessage: 'Invalid attachment filename for HTML conversion.',
+        statusCode: 422,
+      });
+    }
+
     const assetBuf = typeof asset.content === 'string' ? Buffer.from(asset.content, 'utf-8') : asset.content;
     totalBytes += assetBuf.byteLength;
 
-    if (
-      typeof asset.content === 'string' ||
-      asset.mimeType?.startsWith('text/') ||
-      asset.filename.endsWith('.css') ||
-      asset.filename.endsWith('.svg') ||
-      asset.filename.endsWith('.html')
-    ) {
+    const lowerMime = asset.mimeType?.toLowerCase() ?? '';
+    const isRasterImage = lowerMime.startsWith('image/') && !lowerMime.includes('svg');
+
+    if (typeof asset.content === 'string' || !isRasterImage || SCANNABLE_ASSET_EXTENSIONS.test(asset.filename)) {
       textAssetsToScan.push(assetBuf.toString('utf-8'));
     }
   }
@@ -262,6 +344,7 @@ export const convertHtmlToPdfViaGotenberg = async ({
   return postGotenbergForm({
     endpointPath: '/forms/chromium/convert/html',
     formData,
+    maxOutputBytes,
     maxPages,
     timeoutMs,
     fetchImpl,
@@ -269,16 +352,19 @@ export const convertHtmlToPdfViaGotenberg = async ({
 };
 
 /**
- * Probes Gotenberg `/health` with a bounded timeout for non-fatal reporting in `/api/health`.
+ * Probes Gotenberg `/health` with a bounded timeout and short cache TTL for
+ * non-fatal reporting in `/api/health`.
  */
 export const checkGotenbergHealth = async ({
   fetchImpl = fetch,
   timeoutMs = HEALTH_PROBE_TIMEOUT_MS,
   baseUrl = DOCUMENT_CONVERSION_URL(),
+  bypassCache = false,
 }: {
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
   baseUrl?: string;
+  bypassCache?: boolean;
 } = {}): Promise<GotenbergHealthStatus> => {
   if (!baseUrl) {
     return {
@@ -286,9 +372,23 @@ export const checkGotenbergHealth = async ({
     };
   }
 
-  const startedAt = Date.now();
+  const nowMs = Date.now();
+
+  if (
+    !bypassCache &&
+    fetchImpl === fetch &&
+    cachedHealthStatus &&
+    cachedHealthStatus.baseUrl === baseUrl &&
+    cachedHealthStatus.expiresAtMs > nowMs
+  ) {
+    return cachedHealthStatus.value;
+  }
+
+  const startedAt = nowMs;
   const controller = new AbortController();
   const timeoutHandle = setTimeout(() => controller.abort(), timeoutMs);
+
+  let result: GotenbergHealthStatus;
 
   try {
     const healthEndpoint = new URL('/health', baseUrl).toString();
@@ -299,22 +399,24 @@ export const checkGotenbergHealth = async ({
       signal: controller.signal,
     });
 
+    await response.body?.cancel();
+
     const latencyMs = Date.now() - startedAt;
 
     if (!response.ok) {
-      return {
+      result = {
         status: 'degraded',
         latencyMs,
         detail: `HTTP ${response.status}`,
       };
+    } else {
+      result = {
+        status: 'ok',
+        latencyMs,
+      };
     }
-
-    return {
-      status: 'ok',
-      latencyMs,
-    };
   } catch (err) {
-    return {
+    result = {
       status: 'degraded',
       latencyMs: Date.now() - startedAt,
       detail: err instanceof Error ? err.message : String(err),
@@ -322,4 +424,14 @@ export const checkGotenbergHealth = async ({
   } finally {
     clearTimeout(timeoutHandle);
   }
+
+  if (fetchImpl === fetch) {
+    cachedHealthStatus = {
+      baseUrl,
+      expiresAtMs: Date.now() + HEALTH_CACHE_TTL_MS,
+      value: result,
+    };
+  }
+
+  return result;
 };

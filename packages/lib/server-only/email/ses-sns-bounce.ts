@@ -1,4 +1,4 @@
-import { createVerify } from 'node:crypto';
+import { createVerify, X509Certificate } from 'node:crypto';
 import { prisma } from '@documenso/prisma';
 import type { Webhook as WebhookModel } from '@prisma/client';
 import { WebhookScope } from '@prisma/client';
@@ -11,10 +11,13 @@ import { fetchWithTimeout } from '../../utils/timeout';
 import { type SendWebhookSyncResult, Webhook } from '../webhooks/v2/webhook';
 
 const SNS_CERT_CACHE_MAX_SIZE = 32;
+const SNS_CERT_CACHE_TTL_MS = 60 * 60 * 1000;
+const SNS_CERT_MAX_BYTES = 64 * 1024;
 const SNS_CERT_FETCH_TIMEOUT_MS = 5_000;
 const BOUNCE_WEBHOOK_TIMEOUT_MS = 10_000;
+const MAX_POSTGRES_INT4 = 2_147_483_647;
 
-const snsCertCache = new Map<string, string>();
+const snsCertCache = new Map<string, { pem: string; expiresAtMs: number }>();
 
 const ZSnsEnvelopeSchema = z.object({
   Type: z.enum(['Notification', 'SubscriptionConfirmation', 'UnsubscribeConfirmation']),
@@ -106,7 +109,7 @@ export const isValidAwsSnsUrl = (rawUrl: string, requirePemSuffix: boolean): boo
   }
 
   if (requirePemSuffix) {
-    if (!parsed.pathname.endsWith('.pem') || parsed.search || parsed.hash) {
+    if (!/^\/SimpleNotificationService-[a-z0-9-]+\.pem$/i.test(parsed.pathname) || parsed.search || parsed.hash) {
       return false;
     }
   }
@@ -231,7 +234,14 @@ export const parseSesBounceNotification = (
     extractHeaderValue(payload.mail?.headers, 'X-Documenso-Team-Id') ??
     extractTagValue(payload.mail?.tags, 'documenso_team_id');
 
-  const parsedTeamId = rawTeamId && /^\d+$/.test(rawTeamId) ? Number(rawTeamId) : null;
+  const candidateTeamId = rawTeamId && /^\d+$/.test(rawTeamId) ? Number(rawTeamId) : null;
+  const parsedTeamId =
+    candidateTeamId !== null &&
+    Number.isInteger(candidateTeamId) &&
+    candidateTeamId > 0 &&
+    candidateTeamId <= MAX_POSTGRES_INT4
+      ? candidateTeamId
+      : null;
 
   if (kind === 'Bounce' && payload.bounce) {
     if (payload.bounce.bounceType.toLowerCase() !== 'permanent') {
@@ -274,39 +284,105 @@ export const parseSesBounceNotification = (
   return [];
 };
 
+const readBoundedText = async (response: Response, maxBytes: number): Promise<string> => {
+  const contentLength = Number(response.headers.get('content-length'));
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    await response.body?.cancel();
+    throw new Error('SNS signing certificate exceeds maximum allowed size');
+  }
+
+  if (!response.body) {
+    return '';
+  }
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+
+      if (done) {
+        break;
+      }
+
+      totalBytes += value.byteLength;
+
+      if (totalBytes > maxBytes) {
+        await reader.cancel();
+        throw new Error('SNS signing certificate exceeds maximum allowed size');
+      }
+
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  return Buffer.concat(chunks).toString('utf-8');
+};
+
+const assertValidX509Certificate = (pem: string, nowMs: number = Date.now()): void => {
+  const cert = new X509Certificate(pem);
+  const validFromMs = Date.parse(cert.validFrom);
+  const validToMs = Date.parse(cert.validTo);
+
+  if (Number.isNaN(validFromMs) || Number.isNaN(validToMs) || nowMs < validFromMs || nowMs > validToMs) {
+    throw new Error('SNS signing certificate is expired or not yet valid');
+  }
+};
+
 const fetchSnsSigningCertificate = async (certUrl: string): Promise<string> => {
+  const nowMs = Date.now();
   const cached = snsCertCache.get(certUrl);
 
+  if (cached && cached.expiresAtMs > nowMs) {
+    return cached.pem;
+  }
+
   if (cached) {
-    return cached;
+    snsCertCache.delete(certUrl);
   }
 
   if (!isValidAwsSnsUrl(certUrl, true)) {
     throw new Error('Invalid AWS SNS SigningCertURL');
   }
 
-  const response = await fetchWithTimeout(certUrl, {
-    method: 'GET',
-    redirect: 'error',
-    timeoutMs: SNS_CERT_FETCH_TIMEOUT_MS,
-  });
+  const controller = new AbortController();
+  const timeoutHandle = setTimeout(() => controller.abort(), SNS_CERT_FETCH_TIMEOUT_MS);
 
-  if (!response.ok) {
-    throw new Error(`Failed to fetch SNS signing certificate (${response.status})`);
-  }
+  try {
+    const response = await fetch(certUrl, {
+      method: 'GET',
+      redirect: 'error',
+      signal: controller.signal,
+    });
 
-  const pem = await response.text();
-
-  if (snsCertCache.size >= SNS_CERT_CACHE_MAX_SIZE) {
-    const oldestKey = snsCertCache.keys().next().value;
-    if (oldestKey) {
-      snsCertCache.delete(oldestKey);
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(`Failed to fetch SNS signing certificate (${response.status})`);
     }
+
+    const pem = await readBoundedText(response, SNS_CERT_MAX_BYTES);
+    assertValidX509Certificate(pem, nowMs);
+
+    if (snsCertCache.size >= SNS_CERT_CACHE_MAX_SIZE) {
+      const oldestKey = snsCertCache.keys().next().value;
+      if (oldestKey) {
+        snsCertCache.delete(oldestKey);
+      }
+    }
+
+    snsCertCache.set(certUrl, {
+      pem,
+      expiresAtMs: nowMs + SNS_CERT_CACHE_TTL_MS,
+    });
+
+    return pem;
+  } finally {
+    clearTimeout(timeoutHandle);
   }
-
-  snsCertCache.set(certUrl, pem);
-
-  return pem;
 };
 
 type BounceWebhookReceiver = Pick<WebhookModel, 'id' | 'webhookUrl' | 'secret'>;
@@ -442,7 +518,17 @@ export const handleSesSnsWebhook = async (
       .filter(Boolean) ??
     [];
 
-  if (configuredAllowedTopics.length > 0 && !configuredAllowedTopics.includes(envelope.TopicArn)) {
+  // Fail closed when NEXT_PRIVATE_AWS_SNS_ALLOWED_TOPIC_ARNS is unset so external AWS accounts
+  // cannot auto-subscribe and forge tenant bounce events.
+  if (configuredAllowedTopics.length === 0) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'SNS webhook is not configured with allowed TopicArns',
+    };
+  }
+
+  if (!configuredAllowedTopics.includes(envelope.TopicArn)) {
     return {
       ok: false,
       status: 403,

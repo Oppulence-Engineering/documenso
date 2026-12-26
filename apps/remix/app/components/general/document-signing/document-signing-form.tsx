@@ -26,7 +26,7 @@ import { useNavigate } from 'react-router';
 import { getSigningCompletionErrorMessage } from '~/utils/toast-error-messages';
 
 import { AssistantConfirmationDialog, type NextSigner } from '../../dialogs/assistant-confirmation-dialog';
-import { DocumentSigningCompleteDialog } from './document-signing-complete-dialog';
+import { DocumentSigningCompleteDialog, type EsignConsentPayload } from './document-signing-complete-dialog';
 import { useRequiredDocumentSigningContext } from './document-signing-provider';
 
 export type DocumentSigningFormProps = {
@@ -39,6 +39,7 @@ export type DocumentSigningFormProps = {
   completeDocument: (options: {
     accessAuthOptions?: TRecipientAccessAuth;
     nextSigner?: { email: string; name: string };
+    esignConsent?: EsignConsentPayload;
   }) => Promise<void>;
   isSubmitting: boolean;
   fieldsValidated: () => void;
@@ -158,8 +159,8 @@ export const DocumentSigningForm = ({
                   documentTitle={document.title}
                   isComplete={!fieldsContainUnsignedRequiredField(fields)}
                   fieldsValidated={localFieldsValidated}
-                  onSignatureComplete={async (nextSigner, accessAuthOptions) =>
-                    completeDocument({ nextSigner, accessAuthOptions })
+                  onSignatureComplete={async (nextSigner, accessAuthOptions, _directRecipient, esignConsent) =>
+                    completeDocument({ nextSigner, accessAuthOptions, esignConsent })
                   }
                   recipient={recipient}
                   allowDictateNextSigner={allowDictateNextSigner}
@@ -293,10 +294,11 @@ export const DocumentSigningForm = ({
                   isComplete={!fieldsContainUnsignedRequiredField(fields)}
                   fieldsValidated={localFieldsValidated}
                   disabled={!isRecipientsTurn}
-                  onSignatureComplete={async (nextSigner, accessAuthOptions) =>
+                  onSignatureComplete={async (nextSigner, accessAuthOptions, _directRecipient, esignConsent) =>
                     completeDocument({
                       accessAuthOptions,
                       nextSigner,
+                      esignConsent,
                     })
                   }
                   recipient={recipient}

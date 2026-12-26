@@ -12,9 +12,10 @@ import { Button } from '@documenso/ui/primitives/button';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { type Field, FieldType, RecipientRole } from '@prisma/client';
 import { CheckCircle2Icon, CircleIcon, ListChecksIcon, XIcon } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { match } from 'ts-pattern';
 
+import { handleCheckboxFieldClick } from '~/utils/field-signing/checkbox-field';
 import { handleDropdownFieldClick } from '~/utils/field-signing/dropdown-field';
 import { handleEmailFieldClick } from '~/utils/field-signing/email-field';
 import { handleInitialsFieldClick } from '~/utils/field-signing/initial-field';
@@ -44,9 +45,30 @@ const AccessibleFieldSummaryShell = <T extends OrderableFieldLike>({
 }: AccessibleFieldSummaryShellProps<T>) => {
   const { t } = useLingui();
   const [isOpen, setIsOpen] = useState(false);
+  const toggleButtonRef = useRef<HTMLButtonElement>(null);
 
   const orderedFields = useMemo(() => sortFieldsInReadingOrder(fields), [fields]);
   const completedCount = useMemo(() => orderedFields.filter((field) => field.inserted).length, [orderedFields]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setIsOpen(false);
+        toggleButtonRef.current?.focus();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen]);
 
   return (
     <div className="relative">
@@ -76,10 +98,11 @@ const AccessibleFieldSummaryShell = <T extends OrderableFieldLike>({
       </div>
 
       <Button
+        ref={toggleButtonRef}
         type="button"
         variant="outline"
         aria-expanded={isOpen}
-        aria-controls="accessible-field-summary-drawer"
+        aria-controls={isOpen ? 'accessible-field-summary-drawer' : undefined}
         data-testid="accessible-field-summary-toggle"
         className="min-h-11 gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
         onClick={() => setIsOpen((prev) => !prev)}
@@ -125,10 +148,7 @@ const AccessibleFieldSummaryShell = <T extends OrderableFieldLike>({
           </div>
 
           {validationError && (
-            <div
-              role="alert"
-              className="mb-3 rounded-md border border-destructive/40 bg-destructive/10 p-2 text-destructive text-xs"
-            >
+            <div className="mb-3 rounded-md border border-destructive/40 bg-destructive/10 p-2 text-destructive text-xs">
               {validationError}
             </div>
           )}
@@ -140,7 +160,7 @@ const AccessibleFieldSummaryShell = <T extends OrderableFieldLike>({
           ) : (
             <ol className="space-y-2 overflow-y-auto pr-1">
               {orderedFields.map((field, index) => {
-                const required = isFieldMetaRequired(field.fieldMeta);
+                const required = isFieldMetaRequired(field.fieldMeta, field.type);
                 const accessibleLabel = buildAccessibleFieldLabel(field, index, orderedFields.length);
 
                 return (
@@ -185,6 +205,7 @@ export const AccessibleFieldSummaryV2 = () => {
     envelope,
     recipient,
     recipientFields,
+    selectedAssistantRecipient,
     selectedAssistantRecipientFields,
     recipientFieldsRemaining,
     fullName,
@@ -199,7 +220,14 @@ export const AccessibleFieldSummaryV2 = () => {
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
 
-  const activeFields = recipient.role === RecipientRole.ASSISTANT ? selectedAssistantRecipientFields : recipientFields;
+  const isAssistant = recipient.role === RecipientRole.ASSISTANT;
+  const activeFields = isAssistant ? selectedAssistantRecipientFields : recipientFields;
+  const activeRemainingRequiredCount = isAssistant
+    ? activeFields.filter((field) => !field.inserted && isFieldMetaRequired(field.fieldMeta, field.type)).length
+    : recipientFieldsRemaining.length;
+
+  const targetFullName = isAssistant ? (selectedAssistantRecipient?.name ?? '') : fullName;
+  const targetEmail = isAssistant ? (selectedAssistantRecipient?.email ?? '') : email;
 
   const handleActivateField = async (field: Field) => {
     setValidationError(null);
@@ -220,19 +248,24 @@ export const AccessibleFieldSummaryV2 = () => {
 
     const parsedField = parsed.data;
 
+    if (parsedField.fieldMeta?.readOnly) {
+      setLiveAnnouncement(t`${formatFieldTypeName(parsedField.type)} field on page ${parsedField.page} is read-only.`);
+      return;
+    }
+
     try {
       const signValue = await match(parsedField)
         .with({ type: FieldType.SIGNATURE }, async (f) => {
           const val = await handleSignatureFieldClick({
             field: f,
-            fullName,
+            fullName: targetFullName,
             signature,
             typedSignatureEnabled: envelope.documentMeta.typedSignatureEnabled,
             uploadSignatureEnabled: envelope.documentMeta.uploadSignatureEnabled,
             drawSignatureEnabled: envelope.documentMeta.drawSignatureEnabled,
           });
 
-          if (val?.value) {
+          if (val?.value && !isAssistant) {
             setSignature(val.value);
           }
 
@@ -241,16 +274,16 @@ export const AccessibleFieldSummaryV2 = () => {
         .with({ type: FieldType.INITIALS }, async (f) =>
           handleInitialsFieldClick({
             field: f,
-            initials: fullName ? extractFullInitials(fullName) : '',
+            initials: targetFullName ? extractFullInitials(targetFullName) : '',
           }),
         )
         .with({ type: FieldType.NAME }, async (f) => {
           const val = await handleNameFieldClick({
             field: f,
-            name: fullName || null,
+            name: targetFullName || null,
           });
 
-          if (val?.value) {
+          if (val?.value && !isAssistant) {
             setFullName(val.value);
           }
 
@@ -259,11 +292,11 @@ export const AccessibleFieldSummaryV2 = () => {
         .with({ type: FieldType.EMAIL }, async (f) => {
           const val = await handleEmailFieldClick({
             field: f,
-            email: email || null,
-            placeholderEmail: recipient.email || null,
+            email: targetEmail || null,
+            placeholderEmail: (isAssistant ? selectedAssistantRecipient?.email : recipient.email) || null,
           });
 
-          if (val?.value) {
+          if (val?.value && !isAssistant) {
             setEmail(val.value);
           }
 
@@ -273,6 +306,48 @@ export const AccessibleFieldSummaryV2 = () => {
           type: FieldType.DATE,
           value: !f.inserted,
         }))
+        .with({ type: FieldType.CHECKBOX }, async (f) => {
+          const optionCount = Math.max(1, f.fieldMeta?.values?.length ?? 1);
+          const currentChecked = f.customText
+            ? f.customText
+                .split(',')
+                .map((item) => Number(item.trim()))
+                .filter((index) => Number.isInteger(index) && index >= 0 && index < optionCount)
+            : [];
+
+          if (optionCount === 1) {
+            return handleCheckboxFieldClick({
+              field: f,
+              clickedCheckboxIndex: 0,
+            });
+          }
+
+          const nextUncheckedIndex = Array.from({ length: optionCount }, (_, idx) => idx).find(
+            (idx) => !currentChecked.includes(idx),
+          );
+
+          if (nextUncheckedIndex === undefined) {
+            return {
+              type: FieldType.CHECKBOX,
+              value: [],
+            };
+          }
+
+          return handleCheckboxFieldClick({
+            field: f,
+            clickedCheckboxIndex: nextUncheckedIndex,
+          });
+        })
+        .with({ type: FieldType.RADIO }, async (f) => {
+          const optionCount = Math.max(1, f.fieldMeta?.values?.length ?? 1);
+          const currentIndex = f.inserted && f.customText !== '' ? Number(f.customText) : -1;
+          const nextIndex = Number.isInteger(currentIndex) && currentIndex >= 0 ? currentIndex + 1 : 0;
+
+          return {
+            type: FieldType.RADIO,
+            value: nextIndex < optionCount ? nextIndex : null,
+          };
+        })
         .with({ type: FieldType.TEXT }, async (f) =>
           handleTextFieldClick({
             field: f,
@@ -317,7 +392,7 @@ export const AccessibleFieldSummaryV2 = () => {
   return (
     <AccessibleFieldSummaryShell
       fields={activeFields}
-      remainingRequiredCount={recipientFieldsRemaining.length}
+      remainingRequiredCount={activeRemainingRequiredCount}
       liveAnnouncement={liveAnnouncement}
       validationError={validationError}
       onActivateField={handleActivateField}

@@ -12,17 +12,24 @@ export type OrderableFieldLike = {
 
 const ROW_TOLERANCE_PERCENT = 2;
 
+const OPTIONAL_BY_DEFAULT_TYPES = new Set<FieldType>([
+  FieldType.TEXT,
+  FieldType.NUMBER,
+  FieldType.DROPDOWN,
+  FieldType.RADIO,
+  FieldType.CHECKBOX,
+]);
+
 const toNumeric = (value: number | { toNumber: () => number }): number => {
   return typeof value === 'number' ? value : value.toNumber();
 };
 
 /**
  * Sorts signing fields into deterministic top-to-bottom, left-to-right reading order
- * per page so keyboard Tab/Shift+Tab traversal and accessible field summaries match
- * visual document reading order.
+ * per page using strict-weak-ordering row clustering so output never depends on input order.
  */
 export const sortFieldsInReadingOrder = <T extends OrderableFieldLike>(fields: T[]): T[] => {
-  return [...fields].sort((a, b) => {
+  const byPageAndY = [...fields].sort((a, b) => {
     if (a.page !== b.page) {
       return a.page - b.page;
     }
@@ -30,7 +37,7 @@ export const sortFieldsInReadingOrder = <T extends OrderableFieldLike>(fields: T
     const ay = toNumeric(a.positionY);
     const by = toNumeric(b.positionY);
 
-    if (Math.abs(ay - by) > ROW_TOLERANCE_PERCENT) {
+    if (ay !== by) {
       return ay - by;
     }
 
@@ -43,15 +50,73 @@ export const sortFieldsInReadingOrder = <T extends OrderableFieldLike>(fields: T
 
     return a.id - b.id;
   });
-};
 
-export const isFieldMetaRequired = (fieldMeta: unknown): boolean => {
-  if (!fieldMeta || typeof fieldMeta !== 'object') {
-    return true;
+  const result: T[] = [];
+  let rowCluster: T[] = [];
+  let rowAnchorY = 0;
+  let rowPage = -1;
+
+  const flushCluster = () => {
+    if (rowCluster.length === 0) {
+      return;
+    }
+
+    rowCluster.sort((a, b) => {
+      const ax = toNumeric(a.positionX);
+      const bx = toNumeric(b.positionX);
+
+      if (ax !== bx) {
+        return ax - bx;
+      }
+
+      const ay = toNumeric(a.positionY);
+      const by = toNumeric(b.positionY);
+
+      if (ay !== by) {
+        return ay - by;
+      }
+
+      return a.id - b.id;
+    });
+
+    result.push(...rowCluster);
+    rowCluster = [];
+  };
+
+  for (const field of byPageAndY) {
+    const fieldY = toNumeric(field.positionY);
+
+    if (rowCluster.length === 0 || field.page !== rowPage || Math.abs(fieldY - rowAnchorY) > ROW_TOLERANCE_PERCENT) {
+      flushCluster();
+      rowPage = field.page;
+      rowAnchorY = fieldY;
+    }
+
+    rowCluster.push(field);
   }
 
-  if ('required' in fieldMeta && typeof (fieldMeta as { required?: unknown }).required === 'boolean') {
+  flushCluster();
+
+  return result;
+};
+
+/**
+ * Matches Documenso's required-field semantics: TEXT, NUMBER, DROPDOWN, RADIO, and CHECKBOX
+ * are optional unless `fieldMeta.required === true`; SIGNATURE, INITIALS, NAME, EMAIL, and DATE
+ * are required unless explicitly marked optional.
+ */
+export const isFieldMetaRequired = (fieldMeta: unknown, fieldType?: FieldType): boolean => {
+  if (
+    fieldMeta &&
+    typeof fieldMeta === 'object' &&
+    'required' in fieldMeta &&
+    typeof (fieldMeta as { required?: unknown }).required === 'boolean'
+  ) {
     return Boolean((fieldMeta as { required: boolean }).required);
+  }
+
+  if (fieldType && OPTIONAL_BY_DEFAULT_TYPES.has(fieldType)) {
+    return false;
   }
 
   return true;
@@ -97,7 +162,7 @@ export const buildAccessibleFieldLabel = (field: OrderableFieldLike, index: numb
       ? (field.fieldMeta as { label: string }).label.trim()
       : null;
 
-  const isRequired = isFieldMetaRequired(field.fieldMeta);
+  const isRequired = isFieldMetaRequired(field.fieldMeta, field.type);
   const statusText = field.inserted ? 'Completed' : isRequired ? 'Required, pending' : 'Optional, pending';
   const labelPart = metaLabel ? `${typeName} (${metaLabel})` : typeName;
 

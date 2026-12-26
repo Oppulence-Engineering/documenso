@@ -246,7 +246,7 @@ The authoring UI uses this flag to gate features that AES/QES envelopes cannot s
 
 | Variable                                    | Description                                                 | Default    |
 | ------------------------------------------- | ----------------------------------------------------------- | ---------- |
-| `NEXT_PRIVATE_SIGNING_TIMESTAMP_AUTHORITY`  | Comma-separated timestamp authority URLs for LTV signatures. Optional for `local` / `gcloud-hsm` (signatures omit the timestamp when unset). **Required** when `NEXT_PRIVATE_SIGNING_TRANSPORT=csc` — the instance refuses to start without it. See [CSC (AES / QES)](/docs/self-hosting/configuration/signing-certificate/csc-qes#timestamp-authority-resolution). |            |
+| `NEXT_PRIVATE_SIGNING_TIMESTAMP_AUTHORITY`  | Comma-separated timestamp authority URLs for LTV signatures (RFC 3161 TSA failover chain). Optional for `local` / `gcloud-hsm` (signatures omit the timestamp when unset). See [Timestamp Server](/docs/self-hosting/configuration/signing-certificate/timestamp-server). |            |
 | `NEXT_PUBLIC_SIGNING_CONTACT_INFO`          | Contact info embedded in PDF signatures                     | Webapp URL |
 | `NEXT_PRIVATE_USE_LEGACY_SIGNING_SUBFILTER` | Use `adbe.pkcs7.detached` instead of `ETSI.CAdES.detached`  | `false`    |
 
@@ -434,9 +434,6 @@ Telemetry collects only: app version, installation ID, and node ID. No personal 
 ## Self-Hosted AGPL-3.0 Note
 
 This repository is pure AGPL-3.0 and does not use commercial license keys or Stripe billing environment variables. See `.env.example` for the complete list of supported runtime variables (including `NEXT_PRIVATE_AWS_SES_*`, `NEXT_PRIVATE_ARCHIVE_S3_*`, `NEXT_PRIVATE_DOCUMENT_CONVERSION_*`, `NEXT_PRIVATE_TYPST_ENABLED`, and `NEXT_PRIVATE_AI_*`).
-| `NEXT_PRIVATE_SES_ACCESS_KEY_ID`     | AWS SES access key for email domain verification |
-| `NEXT_PRIVATE_SES_SECRET_ACCESS_KEY` | AWS SES secret key                               |
-| `NEXT_PRIVATE_SES_REGION`            | AWS SES region                                   |
 
 ---
 

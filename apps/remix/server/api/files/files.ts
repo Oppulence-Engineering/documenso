@@ -12,7 +12,7 @@ import {
 import { verifyEmbeddingPresignToken } from '@documenso/lib/server-only/embedding-presign/verify-embedding-presign-token';
 import { assertRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limit-middleware';
 import { verifyAccess2FACodeRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limits';
-import { maskSmsDestination, verifySmsOtpCode } from '@documenso/lib/server-only/sms-otp/sms-otp';
+import { findSmsOtpWebhook, maskSmsDestination, verifySmsOtpCode } from '@documenso/lib/server-only/sms-otp/sms-otp';
 import { DOCUMENT_AUDIT_LOG_TYPE } from '@documenso/lib/types/document-audit-logs';
 import { DocumentAuth } from '@documenso/lib/types/document-auth';
 import { putNormalizedPdfFileServerSide } from '@documenso/lib/universal/upload/put-file.server';
@@ -21,7 +21,7 @@ import { extractDocumentAuthMethods } from '@documenso/lib/utils/document-auth';
 import { isRecipientExpired } from '@documenso/lib/utils/recipients';
 import { prisma } from '@documenso/prisma';
 import { sValidator } from '@hono/standard-validator';
-import { DocumentStatus, type Prisma, SigningStatus } from '@prisma/client';
+import { DocumentStatus, EnvelopeType, type Prisma, SigningStatus } from '@prisma/client';
 import { Hono } from 'hono';
 import { z } from 'zod';
 
@@ -281,12 +281,11 @@ export const filesRoute = new Hono<HonoEnv>()
       z.object({
         code: z.string().min(1).max(32),
         method: z.enum(['email', 'authenticator', 'external', 'sms']).default('email'),
-        destinationRef: z.string().max(128).optional(),
       }),
     ),
     async (c) => {
       const { token } = c.req.valid('param');
-      const { code, method, destinationRef } = c.req.valid('json');
+      const { code, method } = c.req.valid('json');
       const { requestMetadata } = c.get('context');
 
       const recipient = await prisma.recipient.findFirst({
@@ -304,6 +303,8 @@ export const filesRoute = new Hono<HonoEnv>()
           envelope: {
             select: {
               id: true,
+              type: true,
+              teamId: true,
               status: true,
               authOptions: true,
             },
@@ -330,6 +331,25 @@ export const filesRoute = new Hono<HonoEnv>()
 
       try {
         if (method === 'sms') {
+          const allowsSmsOtp =
+            recipient.envelope.type === EnvelopeType.DOCUMENT &&
+            (derivedRecipientAccessAuth.includes(DocumentAuth.EXTERNAL_TWO_FACTOR_AUTH) ||
+              derivedRecipientAccessAuth.includes(DocumentAuth.TWO_FACTOR_AUTH));
+
+          if (!allowsSmsOtp) {
+            throw new AppError(AppErrorCode.INVALID_REQUEST, {
+              message: 'SMS OTP authentication is not enabled for this recipient',
+            });
+          }
+
+          const smsWebhook = await findSmsOtpWebhook(recipient.envelope.teamId);
+
+          if (!smsWebhook) {
+            throw new AppError(AppErrorCode.INVALID_REQUEST, {
+              message: 'SMS OTP is not configured for this team',
+            });
+          }
+
           const isValidSmsOtp = await verifySmsOtpCode({
             envelopeId: recipient.envelope.id,
             recipientId: recipient.id,
@@ -375,7 +395,7 @@ export const filesRoute = new Hono<HonoEnv>()
                 recipientName: recipient.name,
                 recipientEmail: recipient.email,
                 channel: 'sms',
-                destinationMasked: maskSmsDestination(destinationRef),
+                destinationMasked: maskSmsDestination(`ref:recipient_${recipient.id}`),
               },
             }),
           });

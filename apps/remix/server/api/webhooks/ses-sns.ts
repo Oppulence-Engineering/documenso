@@ -1,7 +1,13 @@
 import { handleSesSnsWebhook } from '@documenso/lib/server-only/email/ses-sns-bounce';
+import { createRateLimitMiddleware } from '@documenso/lib/server-only/rate-limit/rate-limit-middleware';
+import { sesSnsWebhookRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limits';
 import { Hono } from 'hono';
 
-export const webhooksRoute = new Hono().post('/ses-sns', async (c) => {
+import type { HonoEnv } from '../../router';
+
+const sesSnsRateLimitMiddleware = createRateLimitMiddleware(sesSnsWebhookRateLimit);
+
+export const webhooksRoute = new Hono<HonoEnv>().post('/ses-sns', sesSnsRateLimitMiddleware, async (c) => {
   const rawBody = await c.req.text();
   const result = await handleSesSnsWebhook(rawBody);
 

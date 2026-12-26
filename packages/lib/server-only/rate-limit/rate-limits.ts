@@ -204,3 +204,9 @@ export const publicVerifyRateLimit = createRateLimit({
   max: 60,
   window: '1m',
 });
+
+export const sesSnsWebhookRateLimit = createRateLimit({
+  action: 'webhook.ses-sns',
+  max: 120,
+  window: '1m',
+});

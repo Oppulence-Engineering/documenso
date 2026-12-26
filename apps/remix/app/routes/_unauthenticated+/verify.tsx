@@ -1,4 +1,7 @@
+import { formatPath } from '@documenso/lib/constants/app';
+import { publicVerifyRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limits';
 import { ZEnvelopeSealProofSchema } from '@documenso/lib/types/seal-proof';
+import { extractRequestMetadata } from '@documenso/lib/universal/extract-request-metadata';
 import { prisma } from '@documenso/prisma';
 import { Button } from '@documenso/ui/primitives/button';
 import { Input } from '@documenso/ui/primitives/input';
@@ -48,6 +51,22 @@ export async function loader({ request }: Route.LoaderArgs) {
       envelopeId: null,
       proof: null,
     };
+  }
+
+  const metadata = extractRequestMetadata(request);
+  const rateLimitResult = await publicVerifyRateLimit.check({
+    ip: metadata.ipAddress ?? 'unknown',
+  });
+
+  if (rateLimitResult.isLimited) {
+    const retryAfterSeconds = Math.max(1, Math.ceil((rateLimitResult.reset.getTime() - Date.now()) / 1000));
+
+    throw new Response('Too Many Requests', {
+      status: 429,
+      headers: {
+        'Retry-After': String(retryAfterSeconds),
+      },
+    });
   }
 
   const record = await prisma.envelopeSealProof.findUnique({
@@ -126,7 +145,7 @@ export default function VerifyEnvelopeSealPage({ loaderData }: Route.ComponentPr
     setIsHashing(true);
 
     try {
-      const response = await fetch(`/api/v2/verify/${encodeURIComponent(normalized)}`, {
+      const response = await fetch(formatPath(`/api/v2/verify/${encodeURIComponent(normalized)}`), {
         method: 'GET',
         headers: {
           accept: 'application/json',

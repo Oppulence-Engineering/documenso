@@ -2,7 +2,6 @@ import { z } from 'zod';
 
 export const ZAccessAuthRequestSmsOtpRequestSchema = z.object({
   token: z.string().min(1),
-  destinationRef: z.string().max(128).optional(),
 });
 
 export const ZAccessAuthRequestSmsOtpResponseSchema = z.object({

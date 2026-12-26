@@ -243,7 +243,7 @@ type DetectFieldsFromPageOptions = {
 
 const detectFieldsFromPage = async ({ image, pageNumber, recipients, context }: DetectFieldsFromPageOptions) => {
   if (!isAiDetectFieldsEnabled()) {
-    throw new AppError(AppErrorCode.UNAUTHORIZED, {
+    throw new AppError(AppErrorCode.FORBIDDEN, {
       message: 'AI field detection is disabled on this instance',
       statusCode: 403,
     });

@@ -20,13 +20,23 @@ import { assertSenderNotDisabled } from '../user/assert-user-not-disabled';
 import { type SendWebhookSyncResult, Webhook } from '../webhooks/v2/webhook';
 
 export const SMS_OTP_MAX_DISPATCHES_PER_WINDOW = 3;
+export const SMS_OTP_MAX_IP_DISPATCHES_PER_WINDOW = 20;
 export const SMS_OTP_DISPATCH_WINDOW_SECONDS = 15 * 60;
 export const SMS_OTP_MAX_VERIFY_ATTEMPTS = 5;
+export const SMS_OTP_MAX_IP_VERIFY_ATTEMPTS = 50;
 export const SMS_OTP_VERIFY_WINDOW_SECONDS = 15 * 60;
 export const SMS_OTP_PERIOD_MS = 30_000;
 export const SMS_OTP_TTL_MS = 10 * 60 * 1000; // 10 minutes
 export const SMS_OTP_WINDOW_STEPS = SMS_OTP_TTL_MS / SMS_OTP_PERIOD_MS; // 20 steps
 export const SMS_OTP_DELIVERY_TIMEOUT_MS = 5_000;
+
+const REDIS_ATOMIC_INCR_EXPIRE_LUA = `
+local c = redis.call('INCR', KEYS[1])
+if c == 1 or redis.call('TTL', KEYS[1]) < 0 then
+  redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1]))
+end
+return c
+`;
 
 let sharedRedisClient: Redis | null = null;
 
@@ -42,6 +52,12 @@ const getOptionalRedisClient = (): Redis | null => {
       maxRetriesPerRequest: 1,
       enableReadyCheck: false,
       lazyConnect: true,
+    });
+    sharedRedisClient.on('error', (err) => {
+      logger.warn({
+        msg: 'SMS OTP Redis client error',
+        err,
+      });
     });
   }
 
@@ -62,13 +78,9 @@ const createRedisCounterStore = (redis: Redis): SmsOtpCounterStore => {
   return {
     increment: async (key: string, ttlSeconds: number): Promise<number> => {
       const fullKey = `${prefix}:sms-otp:${key}`;
-      const count = await redis.incr(fullKey);
+      const result = await redis.eval(REDIS_ATOMIC_INCR_EXPIRE_LUA, 1, fullKey, String(ttlSeconds));
 
-      if (count === 1) {
-        await redis.expire(fullKey, ttlSeconds);
-      }
-
-      return count;
+      return Number(result);
     },
   };
 };
@@ -105,9 +117,9 @@ export const maskSmsDestination = (destination?: string | null): string => {
     return 'sms:***-****';
   }
 
-  // Opaque external references (e.g. `ref:cust_42`) carry no raw phone digits.
-  if (trimmed.startsWith('ref:')) {
-    return trimmed.slice(0, 64);
+  // Opaque external references (e.g. `ref:recipient_42`) carry no raw phone digits.
+  if (/^ref:[A-Za-z0-9_-]{1,60}$/.test(trimmed)) {
+    return trimmed;
   }
 
   const digits = trimmed.replace(/\D/g, '');
@@ -180,20 +192,32 @@ export const enforceSmsOtpDispatchRateLimit = async ({
   ipAddress,
   counterStore,
 }: {
-  recipientId: number;
+  recipientId?: number;
   ipAddress: string;
   counterStore?: SmsOtpCounterStore;
 }): Promise<void> => {
-  const store = counterStore ?? (getOptionalRedisClient() ? createRedisCounterStore(getOptionalRedisClient()!) : null);
+  const redisClient = getOptionalRedisClient();
+  const store = counterStore ?? (redisClient ? createRedisCounterStore(redisClient) : null);
 
   if (store) {
-    const count = await store.increment(`dispatch:recipient:${recipientId}`, SMS_OTP_DISPATCH_WINDOW_SECONDS);
+    const ipCount = await store.increment(`dispatch:ip:${ipAddress}`, SMS_OTP_DISPATCH_WINDOW_SECONDS);
 
-    if (count > SMS_OTP_MAX_DISPATCHES_PER_WINDOW) {
+    if (ipCount > SMS_OTP_MAX_IP_DISPATCHES_PER_WINDOW) {
       throw new AppError(AppErrorCode.TOO_MANY_REQUESTS, {
         message: 'Too many SMS verification code requests. Please wait 15 minutes before trying again.',
         statusCode: 429,
       });
+    }
+
+    if (recipientId !== undefined) {
+      const count = await store.increment(`dispatch:recipient:${recipientId}`, SMS_OTP_DISPATCH_WINDOW_SECONDS);
+
+      if (count > SMS_OTP_MAX_DISPATCHES_PER_WINDOW) {
+        throw new AppError(AppErrorCode.TOO_MANY_REQUESTS, {
+          message: 'Too many SMS verification code requests. Please wait 15 minutes before trying again.',
+          statusCode: 429,
+        });
+      }
     }
 
     return;
@@ -202,7 +226,7 @@ export const enforceSmsOtpDispatchRateLimit = async ({
   assertRateLimit(
     await requestSmsOtpRateLimit.check({
       ip: ipAddress,
-      identifier: String(recipientId),
+      identifier: recipientId !== undefined ? String(recipientId) : undefined,
     }),
   );
 };
@@ -216,9 +240,19 @@ export const enforceSmsOtpVerifyRateLimit = async ({
   ipAddress: string;
   counterStore?: SmsOtpCounterStore;
 }): Promise<void> => {
-  const store = counterStore ?? (getOptionalRedisClient() ? createRedisCounterStore(getOptionalRedisClient()!) : null);
+  const redisClient = getOptionalRedisClient();
+  const store = counterStore ?? (redisClient ? createRedisCounterStore(redisClient) : null);
 
   if (store) {
+    const ipCount = await store.increment(`verify:ip:${ipAddress}`, SMS_OTP_VERIFY_WINDOW_SECONDS);
+
+    if (ipCount > SMS_OTP_MAX_IP_VERIFY_ATTEMPTS) {
+      throw new AppError(AppErrorCode.TOO_MANY_REQUESTS, {
+        message: 'Too many failed verification attempts. Please request a new code later.',
+        statusCode: 429,
+      });
+    }
+
     const count = await store.increment(`verify:recipient:${recipientId}`, SMS_OTP_VERIFY_WINDOW_SECONDS);
 
     if (count > SMS_OTP_MAX_VERIFY_ATTEMPTS) {
@@ -301,7 +335,7 @@ type SmsOtpWebhookTarget = {
   secret: string | null;
 };
 
-const findSmsOtpWebhook = async (teamId: number): Promise<SmsOtpWebhookTarget | null> => {
+export const findSmsOtpWebhook = async (teamId: number): Promise<SmsOtpWebhookTarget | null> => {
   const team = await prisma.team.findUnique({
     where: {
       id: teamId,
@@ -315,35 +349,59 @@ const findSmsOtpWebhook = async (teamId: number): Promise<SmsOtpWebhookTarget | 
     return null;
   }
 
+  const baseWhere = {
+    enabled: true,
+    version: WEBHOOK_VERSION.V2,
+    events: {
+      has: WEBHOOK_V2_EVENT_TYPE.OTP_DISPATCH,
+    },
+  };
+
+  const select = {
+    id: true,
+    webhookUrl: true,
+    secret: true,
+  };
+
+  const orderBy = {
+    createdAt: 'asc' as const,
+  };
+
+  const teamWebhook = await prisma.webhook.findFirst({
+    where: {
+      ...baseWhere,
+      scope: WebhookScope.TEAM,
+      teamId,
+    },
+    select,
+    orderBy,
+  });
+
+  if (teamWebhook) {
+    return teamWebhook;
+  }
+
+  const orgWebhook = await prisma.webhook.findFirst({
+    where: {
+      ...baseWhere,
+      scope: WebhookScope.ORGANISATION,
+      organisationId: team.organisationId,
+    },
+    select,
+    orderBy,
+  });
+
+  if (orgWebhook) {
+    return orgWebhook;
+  }
+
   return await prisma.webhook.findFirst({
     where: {
-      enabled: true,
-      version: WEBHOOK_VERSION.V2,
-      events: {
-        has: WEBHOOK_V2_EVENT_TYPE.OTP_DISPATCH,
-      },
-      OR: [
-        {
-          scope: WebhookScope.TEAM,
-          teamId,
-        },
-        {
-          scope: WebhookScope.ORGANISATION,
-          organisationId: team.organisationId,
-        },
-        {
-          scope: WebhookScope.INSTANCE,
-        },
-      ],
+      ...baseWhere,
+      scope: WebhookScope.INSTANCE,
     },
-    select: {
-      id: true,
-      webhookUrl: true,
-      secret: true,
-    },
-    orderBy: {
-      createdAt: 'asc',
-    },
+    select,
+    orderBy,
   });
 };
 
@@ -356,6 +414,7 @@ export type DispatchSmsOtpOptions = {
   destinationMaskedOrRef: string;
   webhook: SmsOtpWebhookTarget;
   ipAddress: string;
+  skipRateLimit?: boolean;
   allowEmailFallback?: boolean;
   now?: number;
   encryptionKey?: string;
@@ -396,6 +455,7 @@ export const dispatchSmsOtp = async ({
   destinationMaskedOrRef,
   webhook,
   ipAddress,
+  skipRateLimit = false,
   allowEmailFallback = false,
   now = Date.now(),
   encryptionKey,
@@ -408,11 +468,13 @@ export const dispatchSmsOtp = async ({
   channel: 'sms' | 'email_fallback';
   destinationMasked: string;
 }> => {
-  await enforceSmsOtpDispatchRateLimit({
-    recipientId,
-    ipAddress,
-    counterStore,
-  });
+  if (!skipRateLimit) {
+    await enforceSmsOtpDispatchRateLimit({
+      recipientId,
+      ipAddress,
+      counterStore,
+    });
+  }
 
   const { code, expiresAt } = generateSmsOtpCode({
     envelopeId,
@@ -510,13 +572,13 @@ export const dispatchSmsOtp = async ({
 
 export const requestRecipientSmsOtp = async ({
   token,
-  destinationRef,
   requestMetadata,
 }: {
   token: string;
-  destinationRef?: string;
   requestMetadata?: RequestMetadata;
 }) => {
+  const ipAddress = requestMetadata?.ipAddress ?? 'unknown';
+
   const recipient = await prisma.recipient.findFirst({
     where: {
       token,
@@ -544,10 +606,19 @@ export const requestRecipientSmsOtp = async ({
   });
 
   if (!recipient) {
+    await enforceSmsOtpDispatchRateLimit({
+      ipAddress,
+    });
+
     throw new AppError(AppErrorCode.NOT_FOUND, {
       message: 'Document not found',
     });
   }
+
+  await enforceSmsOtpDispatchRateLimit({
+    recipientId: recipient.id,
+    ipAddress,
+  });
 
   const { envelope } = recipient;
 
@@ -598,7 +669,7 @@ export const requestRecipientSmsOtp = async ({
     derivedRecipientAccessAuth.includes(DocumentAuth.TWO_FACTOR_AUTH) &&
     env('NEXT_PRIVATE_SMS_OTP_ALLOW_EMAIL_FALLBACK') !== 'false';
 
-  const destinationMaskedOrRef = destinationRef?.trim() || `ref:recipient_${recipient.id}`;
+  const destinationMaskedOrRef = `ref:recipient_${recipient.id}`;
 
   return await dispatchSmsOtp({
     envelopeId: envelope.id,
@@ -608,7 +679,8 @@ export const requestRecipientSmsOtp = async ({
     locale: envelope.documentMeta?.language ?? 'en',
     destinationMaskedOrRef,
     webhook,
-    ipAddress: requestMetadata?.ipAddress ?? 'unknown',
+    ipAddress,
+    skipRateLimit: true,
     allowEmailFallback,
     sendEmailFallback: async () => {
       const { send2FATokenEmail } = await import('../2fa/email/send-2fa-token-email');

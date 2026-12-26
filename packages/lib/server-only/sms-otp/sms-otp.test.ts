@@ -51,7 +51,7 @@ describe('Pluggable SMS OTP delivery webhook & rate limiting', () => {
   it('adds zero third-party telephony vendor SDKs to workspace package.json files', () => {
     const bannedPackages = ['twilio', 'vonage', '@vonage/server-sdk', 'plivo', 'sinch', 'telnyx', 'messagebird'];
 
-    const rootDir = path.resolve(process.cwd());
+    const rootDir = path.resolve(import.meta.dirname, '../../../..');
     const packageFiles = [
       path.join(rootDir, 'package.json'),
       path.join(rootDir, 'packages/lib/package.json'),

@@ -124,5 +124,11 @@ export const completeSigning = async (page: Page, recipientDetails?: { name: str
     await page.getByRole('textbox', { name: 'Your Email' }).fill(recipientDetails.email);
   }
 
+  const consentCheckbox = page.getByTestId('esign-consent-checkbox');
+
+  if (await consentCheckbox.isVisible()) {
+    await consentCheckbox.check();
+  }
+
   await page.getByRole('button', { name: 'Sign' }).click();
 };

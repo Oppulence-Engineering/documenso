@@ -36,6 +36,18 @@ export const resolveZdrOpenAiCompatibleConfig = (
     return null;
   }
 
+  let parsed: URL;
+
+  try {
+    parsed = new URL(baseUrl);
+  } catch {
+    throw new Error('Invalid NEXT_PRIVATE_AI_OPENAI_COMPATIBLE_BASE_URL');
+  }
+
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error('NEXT_PRIVATE_AI_OPENAI_COMPATIBLE_BASE_URL must use http or https');
+  }
+
   return {
     baseUrl: baseUrl.replace(/\/+$/, ''),
     apiKey: envLookup('NEXT_PRIVATE_AI_OPENAI_COMPATIBLE_API_KEY')?.trim() || undefined,
@@ -70,7 +82,7 @@ export const detectFieldsWithZdrProvider = async ({
   fetchImpl,
 }: DetectFieldsWithZdrProviderOptions): Promise<DetectedField[]> => {
   if (!isAiDetectFieldsEnabled()) {
-    throw new AppError(AppErrorCode.UNAUTHORIZED, {
+    throw new AppError(AppErrorCode.FORBIDDEN, {
       message: 'AI field detection is disabled on this instance',
       statusCode: 403,
     });
@@ -139,11 +151,13 @@ export const detectFieldsWithZdrProvider = async ({
         method: 'POST',
         headers,
         body: requestBody,
+        redirect: 'error',
       })
     : await fetchWithTimeout(endpoint, {
         method: 'POST',
         headers,
         body: requestBody,
+        redirect: 'error',
         timeoutMs,
       });
 

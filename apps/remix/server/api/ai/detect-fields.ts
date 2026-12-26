@@ -20,7 +20,7 @@ export const detectFieldsRoute = new Hono<HonoEnv>().post(
 
     try {
       if (!IS_AI_DETECT_FIELDS_ENABLED()) {
-        throw new AppError(AppErrorCode.UNAUTHORIZED, {
+        throw new AppError(AppErrorCode.FORBIDDEN, {
           message: 'AI field detection is disabled on this instance',
           statusCode: 403,
         });

@@ -58,7 +58,7 @@ export const DocumentSigningFieldContainer = ({
   const parsedFieldMeta = field.fieldMeta ? ZFieldMetaSchema.parse(field.fieldMeta) : undefined;
   const readOnlyField = parsedFieldMeta?.readOnly || false;
   const fieldTypeLabel = type ?? formatFieldTypeName(field.type);
-  const fieldRequiredLabel = isFieldMetaRequired(parsedFieldMeta) ? 'Required' : 'Optional';
+  const fieldRequiredLabel = isFieldMetaRequired(parsedFieldMeta, field.type) ? 'Required' : 'Optional';
   const fieldInsertAriaLabel = `${fieldTypeLabel} field on page ${field.page} (${fieldRequiredLabel})`;
   const fieldRemoveAriaLabel = `Remove ${fieldTypeLabel} field on page ${field.page}`;
 
@@ -136,6 +136,7 @@ export const DocumentSigningFieldContainer = ({
       {type === 'Checkbox' && field.inserted && !loading && !readOnlyField && (
         <button
           type="button"
+          data-accessible-field-id={field.id}
           aria-label="Clear checkbox"
           className="absolute -bottom-12 flex min-h-11 min-w-11 items-center justify-center rounded-md border bg-gray-900 opacity-0 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100"
           onClick={() => void onClearCheckBoxValues(type)}

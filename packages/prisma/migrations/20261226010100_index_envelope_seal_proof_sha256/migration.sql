@@ -18,3 +18,4 @@ WHERE "postSealSha256" IS NULL;
 
 -- CreateIndex
 CREATE INDEX "EnvelopeSealProof_postSealSha256_idx" ON "EnvelopeSealProof"("postSealSha256");
+CREATE INDEX "EnvelopeSealProof_itemHashes_idx" ON "EnvelopeSealProof" USING GIN ("itemHashes");

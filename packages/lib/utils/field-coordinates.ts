@@ -109,11 +109,21 @@ export const normalizeFieldCoordinates = ({
     });
   }
 
+  const normalizedWidth = clampPercent(width * scale);
+  const normalizedHeight = clampPercent(height * scale);
+
+  if (normalizedWidth <= 0 || normalizedHeight <= 0) {
+    throw new AppError(AppErrorCode.INVALID_BODY, {
+      message: `Field width and height must remain strictly greater than 0 after normalization`,
+      statusCode: 400,
+    });
+  }
+
   return {
     page,
     positionX: clampPercent(positionX * scale),
     positionY: clampPercent(positionY * scale),
-    width: clampPercent(width * scale),
-    height: clampPercent(height * scale),
+    width: normalizedWidth,
+    height: normalizedHeight,
   };
 };

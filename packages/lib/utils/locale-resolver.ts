@@ -4,11 +4,11 @@ export type ResolvedLanguageCode = (typeof SUPPORTED_LOCALE_CODES)[number];
 
 const DEFAULT_LOCALE_CODE: ResolvedLanguageCode = 'en';
 
-const LANGUAGE_ALIASES: Record<string, ResolvedLanguageCode> = {
+const LANGUAGE_ALIASES: Record<string, ResolvedLanguageCode> = Object.assign(Object.create(null), {
   pt: 'pt-BR',
   'pt-pt': 'pt-BR',
   'pt-br': 'pt-BR',
-};
+});
 
 /**
  * Resolves a BCP-47 locale or short language tag (e.g. `"es"`, `"es-MX"`, `"pt"`, `"pt-BR"`,
@@ -27,7 +27,7 @@ export const resolveSupportedLanguageOrNull = (rawLocale?: string | null): Resol
 
   const lower = cleaned.toLowerCase();
 
-  if (lower in LANGUAGE_ALIASES) {
+  if (Object.hasOwn(LANGUAGE_ALIASES, lower)) {
     return LANGUAGE_ALIASES[lower];
   }
 
@@ -39,7 +39,7 @@ export const resolveSupportedLanguageOrNull = (rawLocale?: string | null): Resol
 
   const [baseLang] = lower.split('-');
 
-  if (baseLang in LANGUAGE_ALIASES) {
+  if (Object.hasOwn(LANGUAGE_ALIASES, baseLang)) {
     return LANGUAGE_ALIASES[baseLang];
   }
 
@@ -57,16 +57,39 @@ export const resolveSupportedLanguage = (rawLocale?: string | null): ResolvedLan
   return resolveSupportedLanguageOrNull(rawLocale) ?? DEFAULT_LOCALE_CODE;
 };
 
+const parseAcceptLanguageQuality = (entry: string): number => {
+  const parts = entry.split(';').slice(1);
+
+  for (const part of parts) {
+    const match = /^\s*q\s*=\s*([0-9]+(?:\.[0-9]+)?)\s*$/i.exec(part);
+    if (match) {
+      const q = Number(match[1]);
+      return Number.isFinite(q) ? q : 0;
+    }
+  }
+
+  return 1;
+};
+
 /**
- * Extracts the highest-priority supported language from an HTTP `Accept-Language` header.
+ * Extracts the highest-priority supported language from an HTTP `Accept-Language` header,
+ * honoring RFC 9110 `q`-weights and ignoring `q=0` entries.
  */
 export const resolveLanguageFromAcceptHeader = (
   acceptLanguageHeader: string | null | undefined,
 ): ResolvedLanguageCode => {
-  const headerLocales = (acceptLanguageHeader ?? '').split(',');
+  const weighted = (acceptLanguageHeader ?? '')
+    .split(',')
+    .map((entry, index) => ({
+      entry: entry.trim(),
+      q: parseAcceptLanguageQuality(entry),
+      index,
+    }))
+    .filter((item) => item.entry.length > 0 && item.q > 0)
+    .sort((a, b) => (b.q !== a.q ? b.q - a.q : a.index - b.index));
 
-  for (const locale of headerLocales) {
-    const resolved = resolveSupportedLanguageOrNull(locale);
+  for (const item of weighted) {
+    const resolved = resolveSupportedLanguageOrNull(item.entry);
     if (resolved) {
       return resolved;
     }

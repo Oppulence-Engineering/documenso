@@ -1521,4 +1521,5 @@ model EnvelopeSealProof {
   updatedAt      DateTime @updatedAt
 
   @@index([postSealSha256])
+  @@index([itemHashes], type: Gin)
 }

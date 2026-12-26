@@ -205,12 +205,24 @@ describe('AWS SES SNS bounce webhook ingestion', () => {
       SigningCertURL: 'https://sns.us-east-1.amazonaws.com/SimpleNotificationService-test.pem',
     });
 
+    const unconfiguredTopicResult = await handleSesSnsWebhook(JSON.stringify(signed), {
+      allowedTopicArns: [],
+      fetchCertificate: async () => PUBLIC_KEY_PEM,
+    });
+
+    expect(unconfiguredTopicResult).toEqual({
+      ok: false,
+      status: 403,
+      error: 'SNS webhook is not configured with allowed TopicArns',
+    });
+
     const tamperedResult = await handleSesSnsWebhook(
       JSON.stringify({
         ...signed,
         Message: '{"tampered":true}',
       }),
       {
+        allowedTopicArns: ['arn:aws:sns:us-east-1:123456789012:documenso-ses-bounces'],
         fetchCertificate: async () => PUBLIC_KEY_PEM,
       },
     );

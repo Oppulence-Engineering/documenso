@@ -10,11 +10,10 @@ export const accessAuthRequestSmsOtpRoute = procedure
   .input(ZAccessAuthRequestSmsOtpRequestSchema)
   .output(ZAccessAuthRequestSmsOtpResponseSchema)
   .mutation(async ({ input, ctx }) => {
-    const { token, destinationRef } = input;
+    const { token } = input;
 
     return await requestRecipientSmsOtp({
       token,
-      destinationRef,
       requestMetadata: ctx.metadata.requestMetadata,
     });
   });

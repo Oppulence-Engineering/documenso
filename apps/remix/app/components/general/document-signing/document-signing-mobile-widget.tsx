@@ -1,4 +1,5 @@
 import { useCurrentEnvelopeRender } from '@documenso/lib/client-only/providers/envelope-render-provider';
+import { cn } from '@documenso/ui/lib/utils';
 import { Button } from '@documenso/ui/primitives/button';
 
 import { Plural, Trans } from '@lingui/react/macro';
@@ -19,6 +20,7 @@ export const DocumentSigningMobileWidget = () => {
   const [isExpanded, setIsExpanded] = useState(false);
   const [isVirtualKeyboardOpen, setIsVirtualKeyboardOpen] = useState(false);
   const hasAutoResumedRef = useRef(false);
+  const containerRef = useRef<HTMLDivElement>(null);
 
   const { currentEnvelopeItem, setCurrentEnvelopeItem } = useCurrentEnvelopeRender();
   const {
@@ -86,8 +88,9 @@ export const DocumentSigningMobileWidget = () => {
 
     const viewport = window.visualViewport;
     const handleViewportResize = () => {
+      const isPinchZoomed = (viewport.scale ?? 1) > 1.05;
       const keyboardHeight = window.innerHeight - viewport.height;
-      setIsVirtualKeyboardOpen(keyboardHeight > 150);
+      setIsVirtualKeyboardOpen(!isPinchZoomed && keyboardHeight > 150);
     };
 
     viewport.addEventListener('resize', handleViewportResize);
@@ -97,12 +100,18 @@ export const DocumentSigningMobileWidget = () => {
     };
   }, []);
 
-  if (isVirtualKeyboardOpen) {
-    return null;
-  }
+  const hasInternalFocus =
+    typeof document !== 'undefined' && Boolean(containerRef.current?.contains(document.activeElement));
+  const shouldHideForVirtualKeyboard = isVirtualKeyboardOpen && !isExpanded && !hasInternalFocus;
 
   return (
-    <div className="pointer-events-none fixed right-0 bottom-0 left-0 z-50 flex justify-center px-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] sm:px-4 sm:pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
+    <div
+      ref={containerRef}
+      className={cn(
+        'pointer-events-none fixed right-0 bottom-0 left-0 z-50 flex justify-center px-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] sm:px-4 sm:pb-[calc(1.5rem+env(safe-area-inset-bottom))]',
+        shouldHideForVirtualKeyboard && 'hidden',
+      )}
+    >
       <div className="pointer-events-auto w-full max-w-[760px]" {...{ [SIGNING_VIEWPORT_OVERLAY_ATTRIBUTE]: '' }}>
         <div className="overflow-hidden rounded-xl border border-border bg-card shadow-2xl">
           {isOffline && (
