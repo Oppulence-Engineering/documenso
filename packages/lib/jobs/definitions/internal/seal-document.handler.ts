@@ -35,10 +35,12 @@ import { legacy_insertFieldInPDF } from '../../../server-only/pdf/legacy-insert-
 import { getTeamSettings } from '../../../server-only/team/get-team-settings';
 import { triggerWebhook } from '../../../server-only/webhooks/trigger/trigger-webhook';
 import { DOCUMENT_AUDIT_LOG_TYPE, type TDocumentAuditLog } from '../../../types/document-audit-logs';
+import { ZFieldMetaSchema } from '../../../types/field-meta';
 import { buildDetachedSealProof, sha256Hex } from '../../../types/seal-proof';
 import { isTspEnvelope } from '../../../types/signature-level';
 import { mapEnvelopeToWebhookDocumentPayload, ZWebhookDocumentSchema } from '../../../types/webhook-payload';
 import { prefixedId } from '../../../universal/id';
+import { parseAndRecomputeLineItemTableValue } from '../../../universal/line-item-table';
 import { getFileServerSide } from '../../../universal/upload/get-file.server';
 import { getStorageProvider } from '../../../universal/upload/providers';
 import { isArchiveStorageConfigured } from '../../../universal/upload/providers/s3-archive';
@@ -607,7 +609,47 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
       documentMeta: true,
       recipients: true,
       sealProof: true,
+      fields: {
+        orderBy: {
+          id: 'asc',
+        },
+        select: {
+          secondaryId: true,
+          externalId: true,
+          inserted: true,
+          customText: true,
+          fieldMeta: true,
+        },
+      },
     },
+  });
+
+  const lineItemTablesPayload = updatedEnvelope.fields.flatMap((field) => {
+    if (!field.inserted || !field.fieldMeta) {
+      return [];
+    }
+
+    const parsedMeta = ZFieldMetaSchema.safeParse(field.fieldMeta);
+
+    if (!parsedMeta.success || parsedMeta.data?.type !== 'text' || !parsedMeta.data.lineItemTable) {
+      return [];
+    }
+
+    try {
+      const computed = parseAndRecomputeLineItemTableValue(parsedMeta.data.lineItemTable, field.customText, {
+        allowExistingComputed: true,
+      });
+
+      return [
+        {
+          fieldId: field.secondaryId,
+          externalId: field.externalId,
+          ...computed,
+        },
+      ];
+    } catch {
+      return [];
+    }
   });
 
   await triggerWebhook({
@@ -616,6 +658,7 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
       ...ZWebhookDocumentSchema.parse(mapEnvelopeToWebhookDocumentPayload(updatedEnvelope)),
       ...(updatedEnvelope.sealProof ? { sealProof: updatedEnvelope.sealProof.proof } : {}),
       ...(signerAttachmentsPayload.length > 0 ? { signerAttachments: signerAttachmentsPayload } : {}),
+      ...(lineItemTablesPayload.length > 0 ? { lineItemTables: lineItemTablesPayload } : {}),
     },
     teamId: updatedEnvelope.teamId ?? undefined,
   });

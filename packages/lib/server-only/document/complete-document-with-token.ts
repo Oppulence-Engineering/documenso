@@ -26,6 +26,7 @@ import { isTspEnvelope } from '../../types/signature-level';
 import { mapEnvelopeToWebhookDocumentPayload, ZWebhookDocumentSchema } from '../../types/webhook-payload';
 import { evaluateEnvelopeFieldRules } from '../../universal/conditional-fields';
 import { recomputeEnvelopeFormulaFields } from '../../universal/formula-ast';
+import { parseAndRecomputeLineItemTableValue } from '../../universal/line-item-table';
 import { validateTypedFieldValue } from '../../universal/typed-fields';
 import { extractDocumentAuthMethods } from '../../utils/document-auth';
 import type { EnvelopeIdOptions } from '../../utils/envelope';
@@ -637,6 +638,46 @@ export const completeDocumentWithToken = async ({
 
           return field;
         });
+      }
+
+      // Server-authoritative recomputation of visible line-item tables BEFORE formula
+      // recomputation so sibling formulas can read authoritative `grandTotalMinor` and
+      // any client-tampered prices/totals are overwritten prior to sealing.
+      for (let i = 0; i < fields.length; i += 1) {
+        const field = fields[i];
+
+        if (fieldRuleStates.get(field.id)?.visible === false || !field.fieldMeta) {
+          continue;
+        }
+
+        const parsedMeta = ZFieldMetaSchema.safeParse(field.fieldMeta);
+
+        if (parsedMeta.success && parsedMeta.data?.type === 'text' && parsedMeta.data.lineItemTable) {
+          const recomputedTable = parseAndRecomputeLineItemTableValue(
+            parsedMeta.data.lineItemTable,
+            field.inserted ? field.customText : '',
+            {
+              allowExistingComputed: true,
+            },
+          );
+          const canonicalJson = JSON.stringify(recomputedTable);
+
+          await tx.field.update({
+            where: {
+              id: field.id,
+            },
+            data: {
+              customText: canonicalJson,
+              inserted: true,
+            },
+          });
+
+          fields[i] = {
+            ...field,
+            customText: canonicalJson,
+            inserted: true,
+          };
+        }
       }
 
       // Server-authoritative recomputation of all visible AST formula fields in the envelope

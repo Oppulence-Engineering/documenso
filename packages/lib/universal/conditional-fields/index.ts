@@ -28,20 +28,33 @@ export type FieldConditionRule =
   | { any: FieldConditionRule[] }
   | { not: FieldConditionRule };
 
-export const ZFieldRuleSchema: z.ZodType<FieldConditionRule> = z.lazy(() =>
-  z.union([
-    ZFieldConditionLeafSchema,
-    z.object({
-      all: z.array(ZFieldRuleSchema).min(1).max(MAX_CONDITIONAL_RULE_PREDICATES),
-    }),
-    z.object({
-      any: z.array(ZFieldRuleSchema).min(1).max(MAX_CONDITIONAL_RULE_PREDICATES),
-    }),
-    z.object({
-      not: ZFieldRuleSchema,
-    }),
-  ]),
-);
+// Non-lazy bounded combinator schema so `zod-openapi` emits clean OpenAPI 3.0.3 JSON Schema
+// without unregistered circular `$ref` errors while supporting nested all/any/not expressions.
+const ZFieldRuleNestedSchema = z.union([
+  ZFieldConditionLeafSchema,
+  z.object({
+    all: z.array(ZFieldConditionLeafSchema).min(1).max(MAX_CONDITIONAL_RULE_PREDICATES),
+  }),
+  z.object({
+    any: z.array(ZFieldConditionLeafSchema).min(1).max(MAX_CONDITIONAL_RULE_PREDICATES),
+  }),
+  z.object({
+    not: ZFieldConditionLeafSchema,
+  }),
+]);
+
+export const ZFieldRuleSchema = z.union([
+  ZFieldConditionLeafSchema,
+  z.object({
+    all: z.array(ZFieldRuleNestedSchema).min(1).max(MAX_CONDITIONAL_RULE_PREDICATES),
+  }),
+  z.object({
+    any: z.array(ZFieldRuleNestedSchema).min(1).max(MAX_CONDITIONAL_RULE_PREDICATES),
+  }),
+  z.object({
+    not: ZFieldRuleNestedSchema,
+  }),
+]);
 
 const ruleError = (message: string): AppError => {
   return new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {

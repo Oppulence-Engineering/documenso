@@ -4,6 +4,11 @@ import { z } from 'zod';
 
 import { AppError, AppErrorCode } from '../errors/app-error';
 import {
+  type ComputedLineItemTable,
+  parseAndRecomputeLineItemTableValue,
+  ZLineItemTableConfigSchema,
+} from '../universal/line-item-table';
+import {
   isSensitiveTypedFieldFormat,
   type TypedFieldFormat,
   type TypedFieldStructuredValue,
@@ -108,7 +113,7 @@ export type StructuredFieldValue = {
   groupId: string | null;
   type: FieldType;
   value: string | boolean | string[] | null;
-  typedValue?: TypedFieldStructuredValue | Record<string, unknown> | null;
+  typedValue?: TypedFieldStructuredValue | ComputedLineItemTable | Record<string, unknown> | null;
   redacted: boolean;
   valueSha256: string | null;
   recipientId: number;
@@ -224,7 +229,7 @@ export const extractStructuredFieldValues = (
     }
 
     let normalizedValue: string | boolean | string[] = rawText;
-    let typedValue: TypedFieldStructuredValue | null = null;
+    let typedValue: TypedFieldStructuredValue | ComputedLineItemTable | null = null;
 
     if (field.type === FieldType.CHECKBOX) {
       const items = rawText
@@ -234,9 +239,30 @@ export const extractStructuredFieldValues = (
       normalizedValue = items.length > 1 ? items : items.length === 1 ? items[0] : false;
     }
 
+    if (
+      field.fieldMeta &&
+      typeof field.fieldMeta === 'object' &&
+      'lineItemTable' in (field.fieldMeta as Record<string, unknown>) &&
+      (field.fieldMeta as Record<string, unknown>).lineItemTable
+    ) {
+      const parsedTableConfig = ZLineItemTableConfigSchema.safeParse(
+        (field.fieldMeta as Record<string, unknown>).lineItemTable,
+      );
+
+      if (parsedTableConfig.success) {
+        try {
+          typedValue = parseAndRecomputeLineItemTableValue(parsedTableConfig.data, rawText, {
+            allowExistingComputed: true,
+          });
+        } catch {
+          typedValue = null;
+        }
+      }
+    }
+
     const typedFormat = extractTypedFormatFromMeta(field.fieldMeta);
 
-    if (typedFormat && rawText.trim().length > 0) {
+    if (!typedValue && typedFormat && rawText.trim().length > 0) {
       const validated = validateTypedFieldValue(rawText, typedFormat);
 
       if (validated.valid) {

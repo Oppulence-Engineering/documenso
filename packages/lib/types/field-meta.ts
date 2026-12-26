@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { DEFAULT_SIGNATURE_TEXT_FONT_SIZE } from '../constants/pdf';
 import { ZFieldRuleSchema } from '../universal/conditional-fields';
 import { ZFormulaFieldConfigSchema } from '../universal/formula-ast';
+import { ZLineItemTableConfigSchema } from '../universal/line-item-table';
 import { ZTypedFieldFormatSchema } from '../universal/typed-fields';
 
 export const FIELD_DEFAULT_GENERIC_VERTICAL_ALIGN = 'middle';
@@ -145,6 +146,7 @@ export const ZTextFieldMeta = ZBaseFieldMeta.extend({
   characterLimit: z.coerce.number({ invalid_type_error: 'Value must be a number' }).min(0).optional(),
   typedFormat: ZTypedFieldFormatSchema.optional(),
   formula: ZFormulaFieldConfigSchema.optional(),
+  lineItemTable: ZLineItemTableConfigSchema.optional(),
   textAlign: ZFieldTextAlignSchema.optional(),
   lineHeight: ZFieldMetaLineHeight.nullish(),
   letterSpacing: ZFieldMetaLetterSpacing.nullish(),

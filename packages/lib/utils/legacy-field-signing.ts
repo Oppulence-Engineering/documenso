@@ -20,6 +20,7 @@ import {
 } from '../types/field-meta';
 import { fromCheckboxValue, toCheckboxValue } from '../universal/field-checkbox';
 import { extractFormulaConfigFromMeta } from '../universal/formula-ast';
+import { parseAndRecomputeLineItemTableValue } from '../universal/line-item-table';
 
 type LegacyOption = {
   id: number;
@@ -58,7 +59,14 @@ export const assertLegacyFieldValueAllowed = ({
 
   if (type === FieldType.TEXT && fieldMeta) {
     const parsedMeta = ZTextFieldMeta.parse(fieldMeta);
-    assertNoErrors(validateTextField(value, parsedMeta, true), Boolean(parsedMeta.typedFormat));
+
+    if (parsedMeta.lineItemTable) {
+      parseAndRecomputeLineItemTableValue(parsedMeta.lineItemTable, value, {
+        allowExistingComputed: false,
+      });
+    } else {
+      assertNoErrors(validateTextField(value, parsedMeta, true), Boolean(parsedMeta.typedFormat));
+    }
   }
 
   if (type === FieldType.CHECKBOX && fieldMeta) {

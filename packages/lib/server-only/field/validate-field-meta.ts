@@ -10,6 +10,7 @@ import { match } from 'ts-pattern';
 import { AppError, AppErrorCode } from '../../errors/app-error';
 import { extractConditionalRulesFromMeta } from '../../universal/conditional-fields';
 import { parseFormulaAst } from '../../universal/formula-ast';
+import { validateLineItemTableConfig } from '../../universal/line-item-table';
 
 const FIELD_META_REQUIRED_LABELS: Partial<Record<FieldType, string>> = {
   [FieldType.CHECKBOX]: 'Checkbox',
@@ -81,6 +82,10 @@ export const assertFieldMetaValid = ({
 
   if ((fieldMeta.type === 'text' || fieldMeta.type === 'number') && fieldMeta.formula) {
     parseFormulaAst(fieldMeta.formula.expression);
+  }
+
+  if (fieldMeta.type === 'text' && fieldMeta.lineItemTable) {
+    validateLineItemTableConfig(fieldMeta.lineItemTable);
   }
 
   const isGrouped = Boolean(groupId);

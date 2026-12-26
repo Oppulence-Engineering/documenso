@@ -1,7 +1,18 @@
 import type { TTextFieldMeta } from '@documenso/lib/types/field-meta';
-import { type TypedFieldFormat, validateTypedFieldValue } from '@documenso/lib/universal/typed-fields';
+import {
+  computeLineItemTableTotals,
+  type LineItemSignerSelection,
+  type LineItemTableConfig,
+  parseAndRecomputeLineItemTableValue,
+} from '@documenso/lib/universal/line-item-table';
+import {
+  formatCurrencyMinorDisplay,
+  type TypedFieldFormat,
+  validateTypedFieldValue,
+} from '@documenso/lib/universal/typed-fields';
 import { cn } from '@documenso/ui/lib/utils';
 import { Button } from '@documenso/ui/primitives/button';
+import { Checkbox } from '@documenso/ui/primitives/checkbox';
 import {
   Dialog,
   DialogContent,
@@ -11,10 +22,12 @@ import {
   DialogTitle,
 } from '@documenso/ui/primitives/dialog';
 import { Form, FormControl, FormField, FormItem, FormMessage } from '@documenso/ui/primitives/form/form';
+import { Input } from '@documenso/ui/primitives/input';
 import { Textarea } from '@documenso/ui/primitives/textarea';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { msg, plural } from '@lingui/core/macro';
 import { Plural, Trans, useLingui } from '@lingui/react/macro';
+import { useMemo, useState } from 'react';
 import { createCallable } from 'react-call';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
@@ -78,6 +91,184 @@ export type SignFieldTextDialogProps = {
 
 export type SignFieldTextDialogResult = { action: 'save'; text: string } | { action: 'remove' };
 
+const LineItemTableDialogBody = ({
+  tableConfig,
+  insertedText,
+  label,
+  onSave,
+  onCancel,
+}: {
+  tableConfig: LineItemTableConfig;
+  insertedText?: string;
+  label?: string;
+  onSave: (serializedSelections: string) => void;
+  onCancel: () => void;
+}) => {
+  const initialComputed = useMemo(() => {
+    try {
+      return parseAndRecomputeLineItemTableValue(tableConfig, insertedText ?? '', {
+        allowExistingComputed: true,
+      });
+    } catch {
+      return computeLineItemTableTotals(tableConfig, []);
+    }
+  }, [tableConfig, insertedText]);
+
+  const [rowsState, setRowsState] = useState<Record<string, { selected: boolean; quantity: number }>>(() => {
+    const map: Record<string, { selected: boolean; quantity: number }> = {};
+
+    for (const item of initialComputed.items) {
+      const def = tableConfig.rows.find((row) => row.itemKey === item.itemKey);
+      map[item.itemKey] = {
+        selected: item.selected,
+        quantity: item.selected ? item.quantity : (def?.defaultQty ?? 1),
+      };
+    }
+
+    return map;
+  });
+
+  const selections: LineItemSignerSelection[] = useMemo(() => {
+    return tableConfig.rows.map((row) => {
+      const state = rowsState[row.itemKey] ?? {
+        selected: row.selectedDefault,
+        quantity: row.defaultQty,
+      };
+
+      return {
+        itemKey: row.itemKey,
+        ...(row.selectable ? { selected: state.selected } : {}),
+        ...(row.quantityEditable && state.selected ? { quantity: state.quantity } : {}),
+      };
+    });
+  }, [tableConfig.rows, rowsState]);
+
+  const liveTotals = useMemo(() => {
+    try {
+      return computeLineItemTableTotals(tableConfig, selections);
+    } catch {
+      return initialComputed;
+    }
+  }, [tableConfig, selections, initialComputed]);
+
+  return (
+    <Dialog open={true} onOpenChange={(value) => (!value ? onCancel() : null)}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{label || <Trans>Select Line Items</Trans>}</DialogTitle>
+          <DialogDescription>
+            <Trans>Select optional items and adjust quantities within allowed limits.</Trans>
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-3">
+          {tableConfig.rows.map((row) => {
+            const state = rowsState[row.itemKey] ?? {
+              selected: row.selectedDefault,
+              quantity: row.defaultQty,
+            };
+            const computedRow = liveTotals.items.find((item) => item.itemKey === row.itemKey);
+
+            return (
+              <div
+                key={row.itemKey}
+                className="flex items-center justify-between gap-3 rounded-md border border-border p-3"
+              >
+                <div className="flex items-center gap-3">
+                  <Checkbox
+                    checked={state.selected}
+                    disabled={!row.selectable}
+                    onCheckedChange={(checked) => {
+                      setRowsState((prev) => ({
+                        ...prev,
+                        [row.itemKey]: {
+                          ...state,
+                          selected: checked === true,
+                        },
+                      }));
+                    }}
+                  />
+                  <div>
+                    <p className="font-medium text-sm">{row.label}</p>
+                    <p className="text-muted-foreground text-xs">
+                      {formatCurrencyMinorDisplay(row.unitAmountMinor, row.currency)}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  {row.quantityEditable ? (
+                    <Input
+                      type="number"
+                      className="w-20"
+                      min={row.minQty}
+                      max={row.maxQty}
+                      disabled={!state.selected}
+                      value={state.quantity}
+                      onChange={(event) => {
+                        const parsed = Number.parseInt(event.target.value, 10);
+
+                        if (!Number.isNaN(parsed)) {
+                          const clamped = Math.min(row.maxQty, Math.max(row.minQty, parsed));
+                          setRowsState((prev) => ({
+                            ...prev,
+                            [row.itemKey]: {
+                              ...state,
+                              quantity: clamped,
+                            },
+                          }));
+                        }
+                      }}
+                    />
+                  ) : (
+                    <span className="text-muted-foreground text-xs">x{state.selected ? state.quantity : 0}</span>
+                  )}
+
+                  <span className="min-w-24 text-right font-medium text-sm">
+                    {formatCurrencyMinorDisplay(computedRow?.lineTotalMinor ?? 0, row.currency)}
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+
+          <div className="space-y-1 rounded-md bg-muted/40 p-3 text-sm">
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">
+                <Trans>Subtotal</Trans>
+              </span>
+              <span>{formatCurrencyMinorDisplay(liveTotals.subtotalMinor, liveTotals.currency)}</span>
+            </div>
+            {liveTotals.taxTotalMinor > 0 && (
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">
+                  <Trans>Tax</Trans>
+                </span>
+                <span>{formatCurrencyMinorDisplay(liveTotals.taxTotalMinor, liveTotals.currency)}</span>
+              </div>
+            )}
+            <div className="flex justify-between font-semibold">
+              <span>
+                <Trans>Total</Trans>
+              </span>
+              <span>{formatCurrencyMinorDisplay(liveTotals.grandTotalMinor, liveTotals.currency)}</span>
+            </div>
+          </div>
+        </div>
+
+        <DialogFooter>
+          <Button type="button" variant="secondary" onClick={onCancel}>
+            <Trans>Cancel</Trans>
+          </Button>
+          <Button type="button" onClick={() => onSave(JSON.stringify({ selections }))}>
+            <Trans>Save</Trans>
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+};
+
 export const SignFieldTextDialog = createCallable<SignFieldTextDialogProps, SignFieldTextDialogResult | null>(
   ({ call, fieldMeta, insertedText }) => {
     const { t } = useLingui();
@@ -99,6 +290,18 @@ export const SignFieldTextDialog = createCallable<SignFieldTextDialogProps, Sign
         text: insertedText ?? '',
       },
     });
+
+    if (fieldMeta?.lineItemTable) {
+      return (
+        <LineItemTableDialogBody
+          tableConfig={fieldMeta.lineItemTable}
+          insertedText={insertedText}
+          label={fieldMeta.label}
+          onSave={(serializedSelections) => call.end({ action: 'save', text: serializedSelections })}
+          onCancel={() => call.end(null)}
+        />
+      );
+    }
 
     const onFormSubmit = ({ text }: TSignFieldTextFormSchema) => {
       if (isInserted && text.trim().length === 0) {

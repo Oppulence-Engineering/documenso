@@ -10,6 +10,11 @@ import {
   resolveFieldFontSize,
   resolveFieldOverflowMode,
 } from '../../types/field-meta';
+import {
+  computeLineItemTableTotals,
+  formatLineItemTableSummaryText,
+  parseAndRecomputeLineItemTableValue,
+} from '../line-item-table';
 import { calculateOverflowLayout } from './calculate-overflow-layout';
 import {
   createFieldHoverInteraction,
@@ -96,6 +101,17 @@ const upsertFieldText = (field: FieldToRender, options: RenderFieldElementOption
   if (field.inserted) {
     isLabel = false;
     textToRender = field.customText;
+
+    if (fieldMeta?.type === 'text' && fieldMeta.lineItemTable) {
+      try {
+        const computed = parseAndRecomputeLineItemTableValue(fieldMeta.lineItemTable, field.customText, {
+          allowExistingComputed: true,
+        });
+        textToRender = formatLineItemTableSummaryText(computed);
+      } catch {
+        textToRender = formatLineItemTableSummaryText(computeLineItemTableTotals(fieldMeta.lineItemTable));
+      }
+    }
 
     textAlign = fieldMeta?.textAlign || FIELD_DEFAULT_GENERIC_ALIGN;
 

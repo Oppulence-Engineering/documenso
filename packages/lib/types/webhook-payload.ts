@@ -13,6 +13,7 @@ import {
   WebhookTriggerEvents,
 } from '@prisma/client';
 import { z } from 'zod';
+import { ZComputedLineItemTableSchema } from '../universal/line-item-table';
 import { mapSecondaryIdToDocumentId, mapSecondaryIdToTemplateId } from '../utils/envelope';
 import { ZEnvelopeSealProofSchema } from './seal-proof';
 
@@ -88,6 +89,14 @@ export const ZWebhookDocumentSchema = z.object({
    */
   Recipient: z.array(ZWebhookRecipientSchema),
   sealProof: ZEnvelopeSealProofSchema.optional(),
+  lineItemTables: z
+    .array(
+      ZComputedLineItemTableSchema.extend({
+        fieldId: z.string(),
+        externalId: z.string().nullable(),
+      }),
+    )
+    .optional(),
 });
 
 /**

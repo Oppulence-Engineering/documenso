@@ -13,6 +13,7 @@ import {
   ZRadioFieldMeta,
   ZTextFieldMeta,
 } from '@documenso/lib/types/field-meta';
+import { parseAndRecomputeLineItemTableValue } from '@documenso/lib/universal/line-item-table';
 import { validateTypedFieldValue } from '@documenso/lib/universal/typed-fields';
 import {
   parseCheckboxCustomText,
@@ -190,6 +191,17 @@ export const extractFieldInsertionValues = ({
       }
 
       const parsedTextFieldMeta = ZTextFieldMeta.parse(field.fieldMeta);
+
+      if (parsedTextFieldMeta.lineItemTable) {
+        const computedTable = parseAndRecomputeLineItemTableValue(parsedTextFieldMeta.lineItemTable, fieldValue.value, {
+          allowExistingComputed: false,
+        });
+
+        return {
+          customText: JSON.stringify(computedTable),
+          inserted: true,
+        };
+      }
 
       if (parsedTextFieldMeta.typedFormat && fieldValue.value.trim().length > 0) {
         const typedResult = validateTypedFieldValue(fieldValue.value, parsedTextFieldMeta.typedFormat);
