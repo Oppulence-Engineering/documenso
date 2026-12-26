@@ -533,6 +533,7 @@ model Envelope {
   supersededByEnvelopeId String?
   validationWebhookId    String?
   validationFailMode     ValidationFailMode @default(FAIL_CLOSED)
+  requireFreshStepUp     Boolean            @default(false)
   visibility             DocumentVisibility @default(EVERYONE)
 
   // Template specific fields.

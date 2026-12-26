@@ -28,6 +28,11 @@ import { mapSecondaryIdToDocumentId, unsafeBuildEnvelopeIdQuery } from '../../ut
 import { getRecipientsInActiveSigningStep, isRecipientTurnBySigningOrder } from '../../utils/recipient-groups';
 import { isRecipientBefore } from '../../utils/recipients';
 import { evaluateRecipientRoutingCondition } from '../../utils/routing-condition';
+import {
+  type StepUpAssertionInput,
+  type VerifiedStepUpAssertion,
+  verifyStepUpAssertion,
+} from '../auth/step-up-assertion';
 import { lockEnvelope } from '../envelope/lock-envelope';
 import { getIsRecipientsTurnToSign } from '../recipient/get-is-recipient-turn';
 import { assertSenderNotDisabled } from '../user/assert-user-not-disabled';
@@ -61,6 +66,7 @@ export type CompleteDocumentWithTokenOptions = {
     consentedAtIso?: string;
     disclosureVersion?: string;
   };
+  stepUpAssertion?: StepUpAssertionInput;
 };
 
 const computeFieldValidationSnapshotHash = (
@@ -97,6 +103,7 @@ export const completeDocumentWithToken = async ({
   nextSigner: dictatedNextSigner,
   recipientOverride,
   esignConsent,
+  stepUpAssertion,
 }: CompleteDocumentWithTokenOptions) => {
   const envelope = await prisma.envelope.findFirst({
     where: {
@@ -186,6 +193,44 @@ export const completeDocumentWithToken = async ({
     requestMetadata,
   });
 
+  // Counsel-gated fresh <= 300s OIDC / MFA / Passkey step-up assertion check (F021 / #21).
+  let verifiedStepUp: VerifiedStepUpAssertion | null = null;
+
+  if (envelope.requireFreshStepUp) {
+    try {
+      verifiedStepUp = await verifyStepUpAssertion({
+        assertionInput: stepUpAssertion,
+        expectedEmail: recipient.email || recipientOverride?.email || '',
+        expectedEnvelopeId: envelope.id,
+        expectedRecipientId: recipient.id,
+      });
+    } catch (err) {
+      const failureReason = err instanceof Error ? err.message : 'Step-up authentication failed';
+
+      await prisma.documentAuditLog.create({
+        data: createDocumentAuditLogData({
+          type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_STEP_UP_FAILED,
+          envelopeId: envelope.id,
+          user: {
+            id: userId ?? null,
+            email: recipient.email,
+            name: recipient.name,
+          },
+          requestMetadata,
+          data: {
+            recipientId: recipient.id,
+            recipientEmail: recipient.email,
+            recipientName: recipient.name,
+            stepUpMethod: stepUpAssertion?.method ?? null,
+            reason: failureReason.slice(0, 200),
+          },
+        }),
+      });
+
+      throw err;
+    }
+  }
+
   // Synchronous pre-seal `field.validate` hook (F092/F093 / #19): executed BEFORE
   // acquiring the envelope row lock, marking the recipient signed, or enqueueing sealing.
   // A SHA-256 snapshot digest is re-verified inside `lockEnvelope` to prevent TOCTOU bypasses.
@@ -242,6 +287,29 @@ export const completeDocumentWithToken = async ({
         throw new AppError(AppErrorCode.NOT_FOUND, {
           message: `Document ${envelope.id} has no recipient with the provided token`,
           statusCode: 404,
+        });
+      }
+
+      if (verifiedStepUp) {
+        await tx.documentAuditLog.create({
+          data: createDocumentAuditLogData({
+            type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_STEP_UP_VERIFIED,
+            envelopeId: envelope.id,
+            user: {
+              id: userId ?? null,
+              email: lockedRecipient.email,
+              name: lockedRecipient.name,
+            },
+            requestMetadata,
+            data: {
+              recipientId: lockedRecipient.id,
+              recipientEmail: lockedRecipient.email,
+              recipientName: lockedRecipient.name,
+              stepUpMethod: verifiedStepUp.stepUpMethod,
+              assertionHash: verifiedStepUp.assertionHash,
+              authTime: verifiedStepUp.authTime,
+            },
+          }),
         });
       }
 

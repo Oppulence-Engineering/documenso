@@ -1,4 +1,5 @@
 import { isTemplateRecipientEmailPlaceholder } from '@documenso/lib/constants/template';
+import { ZStepUpAssertionInputSchema } from '@documenso/lib/server-only/auth/step-up-assertion';
 import {
   ZRecipientAccessAuthSchema,
   ZRecipientAccessAuthTypesSchema,
@@ -181,6 +182,7 @@ export const ZCompleteDocumentWithTokenMutationSchema = z.object({
       disclosureVersion: z.string().max(64).optional(),
     })
     .optional(),
+  stepUpAssertion: ZStepUpAssertionInputSchema.optional(),
 });
 
 export type TCompleteDocumentWithTokenMutationSchema = z.infer<typeof ZCompleteDocumentWithTokenMutationSchema>;

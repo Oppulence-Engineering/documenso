@@ -395,6 +395,43 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
         newDocumentData.push(result);
       }
 
+      const stepUpAuditLogs = await prisma.documentAuditLog.findMany({
+        where: {
+          envelopeId: envelope.id,
+          type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_STEP_UP_VERIFIED,
+        },
+        orderBy: {
+          createdAt: 'asc',
+        },
+        select: {
+          data: true,
+        },
+      });
+
+      const stepUpAssertions = stepUpAuditLogs
+        .map((row) => {
+          const data = row.data as Record<string, unknown> | null;
+
+          if (
+            !data ||
+            typeof data.recipientId !== 'number' ||
+            typeof data.stepUpMethod !== 'string' ||
+            typeof data.assertionHash !== 'string' ||
+            !/^[a-f0-9]{64}$/.test(data.assertionHash) ||
+            typeof data.authTime !== 'number'
+          ) {
+            return null;
+          }
+
+          return {
+            recipientId: data.recipientId,
+            stepUpMethod: data.stepUpMethod,
+            assertionHash: data.assertionHash,
+            authTime: data.authTime,
+          };
+        })
+        .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+
       const sealProof = buildDetachedSealProof({
         envelopeId: envelope.id,
         externalId: envelope.externalId,
@@ -403,6 +440,7 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
         aatlCertThumbprint: newDocumentData[0]?.certThumbprintSha256 ?? null,
         certSubject: newDocumentData[0]?.certSubject ?? null,
         tsaUrl: newDocumentData[0]?.tsaUrl ?? null,
+        stepUpAssertions,
         items: newDocumentData.map((item) => ({
           envelopeItemId: item.envelopeItemId,
           title: item.title,

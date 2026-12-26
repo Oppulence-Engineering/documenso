@@ -818,6 +818,16 @@ export const formatDocumentAuditLogAction = (i18n: I18n, auditLog: TDocumentAudi
       you: msg`Recipient ${data.recipientName || data.recipientEmail} was skipped (condition not met)`,
       user: msg`Recipient ${data.recipientName || data.recipientEmail} was skipped (condition not met)`,
     }))
+    .with({ type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_STEP_UP_VERIFIED }, ({ data }) => ({
+      anonymous: msg`Recipient completed step-up authentication (${data.stepUpMethod})`,
+      you: msg`You completed step-up authentication (${data.stepUpMethod})`,
+      user: msg`${user} completed step-up authentication (${data.stepUpMethod})`,
+    }))
+    .with({ type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_STEP_UP_FAILED }, ({ data }) => ({
+      anonymous: msg`Recipient step-up authentication failed (${data.reason})`,
+      you: msg`Your step-up authentication failed (${data.reason})`,
+      user: msg`${user}'s step-up authentication failed (${data.reason})`,
+    }))
     .exhaustive();
 
   let selectedDescription = description.anonymous;

@@ -62,6 +62,8 @@ export const ZDocumentAuditLogTypeSchema = z.enum([
   'DOCUMENT_ACCESS_AUTH_2FA_FAILED', // When ACCESS AUTH 2FA validation fails.
   'SMS_OTP_SENT', // When an SMS OTP is dispatched via otp.dispatch webhook (masked destination only).
   'SMS_OTP_VERIFIED', // When a recipient successfully verifies an SMS OTP code.
+  'DOCUMENT_STEP_UP_VERIFIED', // When a fresh <=5m OIDC/MFA/Passkey step-up assertion is verified before signing.
+  'DOCUMENT_STEP_UP_FAILED', // When step-up authentication fails or expires before signing.
 
   // CSC / TSP signing events.
   'DOCUMENT_RECIPIENT_CSC_AUTHENTICATED', // Service-scope OAuth complete; CSC credential persisted.
@@ -927,6 +929,29 @@ export const ZDocumentAuditLogEventRecipientSkippedByConditionSchema = z.object(
   }),
 });
 
+export const ZDocumentAuditLogEventDocumentStepUpVerifiedSchema = z.object({
+  type: z.literal(DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_STEP_UP_VERIFIED),
+  data: z.object({
+    recipientId: z.number(),
+    recipientEmail: z.string(),
+    recipientName: z.string(),
+    stepUpMethod: z.string(),
+    assertionHash: z.string(),
+    authTime: z.number().int(),
+  }),
+});
+
+export const ZDocumentAuditLogEventDocumentStepUpFailedSchema = z.object({
+  type: z.literal(DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_STEP_UP_FAILED),
+  data: z.object({
+    recipientId: z.number(),
+    recipientEmail: z.string(),
+    recipientName: z.string(),
+    stepUpMethod: z.string().nullable(),
+    reason: z.string(),
+  }),
+});
+
 export const ZDocumentAuditLogBaseSchema = z.object({
   id: z.string(),
   createdAt: z.date(),
@@ -983,6 +1008,8 @@ export const ZDocumentAuditLogSchema = ZDocumentAuditLogBaseSchema.and(
     ZDocumentAuditLogEventRecipientRemovedSchema,
     ZDocumentAuditLogEventRecipientExpiredSchema,
     ZDocumentAuditLogEventRecipientSkippedByConditionSchema,
+    ZDocumentAuditLogEventDocumentStepUpVerifiedSchema,
+    ZDocumentAuditLogEventDocumentStepUpFailedSchema,
     ZDocumentAuditLogEventDocumentRecipientCscAuthenticatedSchema,
     ZDocumentAuditLogEventDocumentRecipientCscAuthenticationFailedSchema,
     ZDocumentAuditLogEventDocumentRecipientCscSignRequestedSchema,

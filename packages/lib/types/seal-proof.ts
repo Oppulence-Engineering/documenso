@@ -33,6 +33,15 @@ export const ZEnvelopeSealProofArchiveSchema = z.object({
 
 export type EnvelopeSealProofArchive = z.infer<typeof ZEnvelopeSealProofArchiveSchema>;
 
+export const ZEnvelopeSealProofStepUpAssertionSchema = z.object({
+  recipientId: z.number().int(),
+  stepUpMethod: z.string(),
+  assertionHash: z.string().regex(/^[a-f0-9]{64}$/),
+  authTime: z.number().int(),
+});
+
+export type EnvelopeSealProofStepUpAssertion = z.infer<typeof ZEnvelopeSealProofStepUpAssertionSchema>;
+
 export const ZEnvelopeSealProofSchema = z.object({
   schemaVersion: z.literal('1.0'),
   envelopeId: z.string(),
@@ -50,6 +59,7 @@ export const ZEnvelopeSealProofSchema = z.object({
     .regex(/^[a-f0-9]{64}$/)
     .nullable()
     .optional(),
+  stepUpAssertions: z.array(ZEnvelopeSealProofStepUpAssertionSchema).optional(),
   items: z.array(ZEnvelopeSealProofItemSchema),
   archive: ZEnvelopeSealProofArchiveSchema.optional(),
 });
@@ -74,6 +84,7 @@ export const buildDetachedSealProof = ({
   certSubject,
   tsaUrl,
   auditChainHeadSha256 = null,
+  stepUpAssertions,
   items,
 }: {
   envelopeId: string;
@@ -84,6 +95,7 @@ export const buildDetachedSealProof = ({
   certSubject: string | null;
   tsaUrl: string | null;
   auditChainHeadSha256?: string | null;
+  stepUpAssertions?: EnvelopeSealProofStepUpAssertion[];
   items: Array<{
     envelopeItemId: string;
     title: string;
@@ -118,6 +130,7 @@ export const buildDetachedSealProof = ({
     preSealSha256: aggregatePreSeal,
     postSealSha256: aggregatePostSeal,
     auditChainHeadSha256,
+    ...(stepUpAssertions && stepUpAssertions.length > 0 ? { stepUpAssertions } : {}),
     items: sortedItems,
   };
 };
