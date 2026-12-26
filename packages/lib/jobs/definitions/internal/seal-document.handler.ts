@@ -35,10 +35,12 @@ import { legacy_insertFieldInPDF } from '../../../server-only/pdf/legacy-insert-
 import { getTeamSettings } from '../../../server-only/team/get-team-settings';
 import { triggerWebhook } from '../../../server-only/webhooks/trigger/trigger-webhook';
 import { DOCUMENT_AUDIT_LOG_TYPE, type TDocumentAuditLog } from '../../../types/document-audit-logs';
+import { isPiiFlaggedInMeta } from '../../../types/envelope-metadata';
 import { ZFieldMetaSchema } from '../../../types/field-meta';
 import { buildDetachedSealProof, sha256Hex } from '../../../types/seal-proof';
 import { isTspEnvelope } from '../../../types/signature-level';
 import { mapEnvelopeToWebhookDocumentPayload, ZWebhookDocumentSchema } from '../../../types/webhook-payload';
+import { evaluateEnvelopeSmartFields } from '../../../universal/conditional-fields';
 import { prefixedId } from '../../../universal/id';
 import { parseAndRecomputeLineItemTableValue } from '../../../universal/line-item-table';
 import { getFileServerSide } from '../../../universal/upload/get-file.server';
@@ -186,9 +188,15 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
           .map((recipient) => recipient.id),
       );
       const activeRecipientFields = fields.filter((field) => !skippedRecipientIds.has(field.recipientId));
+      const sealSmartEval = evaluateEnvelopeSmartFields(activeRecipientFields, {
+        tolerateFormulaErrors: true,
+      });
+      const visibleActiveFields = activeRecipientFields.filter(
+        (field) => sealSmartEval.ruleStates.get(field.id)?.visible !== false,
+      );
 
       // Skip the field check if the document is rejected
-      if (!isRejected && hasIncompleteFields(envelope.internalVersion, activeRecipientFields)) {
+      if (!isRejected && hasIncompleteFields(envelope.internalVersion, visibleActiveFields)) {
         throw new Error(`Document ${envelope.id} has unsigned or invalid required fields`);
       }
 
@@ -341,7 +349,8 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
         }
 
         const envelopeItemFields = originalEnvelopeItem.field.filter(
-          (field) => !skippedRecipientIds.has(field.recipientId),
+          (field) =>
+            !skippedRecipientIds.has(field.recipientId) && sealSmartEval.ruleStates.get(field.id)?.visible !== false,
         );
 
         // Contents are inserted into the PDF when the envelope is sent, so the
@@ -614,8 +623,11 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
           id: 'asc',
         },
         select: {
+          id: true,
+          recipientId: true,
           secondaryId: true,
           externalId: true,
+          type: true,
           inserted: true,
           customText: true,
           fieldMeta: true,
@@ -624,42 +636,65 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
     },
   });
 
-  const lineItemTablesPayload = updatedEnvelope.fields.flatMap((field) => {
-    if (!field.inserted || !field.fieldMeta) {
-      return [];
-    }
+  const postSealSkippedRecipientIds = new Set(
+    updatedEnvelope.recipients
+      .filter((recipient) => recipient.signingStatus === SigningStatus.SKIPPED_BY_CONDITION)
+      .map((recipient) => recipient.id),
+  );
 
-    const parsedMeta = ZFieldMetaSchema.safeParse(field.fieldMeta);
+  const postSealActiveFields = updatedEnvelope.fields.filter(
+    (field) => !postSealSkippedRecipientIds.has(field.recipientId),
+  );
 
-    if (!parsedMeta.success || parsedMeta.data?.type !== 'text' || !parsedMeta.data.lineItemTable) {
-      return [];
-    }
+  const postSealRuleStates = evaluateEnvelopeSmartFields(postSealActiveFields, {
+    tolerateFormulaErrors: true,
+  }).ruleStates;
 
-    try {
-      const computed = parseAndRecomputeLineItemTableValue(parsedMeta.data.lineItemTable, field.customText, {
-        allowExistingComputed: true,
+  const lineItemTablesPayload = isRejected
+    ? []
+    : postSealActiveFields.flatMap((field) => {
+        if (
+          !field.inserted ||
+          !field.fieldMeta ||
+          postSealRuleStates.get(field.id)?.visible === false ||
+          isPiiFlaggedInMeta(field.fieldMeta)
+        ) {
+          return [];
+        }
+
+        const parsedMeta = ZFieldMetaSchema.safeParse(field.fieldMeta);
+
+        if (!parsedMeta.success || parsedMeta.data?.type !== 'text' || !parsedMeta.data.lineItemTable) {
+          return [];
+        }
+
+        try {
+          const computed = parseAndRecomputeLineItemTableValue(parsedMeta.data.lineItemTable, field.customText, {
+            allowExistingComputed: true,
+          });
+
+          return [
+            {
+              fieldId: field.secondaryId,
+              externalId: field.externalId,
+              ...computed,
+            },
+          ];
+        } catch {
+          return [];
+        }
       });
 
-      return [
-        {
-          fieldId: field.secondaryId,
-          externalId: field.externalId,
-          ...computed,
-        },
-      ];
-    } catch {
-      return [];
-    }
+  const webhookPayload = ZWebhookDocumentSchema.parse({
+    ...mapEnvelopeToWebhookDocumentPayload(updatedEnvelope),
+    ...(updatedEnvelope.sealProof ? { sealProof: updatedEnvelope.sealProof.proof } : {}),
+    ...(signerAttachmentsPayload.length > 0 ? { signerAttachments: signerAttachmentsPayload } : {}),
+    ...(lineItemTablesPayload.length > 0 ? { lineItemTables: lineItemTablesPayload } : {}),
   });
 
   await triggerWebhook({
     event: isRejected ? WebhookTriggerEvents.DOCUMENT_REJECTED : WebhookTriggerEvents.DOCUMENT_COMPLETED,
-    data: {
-      ...ZWebhookDocumentSchema.parse(mapEnvelopeToWebhookDocumentPayload(updatedEnvelope)),
-      ...(updatedEnvelope.sealProof ? { sealProof: updatedEnvelope.sealProof.proof } : {}),
-      ...(signerAttachmentsPayload.length > 0 ? { signerAttachments: signerAttachmentsPayload } : {}),
-      ...(lineItemTablesPayload.length > 0 ? { lineItemTables: lineItemTablesPayload } : {}),
-    },
+    data: webhookPayload,
     teamId: updatedEnvelope.teamId ?? undefined,
   });
 

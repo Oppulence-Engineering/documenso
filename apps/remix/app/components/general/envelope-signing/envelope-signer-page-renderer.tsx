@@ -23,6 +23,7 @@ import {
   syncFieldSpinner,
 } from '@documenso/lib/universal/field-renderer/field-generic-items';
 import { renderField } from '@documenso/lib/universal/field-renderer/render-field';
+import { extractFormulaConfigFromMeta } from '@documenso/lib/universal/formula-ast';
 import { areContentsImprinted } from '@documenso/lib/utils/envelope';
 import { getClientSideFieldTranslations, parseCheckboxCustomText } from '@documenso/lib/utils/fields';
 import { extractFullInitials } from '@documenso/lib/utils/recipient-formatter';
@@ -94,6 +95,7 @@ export const EnvelopeSignerPageRenderer = ({ pageData }: { pageData: PageRenderD
     setSignature,
     selectedAssistantRecipientFields,
     selectedAssistantRecipient,
+    hiddenFieldIds,
     isDirectTemplate,
   } = useRequiredEnvelopeSigningContext();
 
@@ -119,6 +121,7 @@ export const EnvelopeSignerPageRenderer = ({ pageData }: { pageData: PageRenderD
   }, [fullNameState, emailState, signatureState]);
 
   const cachedRenderFields = useRef<Map<number, CachedRenderField>>(new Map());
+  const renderedOtherFieldIds = useRef<Set<number>>(new Set());
 
   const { onFieldSigned, onFieldUnsigned, onSignatureChanged } = useEmbedSigningContext() || {};
 
@@ -165,7 +168,7 @@ export const EnvelopeSignerPageRenderer = ({ pageData }: { pageData: PageRenderD
    * Fields on the signing page are green, orange while highlighted as pending.
    */
   const getSigningFieldColor = (field: Pick<Field, 'id' | 'fieldMeta'>): TRecipientColor => {
-    if (ZFieldMetaSchema.safeParse(field.fieldMeta).data?.readOnly) {
+    if (ZFieldMetaSchema.safeParse(field.fieldMeta).data?.readOnly || extractFormulaConfigFromMeta(field.fieldMeta)) {
       return 'readOnly';
     }
 
@@ -187,6 +190,7 @@ export const EnvelopeSignerPageRenderer = ({ pageData }: { pageData: PageRenderD
           (field) =>
             field.page === pageNumber &&
             field.envelopeItemId === currentEnvelopeItem?.id &&
+            !hiddenFieldIds.has(field.id) &&
             (field.inserted || field.fieldMeta?.readOnly),
         )
         .map((field) => ({
@@ -200,7 +204,7 @@ export const EnvelopeSignerPageRenderer = ({ pageData }: { pageData: PageRenderD
           },
         }));
     });
-  }, [envelope.recipients, pageNumber, currentEnvelopeItem?.id]);
+  }, [envelope.recipients, pageNumber, currentEnvelopeItem?.id, hiddenFieldIds]);
 
   /**
    * The grouped field on this page whose navigation bar is shown, if any.
@@ -316,7 +320,12 @@ export const EnvelopeSignerPageRenderer = ({ pageData }: { pageData: PageRenderD
       const foundField = localPageFields.find((f) => f.id === unparsedField.id);
       const isSigning = currentTarget.findOne(`.${FIELD_SPINNER_NAME}`) !== undefined;
 
-      if (!foundField || isSigning || foundField.fieldMeta?.readOnly) {
+      if (
+        !foundField ||
+        isSigning ||
+        foundField.fieldMeta?.readOnly ||
+        extractFormulaConfigFromMeta(foundField.fieldMeta) !== null
+      ) {
         return;
       }
 
@@ -534,6 +543,24 @@ export const EnvelopeSignerPageRenderer = ({ pageData }: { pageData: PageRenderD
     }
 
     const fieldCanvasStyleCache = createFieldCanvasStyleCache();
+    const visibleLocalIds = new Set(localPageFields.map((field) => field.id));
+
+    // Destroy Konva nodes for fields that became conditionally hidden.
+    for (const cachedFieldId of Array.from(cachedRenderFields.current.keys())) {
+      if (!visibleLocalIds.has(cachedFieldId)) {
+        pageLayer.current.findOne(`#${cachedFieldId}`)?.destroy();
+        cachedRenderFields.current.delete(cachedFieldId);
+      }
+    }
+
+    const visibleOtherIds = new Set(localPageOtherRecipientFields.map((field) => field.id));
+
+    for (const prevOtherId of Array.from(renderedOtherFieldIds.current)) {
+      if (!visibleOtherIds.has(prevOtherId)) {
+        pageLayer.current.findOne(`#${prevOtherId}`)?.destroy();
+        renderedOtherFieldIds.current.delete(prevOtherId);
+      }
+    }
 
     // Render current recipient fields which have changed or are not currently rendered.
     for (const field of localPageFields) {
@@ -586,6 +613,7 @@ export const EnvelopeSignerPageRenderer = ({ pageData }: { pageData: PageRenderD
         // and shouldn't intercept events meant for the current recipient's
         // fields. Disable hit detection on the entire group.
         fieldGroup.listening(false);
+        renderedOtherFieldIds.current.add(field.id);
       } catch (err) {
         console.error('Unable to render one or more fields belonging to other recipients.');
         console.error(err);
@@ -701,7 +729,7 @@ export const EnvelopeSignerPageRenderer = ({ pageData }: { pageData: PageRenderD
     renderFields();
 
     pageLayer.current.batchDraw();
-  }, [localPageFields, showPendingFieldTooltip, pendingFieldIds]);
+  }, [localPageFields, localPageOtherRecipientFields, showPendingFieldTooltip, pendingFieldIds]);
 
   /**
    * Spinners and highlights don't change the cached field data, so sync them directly
@@ -735,6 +763,7 @@ export const EnvelopeSignerPageRenderer = ({ pageData }: { pageData: PageRenderD
     // Rerender the whole page.
     pageLayer.current.destroyChildren();
     cachedRenderFields.current.clear();
+    renderedOtherFieldIds.current.clear();
 
     renderContents();
     renderFields();

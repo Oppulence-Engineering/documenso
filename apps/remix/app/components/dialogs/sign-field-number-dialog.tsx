@@ -83,7 +83,7 @@ export const SignFieldNumberDialog = createCallable<SignFieldNumberDialogProps, 
         if (fieldMeta.typedFormat) {
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
-            message: errors[0] ?? t`Please enter a valid formatted value`,
+            message: t`Please enter a valid formatted value`,
           });
 
           return;

@@ -8,6 +8,10 @@ import {
   MIN_STANDARD_FONT_SIZE,
 } from '@documenso/lib/constants/pdf';
 import { fromCheckboxValue } from '@documenso/lib/universal/field-checkbox';
+import {
+  formatLineItemTableSummaryText,
+  parseAndRecomputeLineItemTableValue,
+} from '@documenso/lib/universal/line-item-table';
 import { isSignatureFieldType } from '@documenso/prisma/guards/is-signature-field';
 import type { FieldWithSignature } from '@documenso/prisma/types/field-with-signature';
 import fontkit from '@pdf-lib/fontkit';
@@ -301,7 +305,22 @@ export const legacy_insertFieldInPDF = async (pdf: PDFDocument, field: FieldWith
 
       const customFontSize = meta?.success && meta.data.fontSize ? meta.data.fontSize : null;
       const textAlign = meta?.success && meta.data.textAlign ? meta.data.textAlign : 'center';
-      const longestLineInTextForWidth = field.customText.split('\n').sort((a, b) => b.length - a.length)[0];
+
+      let displayText = field.customText;
+
+      if (field.type === FieldType.TEXT && meta?.success && meta.data.type === 'text' && meta.data.lineItemTable) {
+        try {
+          displayText = formatLineItemTableSummaryText(
+            parseAndRecomputeLineItemTableValue(meta.data.lineItemTable, field.customText, {
+              allowExistingComputed: true,
+            }),
+          );
+        } catch {
+          displayText = field.customText;
+        }
+      }
+
+      const longestLineInTextForWidth = displayText.split('\n').sort((a, b) => b.length - a.length)[0] ?? '';
 
       let fontSize = customFontSize || maxFontSize;
       let textWidth = font.widthOfTextAtSize(longestLineInTextForWidth, fontSize);
@@ -337,7 +356,7 @@ export const legacy_insertFieldInPDF = async (pdf: PDFDocument, field: FieldWith
         textY = adjustedPosition.yPos;
       }
 
-      page.drawText(field.customText, {
+      page.drawText(displayText, {
         x: textX,
         y: textY,
         size: fontSize,

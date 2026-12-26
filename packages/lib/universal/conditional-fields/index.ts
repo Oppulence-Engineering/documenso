@@ -1,14 +1,20 @@
 import { z } from 'zod';
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
+import { parseCheckboxCustomText } from '../../utils/fields';
 import {
+  evaluateFormulaAst,
   extractFormulaConfigFromMeta,
   extractFormulaDependencies,
+  extractNumericFixedFromField,
+  formatFixedValue,
   parseDecimalToFixed,
   parseFormulaAst,
+  roundHalfUpFixed,
 } from '../formula-ast';
+import { parseAndRecomputeLineItemTableValue, ZLineItemTableConfigSchema } from '../line-item-table';
 
-export const MAX_CONDITIONAL_RULE_DEPTH = 5;
+export const MAX_CONDITIONAL_RULE_DEPTH = 3;
 export const MAX_CONDITIONAL_RULE_PREDICATES = 32;
 
 export const ZFieldConditionOpSchema = z.enum(['eq', 'neq', 'in', 'checked', 'gt', 'lt']);
@@ -28,9 +34,9 @@ export type FieldConditionRule =
   | { any: FieldConditionRule[] }
   | { not: FieldConditionRule };
 
-// Non-lazy bounded combinator schema so `zod-openapi` emits clean OpenAPI 3.0.3 JSON Schema
-// without unregistered circular `$ref` errors while supporting nested all/any/not expressions.
-const ZFieldRuleNestedSchema = z.union([
+// Non-lazy 3-level combinator schema aligned with MAX_CONDITIONAL_RULE_DEPTH so `zod-openapi`
+// emits valid OpenAPI 3.0.3 JSON Schema with zero circular `$ref` errors.
+const ZFieldRuleDepth1Schema = z.union([
   ZFieldConditionLeafSchema,
   z.object({
     all: z.array(ZFieldConditionLeafSchema).min(1).max(MAX_CONDITIONAL_RULE_PREDICATES),
@@ -43,16 +49,29 @@ const ZFieldRuleNestedSchema = z.union([
   }),
 ]);
 
+const ZFieldRuleDepth2Schema = z.union([
+  ZFieldConditionLeafSchema,
+  z.object({
+    all: z.array(ZFieldRuleDepth1Schema).min(1).max(MAX_CONDITIONAL_RULE_PREDICATES),
+  }),
+  z.object({
+    any: z.array(ZFieldRuleDepth1Schema).min(1).max(MAX_CONDITIONAL_RULE_PREDICATES),
+  }),
+  z.object({
+    not: ZFieldRuleDepth1Schema,
+  }),
+]);
+
 export const ZFieldRuleSchema = z.union([
   ZFieldConditionLeafSchema,
   z.object({
-    all: z.array(ZFieldRuleNestedSchema).min(1).max(MAX_CONDITIONAL_RULE_PREDICATES),
+    all: z.array(ZFieldRuleDepth2Schema).min(1).max(MAX_CONDITIONAL_RULE_PREDICATES),
   }),
   z.object({
-    any: z.array(ZFieldRuleNestedSchema).min(1).max(MAX_CONDITIONAL_RULE_PREDICATES),
+    any: z.array(ZFieldRuleDepth2Schema).min(1).max(MAX_CONDITIONAL_RULE_PREDICATES),
   }),
   z.object({
-    not: ZFieldRuleNestedSchema,
+    not: ZFieldRuleDepth2Schema,
   }),
 ]);
 
@@ -189,6 +208,7 @@ export type ConditionalFieldNodeInput = {
   customText?: string;
   inserted?: boolean;
   fieldMeta?: unknown;
+  recipientId?: number;
 };
 
 /**
@@ -230,7 +250,6 @@ export const validateConditionalRuleGraph = <TField extends ConditionalFieldNode
       }
     }
 
-    // Include formula dependencies so mixed conditional-rule + formula cycles are also caught.
     const formulaConfig = extractFormulaConfigFromMeta(field.fieldMeta);
 
     if (formulaConfig) {
@@ -292,7 +311,112 @@ export const validateConditionalRuleGraph = <TField extends ConditionalFieldNode
 type ResolvedFieldSnapshot = {
   inserted: boolean;
   rawText: string;
-  type?: string;
+  selectedValues: string[];
+  isChecked: boolean;
+  numericFixed: bigint | null;
+};
+
+const extractOptionValuesFromMeta = (fieldMeta: unknown): Array<{ value: string }> => {
+  if (!fieldMeta || typeof fieldMeta !== 'object') {
+    return [];
+  }
+
+  const values = (fieldMeta as { values?: unknown }).values;
+
+  if (!Array.isArray(values)) {
+    return [];
+  }
+
+  return values.filter(
+    (entry): entry is { value: string } =>
+      Boolean(entry) && typeof entry === 'object' && typeof (entry as { value?: unknown }).value === 'string',
+  );
+};
+
+const buildFieldSnapshot = (
+  field: ConditionalFieldNodeInput,
+  visible: boolean,
+  effectiveInserted: boolean,
+  effectiveCustomText: string,
+  overrideNumericFixed?: bigint | null,
+): ResolvedFieldSnapshot => {
+  if (!visible || !effectiveInserted) {
+    return {
+      inserted: false,
+      rawText: '',
+      selectedValues: [],
+      isChecked: false,
+      numericFixed: null,
+    };
+  }
+
+  const trimmed = effectiveCustomText.trim();
+  const fieldType = field.type?.toUpperCase();
+  const options = extractOptionValuesFromMeta(field.fieldMeta);
+
+  if (fieldType === 'CHECKBOX') {
+    let selectedValues: string[] = [];
+
+    if (trimmed.startsWith('[')) {
+      const indices = parseCheckboxCustomText(trimmed);
+      selectedValues = indices.map((idx) => options[idx]?.value ?? String(idx)).filter((val) => val.length > 0);
+    } else if (trimmed.length > 0) {
+      selectedValues = trimmed
+        .split(',')
+        .map((item) => item.trim())
+        .filter((item) => item.length > 0);
+    }
+
+    return {
+      inserted: selectedValues.length > 0,
+      rawText: selectedValues.join(','),
+      selectedValues,
+      isChecked: selectedValues.length > 0,
+      numericFixed: null,
+    };
+  }
+
+  if (fieldType === 'RADIO') {
+    let resolvedValue = trimmed;
+
+    if (/^\d+$/.test(trimmed) && options.length > 0) {
+      const idx = Number(trimmed);
+
+      if (options[idx]) {
+        resolvedValue = options[idx].value;
+      }
+    }
+
+    const hasSelection = resolvedValue.length > 0;
+
+    return {
+      inserted: hasSelection,
+      rawText: resolvedValue,
+      selectedValues: hasSelection ? [resolvedValue] : [],
+      isChecked: hasSelection,
+      numericFixed: hasSelection ? parseDecimalToFixed(resolvedValue) : null,
+    };
+  }
+
+  const numericFixed =
+    overrideNumericFixed !== undefined
+      ? overrideNumericFixed
+      : extractNumericFixedFromField({
+          ...field,
+          inserted: true,
+          customText: effectiveCustomText,
+        });
+
+  const normalizedLower = trimmed.toLowerCase();
+  const isChecked = trimmed.length > 0 && normalizedLower !== 'false' && trimmed !== '0';
+
+  return {
+    inserted: trimmed.length > 0,
+    rawText: trimmed,
+    selectedValues: trimmed.length > 0 ? [trimmed] : [],
+    isChecked,
+    numericFixed,
+  };
 };
 
 const evaluateLeafPredicate = (
@@ -301,25 +425,20 @@ const evaluateLeafPredicate = (
 ): boolean => {
   const snapshot = snapshotsByExternalId.get(leaf.fieldExternalId);
   const inserted = snapshot?.inserted ?? false;
-  const rawText = inserted ? (snapshot?.rawText ?? '').trim() : '';
+  const rawText = snapshot?.rawText ?? '';
+  const selectedValues = snapshot?.selectedValues ?? [];
 
   switch (leaf.op) {
     case 'checked': {
       const expected = leaf.value === undefined ? true : leaf.value;
 
       if (typeof expected === 'boolean') {
-        const isChecked = inserted && rawText.length > 0 && rawText.toLowerCase() !== 'false' && rawText !== '0';
-
+        const isChecked = snapshot?.isChecked ?? false;
         return expected ? isChecked : !isChecked;
       }
 
       if (typeof expected === 'string') {
-        const items = rawText
-          .split(',')
-          .map((item) => item.trim())
-          .filter(Boolean);
-
-        return inserted && items.includes(expected);
+        return inserted && selectedValues.includes(expected);
       }
 
       return false;
@@ -331,20 +450,22 @@ const evaluateLeafPredicate = (
       }
 
       if (typeof leaf.value === 'number') {
-        const leftFixed = parseDecimalToFixed(rawText);
+        const leftFixed = snapshot?.numericFixed ?? parseDecimalToFixed(rawText);
         const rightFixed = parseDecimalToFixed(String(leaf.value));
 
         return leftFixed !== null && rightFixed !== null && leftFixed === rightFixed;
       }
 
       if (typeof leaf.value === 'boolean') {
-        const normalized = rawText.toLowerCase();
-        const boolVal = inserted && normalized !== '' && normalized !== 'false' && normalized !== '0';
-
+        const boolVal = snapshot?.isChecked ?? false;
         return boolVal === leaf.value;
       }
 
       if (typeof leaf.value === 'string') {
+        if (selectedValues.length === 1) {
+          return selectedValues[0] === leaf.value;
+        }
+
         return rawText === leaf.value;
       }
 
@@ -357,20 +478,22 @@ const evaluateLeafPredicate = (
       }
 
       if (typeof leaf.value === 'number') {
-        const leftFixed = parseDecimalToFixed(rawText);
+        const leftFixed = snapshot?.numericFixed ?? parseDecimalToFixed(rawText);
         const rightFixed = parseDecimalToFixed(String(leaf.value));
 
         return leftFixed === null || rightFixed === null || leftFixed !== rightFixed;
       }
 
       if (typeof leaf.value === 'boolean') {
-        const normalized = rawText.toLowerCase();
-        const boolVal = inserted && normalized !== '' && normalized !== 'false' && normalized !== '0';
-
+        const boolVal = snapshot?.isChecked ?? false;
         return boolVal !== leaf.value;
       }
 
       if (typeof leaf.value === 'string') {
+        if (selectedValues.length === 1) {
+          return selectedValues[0] !== leaf.value;
+        }
+
         return rawText !== leaf.value;
       }
 
@@ -378,24 +501,22 @@ const evaluateLeafPredicate = (
     }
 
     case 'in': {
-      if (!Array.isArray(leaf.value) || !inserted || rawText.length === 0) {
+      if (!Array.isArray(leaf.value) || !inserted || selectedValues.length === 0) {
         return false;
       }
-
-      const candidateItems = rawText.includes(',') ? rawText.split(',').map((item) => item.trim()) : [rawText];
 
       return leaf.value.some((target) => {
         if (typeof target === 'number') {
           const rightFixed = parseDecimalToFixed(String(target));
 
-          return candidateItems.some((item) => {
+          return selectedValues.some((item) => {
             const leftFixed = parseDecimalToFixed(item);
 
             return leftFixed !== null && rightFixed !== null && leftFixed === rightFixed;
           });
         }
 
-        return candidateItems.includes(target);
+        return selectedValues.includes(target);
       });
     }
 
@@ -405,7 +526,7 @@ const evaluateLeafPredicate = (
         return false;
       }
 
-      const leftFixed = parseDecimalToFixed(rawText);
+      const leftFixed = snapshot?.numericFixed ?? parseDecimalToFixed(rawText);
       const rightFixed = parseDecimalToFixed(String(leaf.value));
 
       if (leftFixed === null || rightFixed === null) {
@@ -439,6 +560,136 @@ export const evaluateFieldRule = (
 export type EvaluatedFieldRuleState = {
   visible: boolean;
   required: boolean;
+  conditionallyRequired: boolean;
+};
+
+export type EvaluateEnvelopeSmartFieldsOptions<TField> = {
+  /**
+   * Optional predicate controlling which visible formula fields are evaluated in this pass
+   * (e.g., skipping unsigned future recipients' formulas to prevent sequential division-by-zero deadlocks).
+   */
+  shouldEvaluateFormula?: (field: TField) => boolean;
+  /**
+   * When true (UI live preview), formula evaluation errors (e.g., transient division by zero
+   * while the signer has not filled the denominator yet) are caught per-field instead of throwing.
+   */
+  tolerateFormulaErrors?: boolean;
+};
+
+export type EvaluatedEnvelopeSmartFieldsResult = {
+  ruleStates: Map<number, EvaluatedFieldRuleState>;
+  recomputedLineItemValues: Map<number, string>;
+  recomputedFormulaValues: Map<number, string>;
+};
+
+/**
+ * Unified single-pass topological evaluator for conditional visibility/requirement rules,
+ * inserted line-item tables, and AST formula fields. Hidden fields are never evaluated
+ * as formulas and always present empty snapshots to downstream dependent fields.
+ */
+export const evaluateEnvelopeSmartFields = <TField extends ConditionalFieldNodeInput & { id: number }>(
+  fields: readonly TField[],
+  options: EvaluateEnvelopeSmartFieldsOptions<TField> = {},
+): EvaluatedEnvelopeSmartFieldsResult => {
+  const topoOrder = validateConditionalRuleGraph(fields);
+  const snapshots = new Map<string, ResolvedFieldSnapshot>();
+  const numericValues = new Map<string, bigint>();
+  const ruleStates = new Map<number, EvaluatedFieldRuleState>();
+  const recomputedLineItemValues = new Map<number, string>();
+  const recomputedFormulaValues = new Map<number, string>();
+
+  for (const idx of topoOrder) {
+    const field = fields[idx];
+    const { visibilityRule, requiredRule, baseRequired } = extractConditionalRulesFromMeta(field.fieldMeta);
+
+    const visible = visibilityRule ? evaluateFieldRule(visibilityRule, snapshots) : true;
+
+    if (!visible) {
+      ruleStates.set(field.id, {
+        visible: false,
+        required: false,
+        conditionallyRequired: false,
+      });
+
+      if (field.externalId) {
+        snapshots.set(field.externalId, buildFieldSnapshot(field, false, false, ''));
+      }
+
+      continue;
+    }
+
+    const conditionallyRequired = requiredRule ? evaluateFieldRule(requiredRule, snapshots) : false;
+    const required = baseRequired || conditionallyRequired;
+
+    ruleStates.set(field.id, {
+      visible: true,
+      required,
+      conditionallyRequired,
+    });
+
+    let effectiveInserted = Boolean(field.inserted);
+    let effectiveCustomText = field.customText ?? '';
+    let resolvedNumeric: bigint | null | undefined;
+
+    const metaRecord =
+      field.fieldMeta && typeof field.fieldMeta === 'object' ? (field.fieldMeta as Record<string, unknown>) : null;
+
+    // Recompute inserted visible line-item tables in topological order so downstream formulas & rules see canonical totals.
+    if (effectiveInserted && metaRecord?.lineItemTable) {
+      const parsedTableConfig = ZLineItemTableConfigSchema.safeParse(metaRecord.lineItemTable);
+
+      if (parsedTableConfig.success) {
+        const computedTable = parseAndRecomputeLineItemTableValue(parsedTableConfig.data, effectiveCustomText, {
+          allowExistingComputed: true,
+        });
+        effectiveCustomText = JSON.stringify(computedTable);
+        recomputedLineItemValues.set(field.id, effectiveCustomText);
+        resolvedNumeric = BigInt(computedTable.grandTotalMinor) * BigInt(1_000_000);
+      }
+    }
+
+    const formulaConfig = extractFormulaConfigFromMeta(field.fieldMeta);
+
+    if (formulaConfig && (!options.shouldEvaluateFormula || options.shouldEvaluateFormula(field))) {
+      try {
+        const ast = parseFormulaAst(formulaConfig.expression);
+        const computedFixed = evaluateFormulaAst(ast, numericValues);
+        const roundedFixed = roundHalfUpFixed(
+          computedFixed,
+          formulaConfig.outputMode === 'integer_minor' ? 0 : formulaConfig.precision,
+        );
+        const formatted = formatFixedValue(roundedFixed, formulaConfig.precision, formulaConfig.outputMode);
+
+        effectiveInserted = true;
+        effectiveCustomText = formatted;
+        resolvedNumeric = roundedFixed;
+        recomputedFormulaValues.set(field.id, formatted);
+      } catch (err) {
+        if (!options.tolerateFormulaErrors) {
+          throw err;
+        }
+
+        effectiveInserted = false;
+        effectiveCustomText = '';
+        resolvedNumeric = null;
+      }
+    }
+
+    if (field.externalId) {
+      const snapshot = buildFieldSnapshot(field, true, effectiveInserted, effectiveCustomText, resolvedNumeric);
+      snapshots.set(field.externalId, snapshot);
+
+      if (snapshot.numericFixed !== null) {
+        numericValues.set(field.externalId, snapshot.numericFixed);
+      }
+    }
+  }
+
+  return {
+    ruleStates,
+    recomputedLineItemValues,
+    recomputedFormulaValues,
+  };
 };
 
 /**
@@ -448,32 +699,7 @@ export type EvaluatedFieldRuleState = {
 export const evaluateEnvelopeFieldRules = <TField extends ConditionalFieldNodeInput & { id: number }>(
   fields: readonly TField[],
 ): Map<number, EvaluatedFieldRuleState> => {
-  const topoOrder = validateConditionalRuleGraph(fields);
-  const snapshots = new Map<string, ResolvedFieldSnapshot>();
-  const states = new Map<number, EvaluatedFieldRuleState>();
-
-  for (const idx of topoOrder) {
-    const field = fields[idx];
-    const { visibilityRule, requiredRule, baseRequired } = extractConditionalRulesFromMeta(field.fieldMeta);
-
-    const visible = visibilityRule ? evaluateFieldRule(visibilityRule, snapshots) : true;
-    const required = visible
-      ? baseRequired || (requiredRule ? evaluateFieldRule(requiredRule, snapshots) : false)
-      : false;
-
-    states.set(field.id, {
-      visible,
-      required,
-    });
-
-    if (field.externalId) {
-      snapshots.set(field.externalId, {
-        inserted: visible && Boolean(field.inserted),
-        rawText: visible && field.inserted ? (field.customText ?? '') : '',
-        type: field.type,
-      });
-    }
-  }
-
-  return states;
+  return evaluateEnvelopeSmartFields(fields, {
+    tolerateFormulaErrors: true,
+  }).ruleStates;
 };

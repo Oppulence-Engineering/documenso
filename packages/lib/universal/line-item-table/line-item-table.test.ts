@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   computeLineItemTableTotals,
+  extractLineItemSelectionsPayload,
   formatLineItemTableSummaryText,
   parseAndRecomputeLineItemTableValue,
   validateLineItemTableConfig,
@@ -148,5 +149,49 @@ describe('selectable line-item & quantity table block (F015 / #47)', () => {
         rows: [sampleConfig.rows[0], sampleConfig.rows[0]],
       }),
     ).toThrow(/Duplicate/i);
+
+    // Unsafe integer quantity bounds rejected
+    expect(() =>
+      validateLineItemTableConfig({
+        currency: 'USD',
+        rows: [{ ...sampleConfig.rows[1], maxQty: Number.MAX_SAFE_INTEGER + 10 }],
+      }),
+    ).toThrow(/safe integer/i);
+
+    // Non-selectable editable-quantity row forced back to selectedDefault retains its stored quantity
+    const nonSelectableEditableConfig = {
+      currency: 'USD',
+      rows: [
+        {
+          ...sampleConfig.rows[1],
+          itemKey: 'mandatory_seats',
+          selectable: false,
+          selectedDefault: true,
+          quantityEditable: true,
+          defaultQty: 2,
+          minQty: 1,
+          maxQty: 10,
+        },
+      ],
+    };
+    const preserved = parseAndRecomputeLineItemTableValue(
+      nonSelectableEditableConfig,
+      JSON.stringify({
+        kind: 'line_item_table',
+        currency: 'USD',
+        items: [{ itemKey: 'mandatory_seats', selected: false, quantity: 5 }],
+      }),
+      { allowExistingComputed: true },
+    );
+    expect(preserved.items[0]?.selected).toBe(true);
+    expect(preserved.items[0]?.quantity).toBe(5);
+
+    const extracted = extractLineItemSelectionsPayload(
+      sampleConfig,
+      JSON.stringify(
+        computeLineItemTableTotals(sampleConfig, [{ itemKey: 'extra_seats', selected: true, quantity: 4 }]),
+      ),
+    );
+    expect(extracted.selections).toContainEqual({ itemKey: 'extra_seats', selected: true, quantity: 4 });
   });
 });

@@ -13,14 +13,14 @@ export const ZLineItemRowDefinitionSchema = z.object({
     .max(64)
     .regex(ITEM_KEY_RE, 'itemKey must contain only alphanumeric, _, ., or - characters'),
   label: z.string().min(1).max(200),
-  unitAmountMinor: z.number().int().min(0),
+  unitAmountMinor: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   currency: z.string().regex(ISO_CURRENCY_RE, 'Currency must be a 3-letter uppercase ISO-4217 code'),
   selectable: z.boolean().optional().default(true),
   selectedDefault: z.boolean().optional().default(true),
   quantityEditable: z.boolean().optional().default(false),
-  defaultQty: z.number().int().min(0).optional().default(1),
-  minQty: z.number().int().min(0).optional().default(1),
-  maxQty: z.number().int().min(1).optional().default(100),
+  defaultQty: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional().default(1),
+  minQty: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional().default(1),
+  maxQty: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional().default(100),
   taxRateBps: z.number().int().min(0).max(10_000).optional().default(0),
 });
 
@@ -37,7 +37,7 @@ export const ZLineItemSignerRowInputSchema = z
   .object({
     itemKey: z.string().min(1).max(64),
     selected: z.boolean().optional(),
-    quantity: z.number().int().optional(),
+    quantity: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
   })
   .strict();
 
@@ -116,6 +116,14 @@ export const validateLineItemTableConfig = (config: LineItemTableConfig): void =
     if (!Number.isSafeInteger(row.unitAmountMinor)) {
       throw lineItemError(`Line item "${row.itemKey}" unitAmountMinor exceeds safe integer bounds`);
     }
+
+    if (
+      !Number.isSafeInteger(row.minQty) ||
+      !Number.isSafeInteger(row.maxQty) ||
+      !Number.isSafeInteger(row.defaultQty)
+    ) {
+      throw lineItemError(`Line item "${row.itemKey}" quantity bounds exceed safe integer limits`);
+    }
   }
 };
 
@@ -170,8 +178,8 @@ export const computeLineItemTableTotals = (
       }
 
       if (row.quantityEditable) {
-        if (!Number.isInteger(selection.quantity)) {
-          throw lineItemError(`Quantity for line item "${row.itemKey}" must be an integer`);
+        if (!Number.isSafeInteger(selection.quantity)) {
+          throw lineItemError(`Quantity for line item "${row.itemKey}" must be a safe integer`);
         }
 
         if (selected && (selection.quantity < row.minQty || selection.quantity > row.maxQty)) {
@@ -270,9 +278,10 @@ export const parseAndRecomputeLineItemTableValue = (
             continue;
           }
 
-          const isSelected = typeof rec.selected === 'boolean' ? rec.selected : rowDef.selectedDefault;
+          const isSelected =
+            rowDef.selectable && typeof rec.selected === 'boolean' ? rec.selected : rowDef.selectedDefault;
           const qty =
-            typeof rec.quantity === 'number' && Number.isInteger(rec.quantity) ? rec.quantity : rowDef.defaultQty;
+            typeof rec.quantity === 'number' && Number.isSafeInteger(rec.quantity) ? rec.quantity : rowDef.defaultQty;
 
           extractedSelections.push({
             itemKey: rec.itemKey,
@@ -291,7 +300,42 @@ export const parseAndRecomputeLineItemTableValue = (
   );
 };
 
-export const formatLineItemTableSummaryText = (computed: ComputedLineItemTable): string => {
+export const extractLineItemSelectionsPayload = (
+  config: LineItemTableConfig,
+  rawJson: string,
+): { selections: LineItemSignerSelection[] } => {
+  const computed = parseAndRecomputeLineItemTableValue(config, rawJson, {
+    allowExistingComputed: true,
+  });
+
+  const selections: LineItemSignerSelection[] = [];
+
+  for (const rowDef of config.rows) {
+    const computedRow = computed.items.find((item) => item.itemKey === rowDef.itemKey);
+    const isSelected = computedRow ? computedRow.selected : rowDef.selectedDefault;
+    const qty = computedRow ? computedRow.quantity : rowDef.defaultQty;
+
+    selections.push({
+      itemKey: rowDef.itemKey,
+      ...(rowDef.selectable ? { selected: isSelected } : {}),
+      ...(rowDef.quantityEditable && isSelected ? { quantity: qty } : {}),
+    });
+  }
+
+  return { selections };
+};
+
+export type LineItemTableSummaryLabels = {
+  noItemsSelected?: string;
+  subtotal?: string;
+  tax?: string;
+  total?: string;
+};
+
+export const formatLineItemTableSummaryText = (
+  computed: ComputedLineItemTable,
+  labels?: LineItemTableSummaryLabels,
+): string => {
   const selectedItems = computed.items.filter((item) => item.selected && item.quantity > 0);
   const lines: string[] = [];
 
@@ -302,16 +346,18 @@ export const formatLineItemTableSummaryText = (computed: ComputedLineItemTable):
   }
 
   if (lines.length === 0) {
-    lines.push('No items selected');
+    lines.push(labels?.noItemsSelected ?? 'No items selected');
   }
 
-  lines.push(`Subtotal: ${formatCurrencyMinorDisplay(computed.subtotalMinor, computed.currency)}`);
+  lines.push(
+    `${labels?.subtotal ?? 'Subtotal'}: ${formatCurrencyMinorDisplay(computed.subtotalMinor, computed.currency)}`,
+  );
 
   if (computed.taxTotalMinor > 0) {
-    lines.push(`Tax: ${formatCurrencyMinorDisplay(computed.taxTotalMinor, computed.currency)}`);
+    lines.push(`${labels?.tax ?? 'Tax'}: ${formatCurrencyMinorDisplay(computed.taxTotalMinor, computed.currency)}`);
   }
 
-  lines.push(`Total: ${formatCurrencyMinorDisplay(computed.grandTotalMinor, computed.currency)}`);
+  lines.push(`${labels?.total ?? 'Total'}: ${formatCurrencyMinorDisplay(computed.grandTotalMinor, computed.currency)}`);
 
   return lines.join('\n');
 };

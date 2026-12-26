@@ -13,6 +13,7 @@ import {
   ZRadioFieldMeta,
   ZTextFieldMeta,
 } from '@documenso/lib/types/field-meta';
+import { extractFormulaConfigFromMeta } from '@documenso/lib/universal/formula-ast';
 import { parseAndRecomputeLineItemTableValue } from '@documenso/lib/universal/line-item-table';
 import { validateTypedFieldValue } from '@documenso/lib/universal/typed-fields';
 import {
@@ -84,6 +85,13 @@ export const extractFieldInsertionValues = ({
   field,
   documentMeta,
 }: ExtractFieldInsertionValuesOptions): { customText: string; inserted: boolean } => {
+  if (extractFormulaConfigFromMeta(field.fieldMeta)) {
+    throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+      message: 'Formula fields are computed server-side and cannot be manually edited',
+      statusCode: 422,
+    });
+  }
+
   return match(fieldValue)
     .with({ type: FieldType.EMAIL }, (fieldValue) => {
       const parsedEmailValue = zEmail().nullable().safeParse(fieldValue.value);
@@ -152,6 +160,20 @@ export const extractFieldInsertionValues = ({
 
       const numberFieldParsedMeta = ZNumberFieldMeta.parse(field.fieldMeta);
 
+      if (fieldValue.value.trim().length === 0) {
+        if (numberFieldParsedMeta.typedFormat) {
+          throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+            message: 'Value cannot be whitespace only',
+            statusCode: 422,
+          });
+        }
+
+        return {
+          customText: '',
+          inserted: false,
+        };
+      }
+
       if (numberFieldParsedMeta.typedFormat) {
         const typedResult = validateTypedFieldValue(fieldValue.value, numberFieldParsedMeta.typedFormat);
 
@@ -183,7 +205,7 @@ export const extractFieldInsertionValues = ({
       };
     })
     .with({ type: FieldType.TEXT }, (fieldValue) => {
-      if (fieldValue.value === null) {
+      if (fieldValue.value === null || fieldValue.value === '') {
         return {
           customText: '',
           inserted: false,
@@ -191,6 +213,20 @@ export const extractFieldInsertionValues = ({
       }
 
       const parsedTextFieldMeta = ZTextFieldMeta.parse(field.fieldMeta);
+
+      if (fieldValue.value.trim().length === 0) {
+        if (parsedTextFieldMeta.lineItemTable || parsedTextFieldMeta.typedFormat) {
+          throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+            message: 'Value cannot be whitespace only',
+            statusCode: 422,
+          });
+        }
+
+        return {
+          customText: '',
+          inserted: false,
+        };
+      }
 
       if (parsedTextFieldMeta.lineItemTable) {
         const computedTable = parseAndRecomputeLineItemTableValue(parsedTextFieldMeta.lineItemTable, fieldValue.value, {

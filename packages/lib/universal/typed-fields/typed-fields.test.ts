@@ -85,6 +85,10 @@ describe('live-validated typed field primitives (F012 / #44)', () => {
     expect(isValidIban('DE89 3704 0044 0532 0130 01')).toBe(false);
     // Wrong length for DE (must be 22)
     expect(isValidIban('DE893704004405320130')).toBe(false);
+    // ISO-13616 disallows check digits 00, 01, 99
+    expect(isValidIban('DE00370400440532013000')).toBe(false);
+    expect(isValidIban('DE01370400440532013000')).toBe(false);
+    expect(isValidIban('DE99370400440532013000')).toBe(false);
 
     const res = validateTypedFieldValue('de89 3704 0044 0532 0130 00', { kind: 'iban' });
     expect(res.valid).toBe(true);
@@ -127,6 +131,27 @@ describe('live-validated typed field primitives (F012 / #44)', () => {
     expect(isSafeRegexPattern('([a-z]+)*')).toBe(false);
     expect(isSafeRegexPattern('(a)\\1')).toBe(false);
     expect(isSafeRegexPattern('(?=abc)def')).toBe(false);
+    expect(isSafeRegexPattern('(a?a?)+')).toBe(false);
+    expect(isSafeRegexPattern('(a|a)+')).toBe(false);
+    expect(isSafeRegexPattern('a+b+c+d+e+')).toBe(false);
+
+    const oversizedRegex = validateTypedFieldValue('A'.repeat(600), {
+      kind: 'regex_masked',
+      pattern: 'A+',
+      sensitive: false,
+    });
+    expect(oversizedRegex.valid).toBe(false);
+
+    // Bounds errors must never reflect raw signer input values
+    const outOfRange = validateTypedFieldValue('999999', {
+      kind: 'currency_minor',
+      currency: 'USD',
+      maxMinor: 1000,
+    });
+    expect(outOfRange.valid).toBe(false);
+    if (!outOfRange.valid) {
+      expect(outOfRange.errors.join(' ')).not.toContain('999999');
+    }
 
     expect(
       validateTypedFieldFormatDefinition({

@@ -10,7 +10,7 @@ export const validateTextField = (
 
   const { characterLimit, readOnly, required, fontSize, typedFormat } = fieldMeta;
 
-  if (required && !value && isSigningPage) {
+  if (required && value.trim().length === 0 && isSigningPage) {
     errors.push('Value is required');
   }
 

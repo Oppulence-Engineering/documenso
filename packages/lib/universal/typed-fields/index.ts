@@ -159,9 +159,13 @@ export const formatCurrencyMinorDisplay = (amountMinor: number, currency: string
   return `${upper} ${isNegative ? '-' : ''}${whole}.${frac}`;
 };
 
+const MAX_REGEX_INPUT_LENGTH = 512;
+const MAX_UNBOUNDED_QUANTIFIERS = 4;
+
 /**
- * Rejects regex patterns that can exhibit catastrophic backtracking (ReDoS):
- * nested quantifiers, backreferences, and lookarounds.
+ * Rejects regex patterns that can exhibit catastrophic or polynomial backtracking (ReDoS):
+ * nested quantifiers, alternation inside quantified groups, excessive unbounded quantifiers,
+ * backreferences, and lookarounds.
  */
 export const isSafeRegexPattern = (pattern: string): boolean => {
   if (!pattern || pattern.length > 200) {
@@ -172,13 +176,14 @@ export const isSafeRegexPattern = (pattern: string): boolean => {
     return false;
   }
 
-  // Reject consecutive quantifiers (e.g., a++, a*+, a{1,5}+) and quantified groups containing quantifiers.
+  // Reject consecutive quantifiers (e.g., a++, a*+, a{1,5}+) and quantified groups containing quantifiers or alternation.
   if (/[+*?]\s*[+*?{]/.test(pattern) || /\}\s*[+*?{]/.test(pattern)) {
     return false;
   }
 
   let groupDepth = 0;
-  const groupHasQuantifierStack: boolean[] = [];
+  let unboundedQuantifierCount = 0;
+  const groupHasRiskStack: boolean[] = [];
 
   for (let i = 0; i < pattern.length; i += 1) {
     const ch = pattern[i];
@@ -189,7 +194,6 @@ export const isSafeRegexPattern = (pattern: string): boolean => {
     }
 
     if (ch === '[') {
-      // Skip character class contents.
       i += 1;
       while (i < pattern.length && pattern[i] !== ']') {
         if (pattern[i] === '\\') {
@@ -202,7 +206,7 @@ export const isSafeRegexPattern = (pattern: string): boolean => {
 
     if (ch === '(') {
       groupDepth += 1;
-      groupHasQuantifierStack.push(false);
+      groupHasRiskStack.push(false);
       continue;
     }
 
@@ -211,24 +215,46 @@ export const isSafeRegexPattern = (pattern: string): boolean => {
         return false;
       }
 
-      const innerHadQuantifier = groupHasQuantifierStack.pop() ?? false;
+      const innerHasRisk = groupHasRiskStack.pop() ?? false;
       groupDepth -= 1;
 
       const next = pattern[i + 1];
 
-      if (innerHadQuantifier && (next === '+' || next === '*' || next === '?' || next === '{')) {
+      if (innerHasRisk && (next === '+' || next === '*' || next === '?' || next === '{')) {
         return false;
       }
 
-      if (innerHadQuantifier && groupHasQuantifierStack.length > 0) {
-        groupHasQuantifierStack[groupHasQuantifierStack.length - 1] = true;
+      if (innerHasRisk && groupHasRiskStack.length > 0) {
+        groupHasRiskStack[groupHasRiskStack.length - 1] = true;
       }
 
       continue;
     }
 
-    if ((ch === '+' || ch === '*' || ch === '{') && groupHasQuantifierStack.length > 0) {
-      groupHasQuantifierStack[groupHasQuantifierStack.length - 1] = true;
+    if (ch === '+' || ch === '*') {
+      unboundedQuantifierCount += 1;
+
+      if (unboundedQuantifierCount > MAX_UNBOUNDED_QUANTIFIERS) {
+        return false;
+      }
+    } else if (ch === '{') {
+      const closingBrace = pattern.indexOf('}', i + 1);
+
+      if (closingBrace !== -1) {
+        const rangeBody = pattern.slice(i + 1, closingBrace);
+
+        if (rangeBody.endsWith(',')) {
+          unboundedQuantifierCount += 1;
+
+          if (unboundedQuantifierCount > MAX_UNBOUNDED_QUANTIFIERS) {
+            return false;
+          }
+        }
+      }
+    }
+
+    if ((ch === '+' || ch === '*' || ch === '?' || ch === '{' || ch === '|') && groupHasRiskStack.length > 0) {
+      groupHasRiskStack[groupHasRiskStack.length - 1] = true;
     }
   }
 
@@ -274,6 +300,13 @@ export const isValidIban = (raw: string): boolean => {
   }
 
   const countryCode = match[1];
+  const checkDigits = Number(match[2]);
+
+  // ISO-13616 / ISO-7064 MOD-97-10 check digits are defined as 98 - (N mod 97), strictly in 02..98.
+  if (checkDigits < 2 || checkDigits > 98) {
+    return false;
+  }
+
   const expectedLength = IBAN_LENGTH_BY_COUNTRY[countryCode];
 
   if (expectedLength !== undefined && normalized.length !== expectedLength) {
@@ -489,14 +522,14 @@ export const validateTypedFieldValue = (rawValue: string, format: TypedFieldForm
     if (format.minMinor !== undefined && amountMinor < format.minMinor) {
       return {
         valid: false,
-        errors: [`Amount ${amountMinor} is less than minimum ${format.minMinor}`],
+        errors: [`Amount is less than minimum ${format.minMinor}`],
       };
     }
 
     if (format.maxMinor !== undefined && amountMinor > format.maxMinor) {
       return {
         valid: false,
-        errors: [`Amount ${amountMinor} exceeds maximum ${format.maxMinor}`],
+        errors: [`Amount exceeds maximum ${format.maxMinor}`],
       };
     }
 
@@ -535,7 +568,7 @@ export const validateTypedFieldValue = (rawValue: string, format: TypedFieldForm
     if (bps < minBps || bps > maxBps) {
       return {
         valid: false,
-        errors: [`Percentage basis points (${bps}) must be between ${minBps} and ${maxBps}`],
+        errors: [`Percentage basis points must be between ${minBps} and ${maxBps}`],
       };
     }
 
@@ -566,14 +599,14 @@ export const validateTypedFieldValue = (rawValue: string, format: TypedFieldForm
     if (format.minDate !== undefined && trimmed < format.minDate) {
       return {
         valid: false,
-        errors: [`Date ${trimmed} is earlier than minimum date ${format.minDate}`],
+        errors: [`Date is earlier than minimum date ${format.minDate}`],
       };
     }
 
     if (format.maxDate !== undefined && trimmed > format.maxDate) {
       return {
         valid: false,
-        errors: [`Date ${trimmed} is later than maximum date ${format.maxDate}`],
+        errors: [`Date is later than maximum date ${format.maxDate}`],
       };
     }
 
@@ -728,7 +761,13 @@ export const validateTypedFieldValue = (rawValue: string, format: TypedFieldForm
     };
   }
 
-  // regex_masked
+  if (trimmed.length > MAX_REGEX_INPUT_LENGTH) {
+    return {
+      valid: false,
+      errors: [`Value exceeds maximum length of ${MAX_REGEX_INPUT_LENGTH} characters`],
+    };
+  }
+
   if (!isSafeRegexPattern(format.pattern)) {
     return {
       valid: false,

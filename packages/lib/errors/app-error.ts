@@ -409,6 +409,7 @@ export class AppError extends Error {
       .with(AppErrorCode.FORBIDDEN, AppErrorCode.SENDER_DISABLED, AppErrorCode.CSC_UNLICENSED, () => 403 as const)
       .with(AppErrorCode.NOT_FOUND, () => 404 as const)
       .with(AppErrorCode.ENVELOPE_LEGAL_HOLD_ACTIVE, () => 409 as const)
+      .with(AppErrorCode.UNPROCESSABLE_ENTITY, () => 422 as const)
       .with(AppErrorCode.TOO_MANY_REQUESTS, AppErrorCode.LIMIT_EXCEEDED, () => 429 as const)
       .with(AppErrorCode.NOT_IMPLEMENTED, () => 501 as const)
       .otherwise(() => 500 as const);

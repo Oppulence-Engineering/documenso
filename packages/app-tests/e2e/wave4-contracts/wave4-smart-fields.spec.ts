@@ -3,6 +3,8 @@ import { completeDocumentWithToken } from '@documenso/lib/server-only/document/c
 import { createEnvelopeFields } from '@documenso/lib/server-only/field/create-envelope-fields';
 import { extractStructuredFieldValues } from '@documenso/lib/types/envelope-metadata';
 import { extractFieldInsertionValues } from '@documenso/lib/utils/envelope-signing';
+import { AUDIT_LOG_REDACTED_PLACEHOLDER } from '@documenso/lib/utils/redact-audit-field';
+import { hasIncompleteFields } from '@documenso/lib/utils/signing-items';
 import { prisma } from '@documenso/prisma';
 import { seedBlankDocument, seedPendingDocument } from '@documenso/prisma/seed/documents';
 import { seedTeam } from '@documenso/prisma/seed/teams';
@@ -35,7 +37,7 @@ test.describe('Wave 4 Contracts — Typed Fields, Sandboxed AST Formulas, Condit
       },
     });
 
-    const [routingField, amountField] = await Promise.all([
+    const [routingField, ibanField, amountField] = await Promise.all([
       prisma.field.create({
         data: {
           envelopeId: envelope.id,
@@ -54,6 +56,28 @@ test.describe('Wave 4 Contracts — Typed Fields, Sandboxed AST Formulas, Condit
             type: 'text',
             typedFormat: {
               kind: 'routing_number',
+            },
+          },
+        },
+      }),
+      prisma.field.create({
+        data: {
+          envelopeId: envelope.id,
+          envelopeItemId: envelopeItem.id,
+          recipientId: recipient.id,
+          type: FieldType.TEXT,
+          externalId: 'bank_iban',
+          page: 1,
+          positionX: 10,
+          positionY: 15,
+          width: 25,
+          height: 5,
+          customText: '',
+          inserted: false,
+          fieldMeta: {
+            type: 'text',
+            typedFormat: {
+              kind: 'iban',
             },
           },
         },
@@ -84,25 +108,59 @@ test.describe('Wave 4 Contracts — Typed Fields, Sandboxed AST Formulas, Condit
       }),
     ]);
 
-    // Invalid ABA routing checksum -> 422
     expect(() =>
       extractFieldInsertionValues({
         field: routingField,
-        fieldValue: { type: FieldType.TEXT, value: '021000022' },
-        documentMeta: { timezone: 'UTC', dateFormat: 'yyyy-MM-dd', typedSignatureEnabled: true },
+        fieldValue: {
+          type: FieldType.TEXT,
+          value: '021000022',
+        },
+        documentMeta: {
+          timezone: 'UTC',
+          dateFormat: 'yyyy-MM-dd',
+          typedSignatureEnabled: true,
+        },
       }),
     ).toThrow(/ABA bank routing/i);
 
-    // Valid ABA routing & valid USD minor units succeed
+    expect(() =>
+      extractFieldInsertionValues({
+        field: ibanField,
+        fieldValue: {
+          type: FieldType.TEXT,
+          value: 'DE89370400440532013001',
+        },
+        documentMeta: {
+          timezone: 'UTC',
+          dateFormat: 'yyyy-MM-dd',
+          typedSignatureEnabled: true,
+        },
+      }),
+    ).toThrow(/IBAN/i);
+
     const validRouting = extractFieldInsertionValues({
       field: routingField,
-      fieldValue: { type: FieldType.TEXT, value: '021000021' },
-      documentMeta: { timezone: 'UTC', dateFormat: 'yyyy-MM-dd', typedSignatureEnabled: true },
+      fieldValue: {
+        type: FieldType.TEXT,
+        value: '021000021',
+      },
+      documentMeta: {
+        timezone: 'UTC',
+        dateFormat: 'yyyy-MM-dd',
+        typedSignatureEnabled: true,
+      },
     });
     const validAmount = extractFieldInsertionValues({
       field: amountField,
-      fieldValue: { type: FieldType.NUMBER, value: '25000' },
-      documentMeta: { timezone: 'UTC', dateFormat: 'yyyy-MM-dd', typedSignatureEnabled: true },
+      fieldValue: {
+        type: FieldType.NUMBER,
+        value: '25000',
+      },
+      documentMeta: {
+        timezone: 'UTC',
+        dateFormat: 'yyyy-MM-dd',
+        typedSignatureEnabled: true,
+      },
     });
 
     await prisma.field.update({
@@ -127,9 +185,8 @@ test.describe('Wave 4 Contracts — Typed Fields, Sandboxed AST Formulas, Condit
     const routingOut = structured.find((v) => v.externalId === 'bank_routing');
     const amountOut = structured.find((v) => v.externalId === 'invoice_amount');
 
-    // Sensitive routing_number is auto-redacted; non-secret currency_minor emits typedValue
     expect(routingOut?.redacted).toBe(true);
-    expect(routingOut?.value).toBe('[REDACTED]');
+    expect(routingOut?.value).toBe(AUDIT_LOG_REDACTED_PLACEHOLDER);
     expect(amountOut?.redacted).toBe(false);
     expect(amountOut?.typedValue).toMatchObject({
       kind: 'currency_minor',
@@ -222,7 +279,9 @@ test.describe('Wave 4 Contracts — Typed Fields, Sandboxed AST Formulas, Condit
           height: 5,
           customText: '4',
           inserted: true,
-          fieldMeta: { type: 'number' },
+          fieldMeta: {
+            type: 'number',
+          },
         },
       }),
       prisma.field.create({
@@ -239,7 +298,9 @@ test.describe('Wave 4 Contracts — Typed Fields, Sandboxed AST Formulas, Condit
           height: 5,
           customText: '12.50',
           inserted: true,
-          fieldMeta: { type: 'number' },
+          fieldMeta: {
+            type: 'number',
+          },
         },
       }),
       prisma.field.create({
@@ -284,6 +345,71 @@ test.describe('Wave 4 Contracts — Typed Fields, Sandboxed AST Formulas, Condit
 
   test('#46 conditional rules reject cycles with 422, enforce conditionally-required fields, and strip hidden fields pre-seal', async () => {
     const { owner, team } = await seedTeam();
+    const cycleEnv = await seedBlankDocument(owner, team.id, {
+      internalVersion: 2,
+    });
+    const cycleRecipient = await prisma.recipient.create({
+      data: {
+        envelopeId: cycleEnv.id,
+        email: 'cond-cycle@test.documenso.com',
+        name: 'Cond Cycle',
+        token: `tok_${Date.now()}_cond_cycle`,
+      },
+    });
+
+    await expect(
+      createEnvelopeFields({
+        userId: owner.id,
+        teamId: team.id,
+        id: {
+          type: 'envelopeId',
+          id: cycleEnv.id,
+        },
+        requestMetadata,
+        fields: [
+          {
+            recipientId: cycleRecipient.id,
+            type: FieldType.TEXT,
+            externalId: 'cond_a',
+            page: 1,
+            positionX: 10,
+            positionY: 10,
+            width: 15,
+            height: 5,
+            fieldMeta: {
+              type: 'text',
+              visibilityRule: {
+                fieldExternalId: 'cond_b',
+                op: 'eq',
+                value: 'yes',
+              },
+            },
+          },
+          {
+            recipientId: cycleRecipient.id,
+            type: FieldType.TEXT,
+            externalId: 'cond_b',
+            page: 1,
+            positionX: 30,
+            positionY: 10,
+            width: 15,
+            height: 5,
+            fieldMeta: {
+              type: 'text',
+              visibilityRule: {
+                fieldExternalId: 'cond_a',
+                op: 'eq',
+                value: 'yes',
+              },
+            },
+          },
+        ],
+      }),
+    ).rejects.toMatchObject({
+      code: AppErrorCode.UNPROCESSABLE_ENTITY,
+      statusCode: 422,
+    });
+
     const pendingEnv = await seedPendingDocument(owner, team.id, ['cond-signer@test.documenso.com']);
     const recipient = await prisma.recipient.findFirstOrThrow({
       where: {
@@ -311,7 +437,9 @@ test.describe('Wave 4 Contracts — Typed Fields, Sandboxed AST Formulas, Condit
           height: 5,
           customText: 'CORP',
           inserted: true,
-          fieldMeta: { type: 'text' },
+          fieldMeta: {
+            type: 'text',
+          },
         },
       }),
       prisma.field.create({
@@ -330,8 +458,16 @@ test.describe('Wave 4 Contracts — Typed Fields, Sandboxed AST Formulas, Condit
           inserted: false,
           fieldMeta: {
             type: 'text',
-            visibilityRule: { fieldExternalId: 'entity_type', op: 'eq', value: 'CORP' },
-            requiredRule: { fieldExternalId: 'entity_type', op: 'eq', value: 'CORP' },
+            visibilityRule: {
+              fieldExternalId: 'entity_type',
+              op: 'eq',
+              value: 'CORP',
+            },
+            requiredRule: {
+              fieldExternalId: 'entity_type',
+              op: 'eq',
+              value: 'CORP',
+            },
           },
         },
       }),
@@ -347,22 +483,28 @@ test.describe('Wave 4 Contracts — Typed Fields, Sandboxed AST Formulas, Condit
           positionY: 30,
           width: 15,
           height: 5,
-          // Pre-populated value on a now-hidden field must be stripped before sealing
           customText: 'SHOULD_BE_STRIPPED',
           inserted: true,
           fieldMeta: {
             type: 'text',
-            visibilityRule: { fieldExternalId: 'entity_type', op: 'eq', value: 'INDIVIDUAL' },
+            required: true,
+            visibilityRule: {
+              fieldExternalId: 'entity_type',
+              op: 'eq',
+              value: 'INDIVIDUAL',
+            },
           },
         },
       }),
     ]);
 
-    // Missing conditionally-required corp_ein -> 422
     await expect(
       completeDocumentWithToken({
         token: recipient.token,
-        id: { type: 'envelopeId', id: pendingEnv.id },
+        id: {
+          type: 'envelopeId',
+          id: pendingEnv.id,
+        },
       }),
     ).rejects.toMatchObject({
       code: AppErrorCode.UNPROCESSABLE_ENTITY,
@@ -381,7 +523,10 @@ test.describe('Wave 4 Contracts — Typed Fields, Sandboxed AST Formulas, Condit
 
     await completeDocumentWithToken({
       token: recipient.token,
-      id: { type: 'envelopeId', id: pendingEnv.id },
+      id: {
+        type: 'envelopeId',
+        id: pendingEnv.id,
+      },
     });
 
     const afterHidden = await prisma.field.findUniqueOrThrow({
@@ -391,6 +536,14 @@ test.describe('Wave 4 Contracts — Typed Fields, Sandboxed AST Formulas, Condit
     });
     expect(afterHidden.inserted).toBe(false);
     expect(afterHidden.customText).toBe('');
+
+    const allFieldsAfter = await prisma.field.findMany({
+      where: {
+        envelopeId: pendingEnv.id,
+      },
+    });
+    const visibleAfter = allFieldsAfter.filter((f) => f.id !== hiddenField.id);
+    expect(hasIncompleteFields(2, visibleAfter)).toBe(false);
   });
 
   test('#47 line-item table recomputes integer minor totals server-side and rejects tampered prices', async () => {
@@ -500,6 +653,15 @@ test.describe('Wave 4 Contracts — Typed Fields, Sandboxed AST Formulas, Condit
     expect(parsed.subtotalMinor).toBe(57_500);
     expect(parsed.taxTotalMinor).toBe(5750);
     expect(parsed.grandTotalMinor).toBe(63_250);
+
+    const structuredTable = extractStructuredFieldValues([finalizedTable]);
+    expect(structuredTable[0]?.typedValue).toMatchObject({
+      kind: 'line_item_table',
+      currency: 'USD',
+      subtotalMinor: 57_500,
+      taxTotalMinor: 5750,
+      grandTotalMinor: 63_250,
+    });
 
     const updatedRecipient = await prisma.recipient.findUniqueOrThrow({
       where: {

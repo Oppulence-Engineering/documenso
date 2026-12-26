@@ -7,6 +7,8 @@ import { prisma } from '@documenso/prisma';
 import { EnvelopeType, type FieldType } from '@prisma/client';
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
+import { validateConditionalRuleGraph } from '../../universal/conditional-fields';
+import { validateFormulaFieldGraph } from '../../universal/formula-ast';
 import type { EnvelopeIdOptions } from '../../utils/envelope';
 import { assertFieldGroupAllowedForType, assertFieldGroupsValid } from '../../utils/field-groups';
 import { assertFieldIdsUnique, mapFieldToLegacyField } from '../../utils/fields';
@@ -186,6 +188,15 @@ export const setFieldsForTemplate = async ({ userId, teamId, id, fields }: SetFi
         fieldMeta: field._parsedFieldMeta,
       })),
     );
+
+    const graphFields = linkedFields.map((field) => ({
+      id: field.id ?? undefined,
+      externalId: field.externalId,
+      fieldMeta: field._parsedFieldMeta,
+    }));
+
+    validateFormulaFieldGraph(graphFields);
+    validateConditionalRuleGraph(graphFields);
 
     const persistedFields = await Promise.all(
       linkedFields.map(async (field) => {

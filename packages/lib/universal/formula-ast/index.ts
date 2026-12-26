@@ -9,9 +9,17 @@ export const MAX_FORMULA_CALL_ARGS = 32;
 
 const FIXED_SCALE_DIGITS = 6;
 const FIXED_SCALE = BigInt(1_000_000);
+const MAX_FORMULA_ABS_FIXED = BigInt('1000000000000000000000000') * FIXED_SCALE;
 const DECIMAL_LITERAL_RE = /^\d+(?:\.\d+)?$/;
 const IDENTIFIER_START_RE = /^[A-Za-z_]$/;
-const IDENTIFIER_PART_RE = /^[A-Za-z0-9_.-]$/;
+const IDENTIFIER_PART_RE = /^[A-Za-z0-9_.]$/;
+
+const NUMBER_FORMAT_SEPARATORS: Record<string, { group: string; decimal: string }> = {
+  '123,456,789.00': { group: ',', decimal: '.' },
+  '123.456.789,00': { group: '.', decimal: ',' },
+  '123 456 789,00': { group: ' ', decimal: ',' },
+  "123'456'789.00": { group: "'", decimal: '.' },
+};
 
 const ALLOWED_FUNCTIONS = new Set(['SUM', 'MIN', 'MAX', 'ROUND_HALF_UP']);
 
@@ -73,6 +81,14 @@ const formulaError = (message: string): AppError => {
   });
 };
 
+const assertFixedWithinBounds = (value: bigint): bigint => {
+  if (value > MAX_FORMULA_ABS_FIXED || value < -MAX_FORMULA_ABS_FIXED) {
+    throw formulaError('Formula result exceeds numeric magnitude limits');
+  }
+
+  return value;
+};
+
 export const parseDecimalToFixed = (raw: string): bigint | null => {
   const trimmed = raw.trim();
 
@@ -90,6 +106,10 @@ export const parseDecimalToFixed = (raw: string): bigint | null => {
     unsigned = unsigned.slice(1);
   }
 
+  if (unsigned.startsWith('.')) {
+    unsigned = `0${unsigned}`;
+  }
+
   if (!DECIMAL_LITERAL_RE.test(unsigned) || unsigned.length > 30) {
     return null;
   }
@@ -102,13 +122,23 @@ export const parseDecimalToFixed = (raw: string): bigint | null => {
     const nextDigit = Number(fracPart[FIXED_SCALE_DIGITS]);
     const base = BigInt(intPart) * FIXED_SCALE + BigInt(keptFrac.padEnd(FIXED_SCALE_DIGITS, '0'));
     const rounded = nextDigit >= 5 ? base + BigInt(1) : base;
+    const result = sign * rounded;
 
-    return sign * rounded;
+    if (result > MAX_FORMULA_ABS_FIXED || result < -MAX_FORMULA_ABS_FIXED) {
+      return null;
+    }
+
+    return result;
   }
 
   const scaledFrac = fracPart.padEnd(FIXED_SCALE_DIGITS, '0');
+  const result = sign * (BigInt(intPart) * FIXED_SCALE + BigInt(scaledFrac));
 
-  return sign * (BigInt(intPart) * FIXED_SCALE + BigInt(scaledFrac));
+  if (result > MAX_FORMULA_ABS_FIXED || result < -MAX_FORMULA_ABS_FIXED) {
+    return null;
+  }
+
+  return result;
 };
 
 export const roundHalfUpFixed = (value: bigint, decimals: number): bigint => {
@@ -356,7 +386,7 @@ export const parseFormulaAst = (expression: string): FormulaAstNode => {
           throw formulaError(`Unsupported formula function "${token.name}"`);
         }
 
-        consume(); // '('
+        consume();
         const args: FormulaAstNode[] = [];
 
         if (peek().kind === 'RPAREN') {
@@ -382,7 +412,7 @@ export const parseFormulaAst = (expression: string): FormulaAstNode => {
           throw formulaError(`Expected closing ")" after arguments to "${fnName}"`);
         }
 
-        consume(); // ')'
+        consume();
 
         if (fnName === 'ROUND_HALF_UP' && (args.length < 1 || args.length > 2)) {
           throw formulaError('ROUND_HALF_UP accepts 1 or 2 arguments: ROUND_HALF_UP(expr, decimals?)');
@@ -463,18 +493,18 @@ export const evaluateFormulaAst = (ast: FormulaAstNode, valuesByExternalId: Read
       return valuesByExternalId.get(ast.fieldExternalId) ?? BigInt(0);
 
     case 'unary_neg':
-      return -evaluateFormulaAst(ast.operand, valuesByExternalId);
+      return assertFixedWithinBounds(-evaluateFormulaAst(ast.operand, valuesByExternalId));
 
     case 'binary': {
       const left = evaluateFormulaAst(ast.left, valuesByExternalId);
       const right = evaluateFormulaAst(ast.right, valuesByExternalId);
 
       if (ast.op === '+') {
-        return left + right;
+        return assertFixedWithinBounds(left + right);
       }
 
       if (ast.op === '-') {
-        return left - right;
+        return assertFixedWithinBounds(left - right);
       }
 
       if (ast.op === '*') {
@@ -484,7 +514,7 @@ export const evaluateFormulaAst = (ast: FormulaAstNode, valuesByExternalId: Read
         const absProd = isNegative ? -product : product;
         const scaled = (absProd + FIXED_SCALE / BigInt(2)) / FIXED_SCALE;
 
-        return isNegative ? -scaled : scaled;
+        return assertFixedWithinBounds(isNegative ? -scaled : scaled);
       }
 
       if (right === BigInt(0)) {
@@ -497,14 +527,20 @@ export const evaluateFormulaAst = (ast: FormulaAstNode, valuesByExternalId: Read
       const absDen = right < BigInt(0) ? -right : right;
       const quotient = (absNum + absDen / BigInt(2)) / absDen;
 
-      return isNegative ? -quotient : quotient;
+      return assertFixedWithinBounds(isNegative ? -quotient : quotient);
     }
 
     case 'call': {
       const evaluated = ast.args.map((arg) => evaluateFormulaAst(arg, valuesByExternalId));
 
       if (ast.fn === 'SUM') {
-        return evaluated.reduce((acc, item) => acc + item, BigInt(0));
+        let sum = BigInt(0);
+
+        for (const item of evaluated) {
+          sum = assertFixedWithinBounds(sum + item);
+        }
+
+        return sum;
       }
 
       if (ast.fn === 'MIN') {
@@ -621,7 +657,6 @@ export const validateFormulaFieldGraph = <TField extends FormulaFieldNodeInput>(
     return [];
   }
 
-  // Kahn's topological sort across formula nodes.
   const inDegree = new Array<number>(formulaEntries.length).fill(0);
   const dependents: number[][] = Array.from({ length: formulaEntries.length }, () => []);
 
@@ -672,24 +707,69 @@ export const validateFormulaFieldGraph = <TField extends FormulaFieldNodeInput>(
   return ordered;
 };
 
-const extractNumericFixedFromField = (field: FormulaFieldNodeInput): bigint | null => {
+export const extractNumericFixedFromField = (field: FormulaFieldNodeInput): bigint | null => {
   if (!field.inserted || !field.customText || !field.customText.trim()) {
     return null;
   }
 
   const trimmed = field.customText.trim();
+  const metaRecord =
+    field.fieldMeta && typeof field.fieldMeta === 'object' ? (field.fieldMeta as Record<string, unknown>) : null;
+
+  // Respect explicit NUMBER field formatting before plain decimal parsing so European `1.500` reads as 1500, not 1.5.
+  if (metaRecord && typeof metaRecord.numberFormat === 'string') {
+    const separators = NUMBER_FORMAT_SEPARATORS[metaRecord.numberFormat];
+
+    if (separators) {
+      const normalized = trimmed.split(separators.group).join('').replace(separators.decimal, '.');
+      const parsedFormatted = parseDecimalToFixed(normalized);
+
+      if (parsedFormatted !== null) {
+        return parsedFormatted;
+      }
+    }
+  }
+
   const direct = parseDecimalToFixed(trimmed);
 
   if (direct !== null) {
     return direct;
   }
 
-  // Support referencing a LINE_ITEM_TABLE field's server-computed grandTotalMinor in formulas.
-  if (trimmed.startsWith('{')) {
-    try {
-      const parsed = JSON.parse(trimmed) as { grandTotalMinor?: unknown };
+  // Handle unformatted numbers containing thousands separators when unambiguously formatted.
+  if (/^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(trimmed)) {
+    const parsedUs = parseDecimalToFixed(trimmed.replace(/,/g, ''));
 
-      if (typeof parsed.grandTotalMinor === 'number' && Number.isSafeInteger(parsed.grandTotalMinor)) {
+    if (parsedUs !== null) {
+      return parsedUs;
+    }
+  }
+
+  if (/^[+-]?\d{1,3}(?:\.\d{3})+(?:,\d+)?$/.test(trimmed)) {
+    const parsedEu = parseDecimalToFixed(trimmed.replace(/\./g, '').replace(',', '.'));
+
+    if (parsedEu !== null) {
+      return parsedEu;
+    }
+  }
+
+  if (/^[+-]?\d+,\d+$/.test(trimmed)) {
+    const parsedCommaDecimal = parseDecimalToFixed(trimmed.replace(',', '.'));
+
+    if (parsedCommaDecimal !== null) {
+      return parsedCommaDecimal;
+    }
+  }
+
+  if (metaRecord?.lineItemTable && trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as { kind?: unknown; grandTotalMinor?: unknown };
+
+      if (
+        parsed.kind === 'line_item_table' &&
+        typeof parsed.grandTotalMinor === 'number' &&
+        Number.isSafeInteger(parsed.grandTotalMinor)
+      ) {
         return BigInt(parsed.grandTotalMinor) * FIXED_SCALE;
       }
     } catch {

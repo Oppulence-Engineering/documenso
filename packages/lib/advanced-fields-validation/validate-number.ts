@@ -75,6 +75,10 @@ export const validateNumberFieldValue = (
       errors.push('Value is required');
     }
 
+    if (readOnly && value.trim().length === 0) {
+      errors.push('A read-only field must have a value');
+    }
+
     if (value.trim().length > 0) {
       const typedResult = validateTypedFieldValue(value, typedFormat);
 

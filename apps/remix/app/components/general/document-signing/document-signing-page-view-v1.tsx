@@ -11,6 +11,8 @@ import {
   ZTextFieldMeta,
 } from '@documenso/lib/types/field-meta';
 import type { CompletedField } from '@documenso/lib/types/fields';
+import { evaluateEnvelopeSmartFields } from '@documenso/lib/universal/conditional-fields';
+import { extractFormulaConfigFromMeta } from '@documenso/lib/universal/formula-ast';
 import { sortFieldsInReadingOrder } from '@documenso/lib/utils/accessible-field-order';
 import {
   fieldsContainUnsignedRequiredField,
@@ -108,7 +110,53 @@ export const DocumentSigningPageViewV1 = ({
   // Keep the loading state going if successful since the redirect may take some time.
   const isSubmitting = isPending || isSuccess;
 
-  const fieldsRequiringValidation = useMemo(() => fields.filter(isFieldUnsignedAndRequired), [fields]);
+  const evaluatedFields = useMemo(() => {
+    try {
+      const smartEval = evaluateEnvelopeSmartFields([...fields, ...completedFields], {
+        tolerateFormulaErrors: true,
+      });
+
+      return fields
+        .filter((field) => smartEval.ruleStates.get(field.id)?.visible !== false)
+        .map((field) => {
+          const ruleState = smartEval.ruleStates.get(field.id);
+          const computed = smartEval.recomputedFormulaValues.get(field.id);
+          const isFormula = extractFormulaConfigFromMeta(field.fieldMeta) !== null;
+          const needsRequired = Boolean(ruleState?.required) && !field.fieldMeta?.required;
+          const needsReadOnly = isFormula && !field.fieldMeta?.readOnly;
+
+          if (computed === undefined && !needsRequired && !needsReadOnly) {
+            return field;
+          }
+
+          return {
+            ...field,
+            ...(computed !== undefined
+              ? {
+                  customText: computed,
+                  inserted: true,
+                }
+              : {}),
+            ...(field.fieldMeta && (needsRequired || needsReadOnly)
+              ? {
+                  fieldMeta: {
+                    ...field.fieldMeta,
+                    ...(needsRequired ? { required: true } : {}),
+                    ...(needsReadOnly ? { readOnly: true } : {}),
+                  },
+                }
+              : {}),
+          };
+        });
+    } catch {
+      return fields;
+    }
+  }, [fields, completedFields]);
+
+  const fieldsRequiringValidation = useMemo(
+    () => evaluatedFields.filter(isFieldUnsignedAndRequired),
+    [evaluatedFields],
+  );
 
   const fieldsValidated = () => {
     validateFieldsInserted(fieldsRequiringValidation);
@@ -151,8 +199,10 @@ export const DocumentSigningPageViewV1 = ({
 
   const visibleFields = useMemo(
     () =>
-      fields.filter((field) => recipient.role !== RecipientRole.ASSISTANT || field.recipientId === selectedSigner?.id),
-    [fields, recipient.role, selectedSigner?.id],
+      evaluatedFields.filter(
+        (field) => recipient.role !== RecipientRole.ASSISTANT || field.recipientId === selectedSigner?.id,
+      ),
+    [evaluatedFields, recipient.role, selectedSigner?.id],
   );
 
   const pendingFields = fieldsRequiringValidation.filter((field) => !field.inserted);
@@ -320,7 +370,7 @@ export const DocumentSigningPageViewV1 = ({
                         <DocumentSigningCompleteDialog
                           isSubmitting={isSubmitting}
                           documentTitle={document.title}
-                          isComplete={!fieldsContainUnsignedRequiredField(fields)}
+                          isComplete={!fieldsContainUnsignedRequiredField(evaluatedFields)}
                           fieldsValidated={fieldsValidated}
                           disabled={!isRecipientsTurn}
                           onSignatureComplete={async (
@@ -372,7 +422,7 @@ export const DocumentSigningPageViewV1 = ({
                 <DocumentSigningForm
                   document={document}
                   recipient={recipient}
-                  fields={fields}
+                  fields={evaluatedFields}
                   isRecipientsTurn={isRecipientsTurn}
                   allRecipients={allRecipients}
                   setSelectedSignerId={setSelectedSignerId}
@@ -393,12 +443,12 @@ export const DocumentSigningPageViewV1 = ({
         />
 
         {recipient.role !== RecipientRole.ASSISTANT && (
-          <DocumentSigningAutoSign recipient={recipient} fields={fields} />
+          <DocumentSigningAutoSign recipient={recipient} fields={evaluatedFields} />
         )}
 
         <ElementVisible target={PDF_VIEWER_PAGE_SELECTOR}>
           {sortFieldsInReadingOrder(
-            fields.filter(
+            evaluatedFields.filter(
               (field) => recipient.role !== RecipientRole.ASSISTANT || field.recipientId === selectedSigner?.id,
             ),
           ).map((field) =>

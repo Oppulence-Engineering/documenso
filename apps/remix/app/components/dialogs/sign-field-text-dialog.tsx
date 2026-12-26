@@ -36,10 +36,12 @@ const createSignFieldTextFormSchema = ({
   isInserted,
   characterLimit,
   typedFormat,
+  invalidFormatMessage,
 }: {
   isInserted: boolean;
   characterLimit?: number;
   typedFormat?: TypedFieldFormat;
+  invalidFormatMessage: string;
 }) =>
   z.object({
     text: z.string().superRefine((text, ctx) => {
@@ -53,15 +55,7 @@ const createSignFieldTextFormSchema = ({
         return;
       }
 
-      if (characterLimit !== undefined && text.length > characterLimit) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: plural(text.length - characterLimit, {
-            one: '# character over the limit',
-            other: '# characters over the limit',
-          }),
-        });
-      }
+      let effectiveLength = text.length;
 
       if (typedFormat && text.trim().length > 0) {
         const typedResult = validateTypedFieldValue(text, typedFormat);
@@ -69,9 +63,22 @@ const createSignFieldTextFormSchema = ({
         if (!typedResult.valid) {
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
-            message: typedResult.errors[0] ?? msg`Invalid format`.id,
+            message: invalidFormatMessage,
           });
+          return;
         }
+
+        effectiveLength = typedResult.normalizedValue.length;
+      }
+
+      if (characterLimit !== undefined && effectiveLength > characterLimit) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: plural(effectiveLength - characterLimit, {
+            one: '# character over the limit',
+            other: '# characters over the limit',
+          }),
+        });
       }
     }),
   });
@@ -114,25 +121,40 @@ const LineItemTableDialogBody = ({
     }
   }, [tableConfig, insertedText]);
 
-  const [rowsState, setRowsState] = useState<Record<string, { selected: boolean; quantity: number }>>(() => {
-    const map: Record<string, { selected: boolean; quantity: number }> = {};
+  const [rowsState, setRowsState] = useState<
+    Record<string, { selected: boolean; quantity: number; quantityInput: string }>
+  >(() => {
+    const map: Record<string, { selected: boolean; quantity: number; quantityInput: string }> = {};
 
     for (const item of initialComputed.items) {
       const def = tableConfig.rows.find((row) => row.itemKey === item.itemKey);
+      const qty = item.selected ? item.quantity : (def?.defaultQty ?? 1);
       map[item.itemKey] = {
         selected: item.selected,
-        quantity: item.selected ? item.quantity : (def?.defaultQty ?? 1),
+        quantity: qty,
+        quantityInput: String(qty),
       };
     }
 
     return map;
   });
 
+  const clampQuantity = (raw: string, row: LineItemTableConfig['rows'][number]): number => {
+    const parsed = Number.parseInt(raw, 10);
+
+    if (Number.isNaN(parsed)) {
+      return row.defaultQty;
+    }
+
+    return Math.min(row.maxQty, Math.max(row.minQty, parsed));
+  };
+
   const selections: LineItemSignerSelection[] = useMemo(() => {
     return tableConfig.rows.map((row) => {
       const state = rowsState[row.itemKey] ?? {
         selected: row.selectedDefault,
         quantity: row.defaultQty,
+        quantityInput: String(row.defaultQty),
       };
 
       return {
@@ -151,6 +173,25 @@ const LineItemTableDialogBody = ({
     }
   }, [tableConfig, selections, initialComputed]);
 
+  const handleSave = () => {
+    const normalizedSelections: LineItemSignerSelection[] = tableConfig.rows.map((row) => {
+      const state = rowsState[row.itemKey] ?? {
+        selected: row.selectedDefault,
+        quantity: row.defaultQty,
+        quantityInput: String(row.defaultQty),
+      };
+      const normalizedQty = row.quantityEditable ? clampQuantity(state.quantityInput, row) : row.defaultQty;
+
+      return {
+        itemKey: row.itemKey,
+        ...(row.selectable ? { selected: state.selected } : {}),
+        ...(row.quantityEditable && state.selected ? { quantity: normalizedQty } : {}),
+      };
+    });
+
+    onSave(JSON.stringify({ selections: normalizedSelections }));
+  };
+
   return (
     <Dialog open={true} onOpenChange={(value) => (!value ? onCancel() : null)}>
       <DialogContent className="max-w-lg">
@@ -166,6 +207,7 @@ const LineItemTableDialogBody = ({
             const state = rowsState[row.itemKey] ?? {
               selected: row.selectedDefault,
               quantity: row.defaultQty,
+              quantityInput: String(row.defaultQty),
             };
             const computedRow = liveTotals.items.find((item) => item.itemKey === row.itemKey);
 
@@ -179,13 +221,21 @@ const LineItemTableDialogBody = ({
                     checked={state.selected}
                     disabled={!row.selectable}
                     onCheckedChange={(checked) => {
-                      setRowsState((prev) => ({
-                        ...prev,
-                        [row.itemKey]: {
-                          ...state,
-                          selected: checked === true,
-                        },
-                      }));
+                      setRowsState((prev) => {
+                        const current = prev[row.itemKey] ?? {
+                          selected: row.selectedDefault,
+                          quantity: row.defaultQty,
+                          quantityInput: String(row.defaultQty),
+                        };
+
+                        return {
+                          ...prev,
+                          [row.itemKey]: {
+                            ...current,
+                            selected: checked === true,
+                          },
+                        };
+                      });
                     }}
                   />
                   <div>
@@ -204,20 +254,50 @@ const LineItemTableDialogBody = ({
                       min={row.minQty}
                       max={row.maxQty}
                       disabled={!state.selected}
-                      value={state.quantity}
+                      value={state.quantityInput}
                       onChange={(event) => {
-                        const parsed = Number.parseInt(event.target.value, 10);
+                        const rawInput = event.target.value;
+                        const parsed = Number.parseInt(rawInput, 10);
 
-                        if (!Number.isNaN(parsed)) {
-                          const clamped = Math.min(row.maxQty, Math.max(row.minQty, parsed));
-                          setRowsState((prev) => ({
+                        setRowsState((prev) => {
+                          const current = prev[row.itemKey] ?? {
+                            selected: row.selectedDefault,
+                            quantity: row.defaultQty,
+                            quantityInput: String(row.defaultQty),
+                          };
+                          const nextQty =
+                            !Number.isNaN(parsed) && parsed >= row.minQty && parsed <= row.maxQty
+                              ? parsed
+                              : current.quantity;
+
+                          return {
                             ...prev,
                             [row.itemKey]: {
-                              ...state,
-                              quantity: clamped,
+                              ...current,
+                              quantity: nextQty,
+                              quantityInput: rawInput,
                             },
-                          }));
-                        }
+                          };
+                        });
+                      }}
+                      onBlur={() => {
+                        setRowsState((prev) => {
+                          const current = prev[row.itemKey] ?? {
+                            selected: row.selectedDefault,
+                            quantity: row.defaultQty,
+                            quantityInput: String(row.defaultQty),
+                          };
+                          const clamped = clampQuantity(current.quantityInput, row);
+
+                          return {
+                            ...prev,
+                            [row.itemKey]: {
+                              ...current,
+                              quantity: clamped,
+                              quantityInput: String(clamped),
+                            },
+                          };
+                        });
                       }}
                     />
                   ) : (
@@ -260,7 +340,7 @@ const LineItemTableDialogBody = ({
           <Button type="button" variant="secondary" onClick={onCancel}>
             <Trans>Cancel</Trans>
           </Button>
-          <Button type="button" onClick={() => onSave(JSON.stringify({ selections }))}>
+          <Button type="button" onClick={handleSave}>
             <Trans>Save</Trans>
           </Button>
         </DialogFooter>
@@ -278,12 +358,15 @@ export const SignFieldTextDialog = createCallable<SignFieldTextDialogProps, Sign
     // A limit of 0 means the field has no limit.
     const characterLimit = fieldMeta?.characterLimit || undefined;
 
+    const invalidFormatMessage = t`Please enter a valid formatted value`;
+
     const form = useForm<TSignFieldTextFormSchema>({
       resolver: zodResolver(
         createSignFieldTextFormSchema({
           isInserted,
           characterLimit,
           typedFormat: fieldMeta?.typedFormat,
+          invalidFormatMessage,
         }),
       ),
       defaultValues: {

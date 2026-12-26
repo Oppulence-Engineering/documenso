@@ -3,6 +3,8 @@ import { useCurrentEnvelopeRender } from '@documenso/lib/client-only/providers/e
 import { isBase64Image } from '@documenso/lib/constants/signatures';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import type { TRecipientAccessAuth } from '@documenso/lib/types/document-auth';
+import { extractFormulaConfigFromMeta } from '@documenso/lib/universal/formula-ast';
+import { extractLineItemSelectionsPayload } from '@documenso/lib/universal/line-item-table';
 import { mapSecondaryIdToDocumentId } from '@documenso/lib/utils/envelope';
 import { FIELD_VALIDATION_FAILED_CODE } from '@documenso/lib/utils/field-validation-errors';
 import { clearSigningSessionDraft, getSafeSessionStorage } from '@documenso/lib/utils/signing-session-draft';
@@ -38,6 +40,7 @@ export const EnvelopeSignerCompleteDialog = () => {
     setShowPendingFieldTooltip,
     pendingRecipientSigningItems,
     recipient,
+    hiddenFieldIds,
     nextRecipient,
     email,
     fullName,
@@ -180,22 +183,33 @@ export const EnvelopeSignerCompleteDialog = () => {
         directRecipientName: recipientDetails?.name || fullName,
         directRecipientEmail: recipientDetails?.email || email,
         templateUpdatedAt: envelope.updatedAt,
-        signedFieldValues: recipient.fields.map((field) => {
-          let value = field.customText;
-          let isBase64 = false;
+        signedFieldValues: recipient.fields
+          .filter((field) => !hiddenFieldIds.has(field.id) && extractFormulaConfigFromMeta(field.fieldMeta) === null)
+          .map((field) => {
+            let value = field.customText;
+            let isBase64 = false;
 
-          if (field.type === FieldType.SIGNATURE && field.signature) {
-            value = field.signature.signatureImageAsBase64 || field.signature.typedSignature || '';
-            isBase64 = isBase64Image(value);
-          }
+            if (field.type === FieldType.SIGNATURE && field.signature) {
+              value = field.signature.signatureImageAsBase64 || field.signature.typedSignature || '';
+              isBase64 = isBase64Image(value);
+            } else if (
+              field.type === FieldType.TEXT &&
+              field.fieldMeta?.type === 'text' &&
+              field.fieldMeta.lineItemTable
+            ) {
+              value =
+                field.inserted && field.customText
+                  ? JSON.stringify(extractLineItemSelectionsPayload(field.fieldMeta.lineItemTable, field.customText))
+                  : '';
+            }
 
-          return {
-            token: '',
-            fieldId: field.id,
-            value,
-            isBase64,
-          };
-        }),
+            return {
+              token: '',
+              fieldId: field.id,
+              value,
+              isBase64,
+            };
+          }),
         nextSigner,
         esignConsent,
       });

@@ -18,6 +18,7 @@ import { getEnvelopeById, getEnvelopeWhereInput } from '@documenso/lib/server-on
 import { lockEnvelope } from '@documenso/lib/server-only/envelope/lock-envelope';
 import { deleteDocumentField } from '@documenso/lib/server-only/field/delete-document-field';
 import { updateEnvelopeFields } from '@documenso/lib/server-only/field/update-envelope-fields';
+import { assertFieldMetaValid } from '@documenso/lib/server-only/field/validate-field-meta';
 import { insertFormValuesInPdf } from '@documenso/lib/server-only/pdf/insert-form-values-in-pdf';
 import { createEnvelopeRecipients } from '@documenso/lib/server-only/recipient/create-envelope-recipients';
 import { deleteEnvelopeRecipient } from '@documenso/lib/server-only/recipient/delete-envelope-recipient';
@@ -38,6 +39,8 @@ import {
   ZRadioFieldMeta,
   ZTextFieldMeta,
 } from '@documenso/lib/types/field-meta';
+import { validateConditionalRuleGraph } from '@documenso/lib/universal/conditional-fields';
+import { validateFormulaFieldGraph } from '@documenso/lib/universal/formula-ast';
 import { getFileServerSide } from '@documenso/lib/universal/upload/get-file.server';
 import { putNormalizedPdfFileServerSide } from '@documenso/lib/universal/upload/put-file.server';
 import { getPresignGetUrl, getPresignPostUrl } from '@documenso/lib/universal/upload/server-actions';
@@ -1419,7 +1422,7 @@ export const ApiContractV1Implementation = tsr.router(ApiContractV1, {
           });
         }
 
-        return Promise.all(
+        const created = await Promise.all(
           fields.map(async (fieldData) => {
             const { recipientId, type, pageNumber, pageWidth, pageHeight, pageX, pageY, fieldMeta } = fieldData;
 
@@ -1473,6 +1476,13 @@ export const ApiContractV1Implementation = tsr.router(ApiContractV1, {
 
             if (!result.success) {
               throw new Error('Field meta parsing failed');
+            }
+
+            if (result.data) {
+              assertFieldMetaValid({
+                type,
+                fieldMeta: result.data,
+              });
             }
 
             const field = await tx.field.create({
@@ -1530,6 +1540,22 @@ export const ApiContractV1Implementation = tsr.router(ApiContractV1, {
             };
           }),
         );
+
+        const allEnvelopeFields = await tx.field.findMany({
+          where: {
+            envelopeId: envelope.id,
+          },
+          select: {
+            id: true,
+            externalId: true,
+            fieldMeta: true,
+          },
+        });
+
+        validateFormulaFieldGraph(allEnvelopeFields);
+        validateConditionalRuleGraph(allEnvelopeFields);
+
+        return created;
       });
 
       return {

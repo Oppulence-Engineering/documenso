@@ -155,7 +155,7 @@ const extractTypedFormatFromMeta = (fieldMeta: unknown): TypedFieldFormat | null
   return parsed.success ? parsed.data : null;
 };
 
-const isPiiFlaggedInMeta = (fieldMeta: unknown): boolean => {
+export const isPiiFlaggedInMeta = (fieldMeta: unknown): boolean => {
   if (!fieldMeta || typeof fieldMeta !== 'object') {
     return false;
   }

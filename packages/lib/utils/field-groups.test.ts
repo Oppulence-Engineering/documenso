@@ -54,6 +54,8 @@ describe('extractFieldGroupSharedMeta', () => {
       required: false,
       readOnly: false,
       label: '',
+      visibilityRule: null,
+      requiredRule: null,
       validationRule: 'Select at least',
       validationLength: 2,
     });

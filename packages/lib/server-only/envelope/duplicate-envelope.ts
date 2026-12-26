@@ -7,7 +7,9 @@ import { AppError, AppErrorCode } from '../../errors/app-error';
 import { DOCUMENT_AUDIT_LOG_TYPE } from '../../types/document-audit-logs';
 import { ZSignatureLevelSchema } from '../../types/signature-level';
 import { mapEnvelopeToWebhookDocumentPayload, ZWebhookDocumentSchema } from '../../types/webhook-payload';
+import { validateConditionalRuleGraph } from '../../universal/conditional-fields';
 import type { ApiRequestMetadata } from '../../universal/extract-request-metadata';
+import { validateFormulaFieldGraph } from '../../universal/formula-ast';
 import { nanoid, prefixedId } from '../../universal/id';
 import { getFileServerSide } from '../../universal/upload/get-file.server';
 import { putFileServerSide } from '../../universal/upload/put-file.server';
@@ -113,6 +115,12 @@ export const duplicateEnvelope = async ({
     throw new AppError(AppErrorCode.INVALID_REQUEST, {
       message: 'Only documents can be saved as templates',
     });
+  }
+
+  if (includeRecipients && includeFields) {
+    const sourceFields = envelope.recipients.flatMap((recipient) => recipient.fields);
+    validateFormulaFieldGraph(sourceFields);
+    validateConditionalRuleGraph(sourceFields);
   }
 
   await assertOrgEncryptionKeyNotRevoked(team.organisationId);

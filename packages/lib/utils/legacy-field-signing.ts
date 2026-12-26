@@ -21,6 +21,7 @@ import {
 import { fromCheckboxValue, toCheckboxValue } from '../universal/field-checkbox';
 import { extractFormulaConfigFromMeta } from '../universal/formula-ast';
 import { parseAndRecomputeLineItemTableValue } from '../universal/line-item-table';
+import { validateTypedFieldValue } from '../universal/typed-fields';
 
 type LegacyOption = {
   id: number;
@@ -50,11 +51,16 @@ export const assertLegacyFieldValueAllowed = ({
     });
   }
 
-  // A read only value must equal the sender's value (checked below), which is signed as stored
-  // even if it no longer passes the number rules.
-  if (type === FieldType.NUMBER && fieldMeta && !fieldMeta.readOnly) {
+  // A read-only non-typed value must equal the sender's value (checked below), which is signed as
+  // stored even if it no longer passes legacy number rules; typedFormat rules always apply.
+  if (type === FieldType.NUMBER && fieldMeta) {
     const parsedMeta = ZNumberFieldMeta.parse(fieldMeta);
-    assertNoErrors(validateNumberField(value, parsedMeta, true), Boolean(parsedMeta.typedFormat));
+
+    if (parsedMeta.typedFormat) {
+      assertNoErrors(validateNumberField(value, parsedMeta, true), true);
+    } else if (!fieldMeta.readOnly) {
+      assertNoErrors(validateNumberField(value, parsedMeta, true), false);
+    }
   }
 
   if (type === FieldType.TEXT && fieldMeta) {
@@ -190,6 +196,48 @@ export const getLegacyReadOnlyFieldValue = (field: Pick<Field, 'type' | 'fieldMe
     .otherwise(() => undefined);
 
   return value || null;
+};
+
+/**
+ * Returns the canonical persisted representation for V1 fields carrying `typedFormat`
+ * or `lineItemTable` metadata. Must be called after `assertLegacyFieldValueAllowed`.
+ */
+export const normalizeLegacyFieldValue = (field: Pick<Field, 'type' | 'fieldMeta'>, value: string): string => {
+  const { type, fieldMeta } = field;
+
+  if (type === FieldType.TEXT && fieldMeta) {
+    const parsedMeta = ZTextFieldMeta.parse(fieldMeta);
+
+    if (parsedMeta.lineItemTable) {
+      const computed = parseAndRecomputeLineItemTableValue(parsedMeta.lineItemTable, value, {
+        allowExistingComputed: false,
+      });
+
+      return JSON.stringify(computed);
+    }
+
+    if (parsedMeta.typedFormat && value.trim().length > 0) {
+      const typedResult = validateTypedFieldValue(value, parsedMeta.typedFormat);
+
+      if (typedResult.valid) {
+        return typedResult.normalizedValue;
+      }
+    }
+  }
+
+  if (type === FieldType.NUMBER && fieldMeta) {
+    const parsedMeta = ZNumberFieldMeta.parse(fieldMeta);
+
+    if (parsedMeta.typedFormat && value.trim().length > 0) {
+      const typedResult = validateTypedFieldValue(value, parsedMeta.typedFormat);
+
+      if (typedResult.valid) {
+        return typedResult.normalizedValue;
+      }
+    }
+  }
+
+  return value;
 };
 
 const assertNoErrors = (errors: string[], isUnprocessable = false) => {
