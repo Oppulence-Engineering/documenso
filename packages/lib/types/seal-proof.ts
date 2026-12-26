@@ -45,6 +45,11 @@ export const ZEnvelopeSealProofSchema = z.object({
   tsaSerial: z.string().nullable(),
   preSealSha256: z.string().regex(/^[a-f0-9]{64}$/),
   postSealSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  auditChainHeadSha256: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .nullable()
+    .optional(),
   items: z.array(ZEnvelopeSealProofItemSchema),
   archive: ZEnvelopeSealProofArchiveSchema.optional(),
 });
@@ -68,6 +73,7 @@ export const buildDetachedSealProof = ({
   aatlCertThumbprint,
   certSubject,
   tsaUrl,
+  auditChainHeadSha256 = null,
   items,
 }: {
   envelopeId: string;
@@ -77,6 +83,7 @@ export const buildDetachedSealProof = ({
   aatlCertThumbprint: string | null;
   certSubject: string | null;
   tsaUrl: string | null;
+  auditChainHeadSha256?: string | null;
   items: Array<{
     envelopeItemId: string;
     title: string;
@@ -110,6 +117,7 @@ export const buildDetachedSealProof = ({
     tsaSerial,
     preSealSha256: aggregatePreSeal,
     postSealSha256: aggregatePostSeal,
+    auditChainHeadSha256,
     items: sortedItems,
   };
 };

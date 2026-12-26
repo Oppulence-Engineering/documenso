@@ -364,7 +364,19 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
         },
       });
 
-      const itemHashes = sealProof.items.map((item) => item.postSealSha256);
+      const createdAuditLog = await tx.documentAuditLog.create({
+        data: envelopeCompletedAuditLog,
+        select: {
+          eventSha256: true,
+        },
+      });
+
+      const finalSealProof = {
+        ...sealProof,
+        auditChainHeadSha256: createdAuditLog.eventSha256 ?? null,
+      };
+
+      const itemHashes = finalSealProof.items.map((item) => item.postSealSha256);
 
       await tx.envelopeSealProof.upsert({
         where: {
@@ -372,21 +384,17 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
         },
         create: {
           envelopeId: envelope.id,
-          postSealSha256: sealProof.postSealSha256,
+          postSealSha256: finalSealProof.postSealSha256,
           itemHashes,
           // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
-          proof: sealProof as unknown as Prisma.InputJsonValue,
+          proof: finalSealProof as unknown as Prisma.InputJsonValue,
         },
         update: {
-          postSealSha256: sealProof.postSealSha256,
+          postSealSha256: finalSealProof.postSealSha256,
           itemHashes,
           // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
-          proof: sealProof as unknown as Prisma.InputJsonValue,
+          proof: finalSealProof as unknown as Prisma.InputJsonValue,
         },
-      });
-
-      await tx.documentAuditLog.create({
-        data: envelopeCompletedAuditLog,
       });
     });
 

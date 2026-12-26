@@ -576,11 +576,14 @@ model EnvelopeItem {
 }
 
 model DocumentAuditLog {
-  id         String   @id @default(cuid())
-  envelopeId String?
-  createdAt  DateTime @default(now())
-  type       String
-  data       Json
+  id              String   @id @default(cuid())
+  envelopeId      String?
+  createdAt       DateTime @default(now())
+  type            String
+  data            Json
+  sequenceNumber  Int?
+  prevEventSha256 String?
+  eventSha256     String?
 
   // Details of the person who performed the action which caused the audit log.
   name      String?
@@ -591,6 +594,7 @@ model DocumentAuditLog {
 
   envelope Envelope? @relation(fields: [envelopeId], references: [id], onDelete: SetNull)
 
+  @@unique([envelopeId, sequenceNumber])
   @@index([envelopeId])
 }
 
