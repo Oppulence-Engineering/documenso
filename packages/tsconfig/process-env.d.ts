@@ -184,5 +184,18 @@ declare namespace NodeJS {
     GOOGLE_VERTEX_PROJECT_ID?: string;
     GOOGLE_VERTEX_LOCATION?: string;
     GOOGLE_VERTEX_API_KEY?: string;
+
+    /**
+     * Document conversion (Gotenberg 8 & optional Typst) environment variables
+     */
+    NEXT_PRIVATE_DOCUMENT_CONVERSION_URL?: string;
+    NEXT_PRIVATE_DOCUMENT_CONVERSION_USERNAME?: string;
+    NEXT_PRIVATE_DOCUMENT_CONVERSION_PASSWORD?: string;
+    NEXT_PRIVATE_DOCUMENT_CONVERSION_TIMEOUT_MS?: string;
+    NEXT_PRIVATE_DOCUMENT_CONVERSION_MAX_BYTES?: string;
+    NEXT_PRIVATE_DOCUMENT_CONVERSION_MAX_PAGES?: string;
+    NEXT_PRIVATE_DOCUMENT_CONVERSION_PDFA?: 'PDF/A-1b' | 'PDF/A-2b' | 'PDF/A-3b';
+    NEXT_PRIVATE_TYPST_ENABLED?: string;
+    NEXT_PRIVATE_TYPST_BIN?: string;
   }
 }

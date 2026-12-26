@@ -46,7 +46,8 @@ services:
       - --libreoffice-deny-private-ips
       - --libreoffice-auto-start
       - --libreoffice-start-timeout=120s
-      - --api-timeout=60s
+      - --libreoffice-max-queue-size=10
+      - --api-timeout=30s
       - --pdfengines-disable-routes
       - --webhook-disable
       - --log-level=warn

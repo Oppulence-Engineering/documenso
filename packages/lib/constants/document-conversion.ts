@@ -4,6 +4,10 @@ export const DOCUMENT_CONVERSION_MIME_TYPE_DOCX =
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
 const DEFAULT_DOCUMENT_CONVERSION_TIMEOUT_MS = 30_000;
+const DEFAULT_DOCUMENT_CONVERSION_MAX_BYTES = 25 * 1024 * 1024;
+const DEFAULT_DOCUMENT_CONVERSION_MAX_PAGES = 200;
+
+export type DocumentConversionPdfaFormat = 'PDF/A-1b' | 'PDF/A-2b' | 'PDF/A-3b';
 
 /**
  * Returns whether the document conversion feature is enabled.
@@ -68,6 +72,56 @@ export const DOCUMENT_CONVERSION_TIMEOUT_MS = (): number => {
   }
 
   return parsed;
+};
+
+export const DOCUMENT_CONVERSION_MAX_BYTES = (): number => {
+  const raw = env('NEXT_PRIVATE_DOCUMENT_CONVERSION_MAX_BYTES');
+
+  if (!raw) {
+    return DEFAULT_DOCUMENT_CONVERSION_MAX_BYTES;
+  }
+
+  const parsed = parseInt(raw, 10);
+
+  if (Number.isNaN(parsed) || parsed <= 0) {
+    return DEFAULT_DOCUMENT_CONVERSION_MAX_BYTES;
+  }
+
+  return parsed;
+};
+
+export const DOCUMENT_CONVERSION_MAX_PAGES = (): number => {
+  const raw = env('NEXT_PRIVATE_DOCUMENT_CONVERSION_MAX_PAGES');
+
+  if (!raw) {
+    return DEFAULT_DOCUMENT_CONVERSION_MAX_PAGES;
+  }
+
+  const parsed = parseInt(raw, 10);
+
+  if (Number.isNaN(parsed) || parsed <= 0) {
+    return DEFAULT_DOCUMENT_CONVERSION_MAX_PAGES;
+  }
+
+  return parsed;
+};
+
+export const DOCUMENT_CONVERSION_PDFA_FORMAT = (): DocumentConversionPdfaFormat | undefined => {
+  const raw = env('NEXT_PRIVATE_DOCUMENT_CONVERSION_PDFA')?.trim();
+
+  if (raw === 'PDF/A-1b' || raw === 'PDF/A-2b' || raw === 'PDF/A-3b') {
+    return raw;
+  }
+
+  return undefined;
+};
+
+export const IS_TYPST_CONVERSION_ENABLED = (): boolean => {
+  return env('NEXT_PRIVATE_TYPST_ENABLED') === 'true';
+};
+
+export const TYPST_BINARY_PATH = (): string => {
+  return env('NEXT_PRIVATE_TYPST_BIN')?.trim() || 'typst';
 };
 
 /**

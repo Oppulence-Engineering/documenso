@@ -1,4 +1,8 @@
 import { getCertificateStatus } from '@documenso/lib/server-only/cert/cert-status';
+import {
+  checkGotenbergHealth,
+  type GotenbergHealthStatus,
+} from '@documenso/lib/server-only/document-conversion/gotenberg';
 import { prisma } from '@documenso/prisma';
 
 type CheckStatus = 'ok' | 'warning' | 'error';
@@ -7,9 +11,11 @@ export const loader = async () => {
   const checks: {
     database: { status: CheckStatus };
     certificate: { status: CheckStatus };
+    conversion: GotenbergHealthStatus;
   } = {
     database: { status: 'ok' },
     certificate: { status: 'ok' },
+    conversion: { status: 'unconfigured' },
   };
 
   let overallStatus: CheckStatus = 'ok';
@@ -36,6 +42,13 @@ export const loader = async () => {
   } catch {
     checks.certificate = { status: 'error' };
     overallStatus = 'error';
+  }
+
+  // Gotenberg is optional/non-fatal: report its readiness accurately without failing liveness.
+  checks.conversion = await checkGotenbergHealth();
+
+  if (checks.conversion.status === 'degraded' && overallStatus === 'ok') {
+    overallStatus = 'warning';
   }
 
   return Response.json(

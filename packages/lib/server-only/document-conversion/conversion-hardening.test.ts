@@ -1,0 +1,196 @@
+import { PDFDocument } from '@cantoo/pdf-lib';
+import { AppError } from '@documenso/lib/errors/app-error';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { checkGotenbergHealth, convertDocxToPdfViaGotenberg, convertHtmlToPdfViaGotenberg } from './gotenberg';
+import {
+  assertConversionPayloadSize,
+  assertHtmlNoSsrfReferences,
+  assertValidConvertedPdf,
+  isBlockedConversionUrl,
+} from './guards';
+import { compileTypstToPdf } from './typst';
+
+const createPdfBufferWithPages = async (pageCount: number): Promise<Buffer> => {
+  const doc = await PDFDocument.create();
+
+  for (let i = 0; i < pageCount; i += 1) {
+    doc.addPage([612, 792]);
+  }
+
+  return Buffer.from(await doc.save());
+};
+
+const originalConversionUrl = process.env.NEXT_PRIVATE_DOCUMENT_CONVERSION_URL;
+
+afterEach(() => {
+  if (originalConversionUrl === undefined) {
+    delete process.env.NEXT_PRIVATE_DOCUMENT_CONVERSION_URL;
+  } else {
+    process.env.NEXT_PRIVATE_DOCUMENT_CONVERSION_URL = originalConversionUrl;
+  }
+});
+
+describe('Gotenberg 8 PDF conversion hardening & Typst adapter', () => {
+  it('blocks SSRF URLs targeting cloud metadata, RFC1918 private IPs, loopback, IPv6 private ranges, and file://', () => {
+    const blockedUrls = [
+      'http://169.254.169.254/latest/meta-data/iam/security-credentials/',
+      'http://10.0.0.1/internal',
+      'http://172.16.10.20:8080/secret',
+      'http://192.168.1.50/admin',
+      'http://127.0.0.1:5432/',
+      'http://localhost:3000/api/health',
+      'http://[::1]:3000/',
+      'http://[::ffff:169.254.169.254]/latest/meta-data/',
+      'file:///etc/passwd',
+      'http://2130706433/',
+    ];
+
+    for (const url of blockedUrls) {
+      expect(isBlockedConversionUrl(url), `expected blocked: ${url}`).toBe(true);
+    }
+
+    expect(isBlockedConversionUrl('https://cdn.example.com/logo.png')).toBe(false);
+    expect(isBlockedConversionUrl('./assets/logo.png')).toBe(false);
+  });
+
+  it('denies HTML-to-PDF conversion containing SSRF metadata or RFC1918 references with structured 422 error', async () => {
+    process.env.NEXT_PRIVATE_DOCUMENT_CONVERSION_URL = 'http://gotenberg.internal:3000';
+
+    let fetchCalled = false;
+
+    const runMetadataAttack = () =>
+      convertHtmlToPdfViaGotenberg({
+        html: '<html><body><img src="http://169.254.169.254/latest/meta-data/" /></body></html>',
+        fetchImpl: async () => {
+          fetchCalled = true;
+          return new Response(new Uint8Array());
+        },
+      });
+
+    await expect(runMetadataAttack()).rejects.toMatchObject({
+      code: 'CONVERSION_SSRF_BLOCKED',
+      statusCode: 422,
+    });
+    expect(fetchCalled).toBe(false);
+
+    expect(() =>
+      assertHtmlNoSsrfReferences('<html><style>@import "http://10.20.30.40/evil.css";</style></html>'),
+    ).toThrow(AppError);
+  });
+
+  it('rejects oversized payloads with structured 422 error and enforces post-render page count cap', async () => {
+    expect(() => assertConversionPayloadSize(1024, 512)).toThrowError(
+      expect.objectContaining({
+        code: 'CONVERSION_PAYLOAD_TOO_LARGE',
+        statusCode: 422,
+      }),
+    );
+
+    const fivePagePdf = await createPdfBufferWithPages(5);
+    await expect(assertValidConvertedPdf(fivePagePdf, 5)).resolves.toEqual({
+      pageCount: 5,
+    });
+
+    await expect(assertValidConvertedPdf(fivePagePdf, 3)).rejects.toMatchObject({
+      code: 'CONVERSION_PAGE_LIMIT_EXCEEDED',
+      statusCode: 422,
+    });
+  });
+
+  it('fails cleanly with HTTP 504 on conversion timeout and forwards PDF/A-2b option on success', async () => {
+    process.env.NEXT_PRIVATE_DOCUMENT_CONVERSION_URL = 'http://gotenberg.test:3000';
+
+    await expect(
+      convertDocxToPdfViaGotenberg({
+        buffer: Buffer.from('PK\x03\x04fake-docx'),
+        filename: 'contract.docx',
+        timeoutMs: 20,
+        fetchImpl: async (_input, init) => {
+          return new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              const abortErr = new Error('The operation was aborted');
+              abortErr.name = 'AbortError';
+              reject(abortErr);
+            });
+          });
+        },
+      }),
+    ).rejects.toMatchObject({
+      code: 'CONVERSION_TIMEOUT',
+      statusCode: 504,
+    });
+
+    const validPdf = await createPdfBufferWithPages(2);
+    let capturedPdfa: FormDataEntryValue | null = null;
+
+    const converted = await convertDocxToPdfViaGotenberg({
+      buffer: Buffer.from('PK\x03\x04valid-docx'),
+      filename: 'contract.docx',
+      pdfa: 'PDF/A-2b',
+      fetchImpl: async (_input, init) => {
+        if (init?.body instanceof FormData) {
+          capturedPdfa = init.body.get('pdfa');
+        }
+        return new Response(validPdf, {
+          status: 200,
+        });
+      },
+    });
+
+    expect(capturedPdfa).toBe('PDF/A-2b');
+    expect(converted.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+  });
+
+  it('reports Gotenberg health status accurately for unconfigured, healthy, and degraded states', async () => {
+    const unconfigured = await checkGotenbergHealth({
+      baseUrl: undefined,
+    });
+    expect(unconfigured).toEqual({
+      status: 'unconfigured',
+    });
+
+    const healthy = await checkGotenbergHealth({
+      baseUrl: 'http://gotenberg.test:3000',
+      fetchImpl: async () => new Response('{"status":"up"}', { status: 200 }),
+    });
+    expect(healthy.status).toBe('ok');
+
+    const degraded = await checkGotenbergHealth({
+      baseUrl: 'http://gotenberg.test:3000',
+      fetchImpl: async () => new Response('down', { status: 503 }),
+    });
+    expect(degraded.status).toBe('degraded');
+    expect(degraded.detail).toBe('HTTP 503');
+  });
+
+  it('gates Typst compiler adapter behind feature flag and blocks path traversal', async () => {
+    await expect(
+      compileTypstToPdf({
+        source: '= Hello',
+        enabledOverride: false,
+      }),
+    ).rejects.toMatchObject({
+      code: 'TYPST_NOT_ENABLED',
+      statusCode: 403,
+    });
+
+    await expect(
+      compileTypstToPdf({
+        source: '#read("/etc/passwd")',
+        enabledOverride: true,
+      }),
+    ).rejects.toMatchObject({
+      code: 'CONVERSION_SSRF_BLOCKED',
+      statusCode: 422,
+    });
+
+    const samplePdf = await createPdfBufferWithPages(1);
+    const compiled = await compileTypstToPdf({
+      source: '= Contract Agreement',
+      enabledOverride: true,
+      executor: async () => samplePdf,
+    });
+    expect(compiled.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+  });
+});
