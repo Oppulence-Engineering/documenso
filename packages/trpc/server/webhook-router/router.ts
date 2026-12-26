@@ -14,9 +14,12 @@ import { deleteExternal2FAEndpointRoute } from './delete-external-2fa-endpoint';
 import {
   findInstanceWebhookDlqRoute,
   findOrganisationWebhookDlqRoute,
+  findTeamWebhookDlqRoute,
   replayInstanceWebhookDlqRoute,
   replayOrganisationWebhookDlqRoute,
+  replayTeamWebhookDlqRoute,
 } from './dlq-webhooks';
+import { dryRunFieldValidateRoute } from './dry-run-field-validate';
 import { findWebhookCallsRoute } from './find-webhook-calls';
 import { getExternal2FAEndpointRoute } from './get-external-2fa-endpoint';
 import {
@@ -62,6 +65,15 @@ export const webhookRouter = router({
   calls: {
     find: findWebhookCallsRoute,
     resend: resendWebhookCallRoute,
+  },
+
+  dlq: {
+    find: findTeamWebhookDlqRoute,
+    replay: replayTeamWebhookDlqRoute,
+  },
+
+  fieldValidate: {
+    dryRun: dryRunFieldValidateRoute,
   },
 
   external2FAEndpoint: {

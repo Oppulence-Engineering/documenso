@@ -4,18 +4,24 @@ import { jobs } from '@documenso/lib/jobs/client';
 import { ZWebhookPayloadSchema } from '@documenso/lib/types/webhook-payload';
 import { isWebhookV2ReplayableEventType } from '@documenso/lib/types/webhook-v2';
 import { buildOrganisationWhereQuery } from '@documenso/lib/utils/organisations';
+import { buildTeamWhereQuery } from '@documenso/lib/utils/teams';
 import { prisma } from '@documenso/prisma';
 import type { Prisma } from '@prisma/client';
 import { OrganisationMemberRole, WebhookCallStatus } from '@prisma/client';
 
 import { adminProcedure, authenticatedProcedure } from '../trpc';
 import {
+  findTeamWebhookDlqMeta,
+  replayTeamWebhookDlqMeta,
   ZFindInstanceWebhookDlqRequestSchema,
   ZFindInstanceWebhookDlqResponseSchema,
   ZFindOrganisationWebhookDlqRequestSchema,
   ZFindOrganisationWebhookDlqResponseSchema,
+  ZFindTeamWebhookDlqRequestSchema,
+  ZFindTeamWebhookDlqResponseSchema,
   ZReplayInstanceWebhookDlqRequestSchema,
   ZReplayOrganisationWebhookDlqRequestSchema,
+  ZReplayTeamWebhookDlqRequestSchema,
   ZReplayWebhookDlqResponseSchema,
 } from './dlq-webhooks.types';
 
@@ -328,5 +334,74 @@ export const replayInstanceWebhookDlqRoute = adminProcedure
 
     return await replayWebhookDlqCall({
       id: webhookCallId,
+    });
+  });
+
+export const findTeamWebhookDlqRoute = authenticatedProcedure
+  .meta(findTeamWebhookDlqMeta)
+  .input(ZFindTeamWebhookDlqRequestSchema)
+  .output(ZFindTeamWebhookDlqResponseSchema)
+  .query(async ({ input, ctx }) => {
+    const { webhookId, page, perPage } = input;
+
+    const team = await prisma.team.findFirst({
+      where: buildTeamWhereQuery({
+        teamId: ctx.teamId,
+        userId: ctx.user.id,
+      }),
+      select: {
+        id: true,
+      },
+    });
+
+    if (!team) {
+      throw new AppError(AppErrorCode.UNAUTHORIZED, {
+        message: 'You do not have access to this team',
+        statusCode: 403,
+      });
+    }
+
+    return await findWebhookDlqPage({
+      where: {
+        status: WebhookCallStatus.DEAD_LETTER,
+        ...(webhookId ? { webhookId } : {}),
+        webhook: {
+          teamId: team.id,
+        },
+      },
+      page,
+      perPage,
+    });
+  });
+
+export const replayTeamWebhookDlqRoute = authenticatedProcedure
+  .meta(replayTeamWebhookDlqMeta)
+  .input(ZReplayTeamWebhookDlqRequestSchema)
+  .output(ZReplayWebhookDlqResponseSchema)
+  .mutation(async ({ input, ctx }) => {
+    const { webhookCallId } = input;
+
+    const team = await prisma.team.findFirst({
+      where: buildTeamWhereQuery({
+        teamId: ctx.teamId,
+        userId: ctx.user.id,
+      }),
+      select: {
+        id: true,
+      },
+    });
+
+    if (!team) {
+      throw new AppError(AppErrorCode.UNAUTHORIZED, {
+        message: 'You do not have access to this team',
+        statusCode: 403,
+      });
+    }
+
+    return await replayWebhookDlqCall({
+      id: webhookCallId,
+      webhook: {
+        teamId: team.id,
+      },
     });
   });

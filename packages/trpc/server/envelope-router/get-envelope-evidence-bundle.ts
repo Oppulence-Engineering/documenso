@@ -120,7 +120,7 @@ export const getEnvelopeEvidenceBundleRoute = authenticatedProcedure
         legalHoldReason: envelope.legalHoldReason,
       },
       documents,
-      sealProof: (envelope.sealProof?.proofJson as Record<string, unknown> | null) ?? null,
+      sealProof: (envelope.sealProof?.proof as Record<string, unknown> | null) ?? null,
       auditChainVerification,
       auditLogs,
       batesPrefix,
