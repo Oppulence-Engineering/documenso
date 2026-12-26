@@ -9,6 +9,7 @@ import { bulkMoveEnvelopesRoute } from './bulk-move-envelopes';
 import { cancelEnvelopeRoute } from './cancel-envelope';
 import { createEnvelopeRoute } from './create-envelope';
 import { createEnvelopeItemsRoute } from './create-envelope-items';
+import { createEnvelopeRelationRoute } from './create-envelope-relation';
 import { deleteEnvelopeRoute } from './delete-envelope';
 import { deleteEnvelopeItemRoute } from './delete-envelope-item';
 import { distributeEnvelopeRoute } from './distribute-envelope';
@@ -34,6 +35,7 @@ import { getEnvelopeRoute } from './get-envelope';
 import { getEnvelopeChangesRoute } from './get-envelope-changes';
 import { getEnvelopeItemsRoute } from './get-envelope-items';
 import { getEnvelopeItemsByTokenRoute } from './get-envelope-items-by-token';
+import { getEnvelopeRelationsRoute } from './get-envelope-relations';
 import { getEnvelopeSealProofRoute } from './get-envelope-seal-proof';
 import { getEnvelopeStructuredValuesRoute } from './get-envelope-structured-values';
 import { getEnvelopesByIdsRoute } from './get-envelopes-by-ids';
@@ -111,6 +113,10 @@ export const envelopeRouter = router({
   changes: getEnvelopeChangesRoute,
   structuredValues: {
     get: getEnvelopeStructuredValuesRoute,
+  },
+  relation: {
+    create: createEnvelopeRelationRoute,
+    find: getEnvelopeRelationsRoute,
   },
   bulk: {
     move: bulkMoveEnvelopesRoute,

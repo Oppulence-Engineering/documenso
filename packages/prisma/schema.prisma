@@ -547,6 +547,8 @@ model Envelope {
   documentMeta   DocumentMeta @relation(fields: [documentMetaId], references: [id])
 
   envelopeAttachments EnvelopeAttachment[]
+  outgoingRelations   EnvelopeRelation[]   @relation("EnvelopeRelationSource")
+  incomingRelations   EnvelopeRelation[]   @relation("EnvelopeRelationTarget")
 
   @@index([type])
   @@index([status])
@@ -556,6 +558,33 @@ model Envelope {
   @@index([folderId])
   @@index([createdAt])
   @@index([updatedAt, id])
+}
+
+enum EnvelopeRelationType {
+  AMENDS
+  SUPERSEDES
+  EXHIBIT_OF
+  PARENT_OF
+  RELATED
+}
+
+model EnvelopeRelation {
+  id               String               @id @default(cuid())
+  organisationId   String
+  teamId           Int
+  sourceEnvelopeId String
+  targetEnvelopeId String
+  relationType     EnvelopeRelationType
+  effectiveAt      DateTime?
+  createdAt        DateTime             @default(now())
+
+  sourceEnvelope Envelope @relation("EnvelopeRelationSource", fields: [sourceEnvelopeId], references: [id], onDelete: Cascade)
+  targetEnvelope Envelope @relation("EnvelopeRelationTarget", fields: [targetEnvelopeId], references: [id], onDelete: Cascade)
+
+  @@unique([sourceEnvelopeId, targetEnvelopeId, relationType])
+  @@index([sourceEnvelopeId, relationType])
+  @@index([targetEnvelopeId, relationType])
+  @@index([organisationId, teamId])
 }
 
 model EnvelopeItem {
