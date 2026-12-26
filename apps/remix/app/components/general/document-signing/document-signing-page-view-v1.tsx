@@ -11,6 +11,7 @@ import {
   ZTextFieldMeta,
 } from '@documenso/lib/types/field-meta';
 import type { CompletedField } from '@documenso/lib/types/fields';
+import { sortFieldsInReadingOrder } from '@documenso/lib/utils/accessible-field-order';
 import {
   fieldsContainUnsignedRequiredField,
   isFieldUnsignedAndRequired,
@@ -49,6 +50,7 @@ import { DocumentSigningSignatureField } from '~/components/general/document-sig
 import { DocumentSigningTextField } from '~/components/general/document-signing/document-signing-text-field';
 import PDFViewerLazy from '~/components/general/pdf-viewer/pdf-viewer-lazy';
 
+import { AccessibleFieldSummaryV1 } from './accessible-field-summary';
 import { useRequiredDocumentSigningAuthContext } from './document-signing-auth-provider';
 import { DocumentSigningCompleteDialog } from './document-signing-complete-dialog';
 import { DocumentSigningRecipientProvider } from './document-signing-recipient-provider';
@@ -247,6 +249,7 @@ export const DocumentSigningPageViewV1 = ({
           </div>
 
           <div className="flex items-center gap-x-4">
+            <AccessibleFieldSummaryV1 fields={fields} remainingRequiredCount={pendingFields.length} />
             <DocumentSigningAttachmentsPopover envelopeId={document.envelopeId} token={recipient.token} />
             <DocumentSigningRejectDialog documentId={document.id} token={recipient.token} />
           </div>
@@ -379,67 +382,69 @@ export const DocumentSigningPageViewV1 = ({
         )}
 
         <ElementVisible target={PDF_VIEWER_PAGE_SELECTOR}>
-          {fields
-            .filter((field) => recipient.role !== RecipientRole.ASSISTANT || field.recipientId === selectedSigner?.id)
-            .map((field) =>
-              match(field.type)
-                .with(FieldType.SIGNATURE, () => (
-                  <DocumentSigningSignatureField
-                    key={field.id}
-                    field={field}
-                    typedSignatureEnabled={documentMeta?.typedSignatureEnabled}
-                    uploadSignatureEnabled={documentMeta?.uploadSignatureEnabled}
-                    drawSignatureEnabled={documentMeta?.drawSignatureEnabled}
-                  />
-                ))
-                .with(FieldType.INITIALS, () => <DocumentSigningInitialsField key={field.id} field={field} />)
-                .with(FieldType.NAME, () => <DocumentSigningNameField key={field.id} field={field} />)
-                .with(FieldType.DATE, () => (
-                  <DocumentSigningDateField
-                    key={field.id}
-                    field={field}
-                    dateFormat={documentMeta?.dateFormat ?? DEFAULT_DOCUMENT_DATE_FORMAT}
-                    timezone={documentMeta?.timezone ?? DEFAULT_DOCUMENT_TIME_ZONE}
-                  />
-                ))
-                .with(FieldType.EMAIL, () => <DocumentSigningEmailField key={field.id} field={field} />)
-                .with(FieldType.TEXT, () => {
-                  const fieldWithMeta: FieldWithSignatureAndFieldMeta = {
-                    ...field,
-                    fieldMeta: field.fieldMeta ? ZTextFieldMeta.parse(field.fieldMeta) : null,
-                  };
-                  return <DocumentSigningTextField key={field.id} field={fieldWithMeta} />;
-                })
-                .with(FieldType.NUMBER, () => {
-                  const fieldWithMeta: FieldWithSignatureAndFieldMeta = {
-                    ...field,
-                    fieldMeta: field.fieldMeta ? ZNumberFieldMeta.parse(field.fieldMeta) : null,
-                  };
-                  return <DocumentSigningNumberField key={field.id} field={fieldWithMeta} />;
-                })
-                .with(FieldType.RADIO, () => {
-                  const fieldWithMeta: FieldWithSignatureAndFieldMeta = {
-                    ...field,
-                    fieldMeta: field.fieldMeta ? ZRadioFieldMeta.parse(field.fieldMeta) : null,
-                  };
-                  return <DocumentSigningRadioField key={field.id} field={fieldWithMeta} />;
-                })
-                .with(FieldType.CHECKBOX, () => {
-                  const fieldWithMeta: FieldWithSignatureAndFieldMeta = {
-                    ...field,
-                    fieldMeta: field.fieldMeta ? ZCheckboxFieldMeta.parse(field.fieldMeta) : null,
-                  };
-                  return <DocumentSigningCheckboxField key={field.id} field={fieldWithMeta} />;
-                })
-                .with(FieldType.DROPDOWN, () => {
-                  const fieldWithMeta: FieldWithSignatureAndFieldMeta = {
-                    ...field,
-                    fieldMeta: field.fieldMeta ? ZDropdownFieldMeta.parse(field.fieldMeta) : null,
-                  };
-                  return <DocumentSigningDropdownField key={field.id} field={fieldWithMeta} />;
-                })
-                .otherwise(() => null),
-            )}
+          {sortFieldsInReadingOrder(
+            fields.filter(
+              (field) => recipient.role !== RecipientRole.ASSISTANT || field.recipientId === selectedSigner?.id,
+            ),
+          ).map((field) =>
+            match(field.type)
+              .with(FieldType.SIGNATURE, () => (
+                <DocumentSigningSignatureField
+                  key={field.id}
+                  field={field}
+                  typedSignatureEnabled={documentMeta?.typedSignatureEnabled}
+                  uploadSignatureEnabled={documentMeta?.uploadSignatureEnabled}
+                  drawSignatureEnabled={documentMeta?.drawSignatureEnabled}
+                />
+              ))
+              .with(FieldType.INITIALS, () => <DocumentSigningInitialsField key={field.id} field={field} />)
+              .with(FieldType.NAME, () => <DocumentSigningNameField key={field.id} field={field} />)
+              .with(FieldType.DATE, () => (
+                <DocumentSigningDateField
+                  key={field.id}
+                  field={field}
+                  dateFormat={documentMeta?.dateFormat ?? DEFAULT_DOCUMENT_DATE_FORMAT}
+                  timezone={documentMeta?.timezone ?? DEFAULT_DOCUMENT_TIME_ZONE}
+                />
+              ))
+              .with(FieldType.EMAIL, () => <DocumentSigningEmailField key={field.id} field={field} />)
+              .with(FieldType.TEXT, () => {
+                const fieldWithMeta: FieldWithSignatureAndFieldMeta = {
+                  ...field,
+                  fieldMeta: field.fieldMeta ? ZTextFieldMeta.parse(field.fieldMeta) : null,
+                };
+                return <DocumentSigningTextField key={field.id} field={fieldWithMeta} />;
+              })
+              .with(FieldType.NUMBER, () => {
+                const fieldWithMeta: FieldWithSignatureAndFieldMeta = {
+                  ...field,
+                  fieldMeta: field.fieldMeta ? ZNumberFieldMeta.parse(field.fieldMeta) : null,
+                };
+                return <DocumentSigningNumberField key={field.id} field={fieldWithMeta} />;
+              })
+              .with(FieldType.RADIO, () => {
+                const fieldWithMeta: FieldWithSignatureAndFieldMeta = {
+                  ...field,
+                  fieldMeta: field.fieldMeta ? ZRadioFieldMeta.parse(field.fieldMeta) : null,
+                };
+                return <DocumentSigningRadioField key={field.id} field={fieldWithMeta} />;
+              })
+              .with(FieldType.CHECKBOX, () => {
+                const fieldWithMeta: FieldWithSignatureAndFieldMeta = {
+                  ...field,
+                  fieldMeta: field.fieldMeta ? ZCheckboxFieldMeta.parse(field.fieldMeta) : null,
+                };
+                return <DocumentSigningCheckboxField key={field.id} field={fieldWithMeta} />;
+              })
+              .with(FieldType.DROPDOWN, () => {
+                const fieldWithMeta: FieldWithSignatureAndFieldMeta = {
+                  ...field,
+                  fieldMeta: field.fieldMeta ? ZDropdownFieldMeta.parse(field.fieldMeta) : null,
+                };
+                return <DocumentSigningDropdownField key={field.id} field={fieldWithMeta} />;
+              })
+              .otherwise(() => null),
+          )}
         </ElementVisible>
       </div>
     </DocumentSigningRecipientProvider>

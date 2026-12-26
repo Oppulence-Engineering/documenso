@@ -1,5 +1,6 @@
 import type { TRecipientActionAuth } from '@documenso/lib/types/document-auth';
 import { ZFieldMetaSchema } from '@documenso/lib/types/field-meta';
+import { formatFieldTypeName, isFieldMetaRequired } from '@documenso/lib/utils/accessible-field-order';
 import type { FieldWithSignature } from '@documenso/prisma/types/field-with-signature';
 import { FieldRootContainer } from '@documenso/ui/components/field/field';
 import { getRecipientColorStyles } from '@documenso/ui/lib/recipient-colors';
@@ -56,6 +57,10 @@ export const DocumentSigningFieldContainer = ({
 
   const parsedFieldMeta = field.fieldMeta ? ZFieldMetaSchema.parse(field.fieldMeta) : undefined;
   const readOnlyField = parsedFieldMeta?.readOnly || false;
+  const fieldTypeLabel = type ?? formatFieldTypeName(field.type);
+  const fieldRequiredLabel = isFieldMetaRequired(parsedFieldMeta) ? 'Required' : 'Optional';
+  const fieldInsertAriaLabel = `${fieldTypeLabel} field on page ${field.page} (${fieldRequiredLabel})`;
+  const fieldRemoveAriaLabel = `Remove ${fieldTypeLabel} field on page ${field.page}`;
 
   const handleInsertField = async () => {
     if (field.inserted || !onSign) {
@@ -120,8 +125,10 @@ export const DocumentSigningFieldContainer = ({
     <FieldRootContainer color={getRecipientColorStyles(field.fieldMeta?.readOnly ? 'readOnly' : 0)} field={field}>
       {!field.inserted && !loading && !readOnlyField && (
         <button
-          type="submit"
-          className="absolute inset-0 z-10 h-full w-full rounded-[2px]"
+          type="button"
+          data-accessible-field-id={field.id}
+          aria-label={fieldInsertAriaLabel}
+          className="absolute inset-0 z-10 h-full w-full rounded-[2px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
           onClick={async () => handleInsertField()}
         />
       )}
@@ -142,7 +149,13 @@ export const DocumentSigningFieldContainer = ({
       {type !== 'Checkbox' && field.inserted && !loading && !readOnlyField && (
         <Tooltip delayDuration={0}>
           <TooltipTrigger asChild>
-            <button className="absolute inset-0 z-10" onClick={onRemoveSignedFieldClick}></button>
+            <button
+              type="button"
+              data-accessible-field-id={field.id}
+              aria-label={fieldRemoveAriaLabel}
+              className="absolute inset-0 z-10 rounded-[2px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+              onClick={onRemoveSignedFieldClick}
+            />
           </TooltipTrigger>
 
           <TooltipContent className="border-0 bg-orange-300 fill-orange-300 text-orange-900" sideOffset={2}>

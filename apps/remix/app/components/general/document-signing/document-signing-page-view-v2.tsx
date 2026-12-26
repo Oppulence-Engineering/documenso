@@ -38,6 +38,7 @@ import { DocumentSigningAttachmentsPopover } from '../document-signing/document-
 import { EnvelopeRendererFileSelector } from '../envelope-editor/envelope-file-selector';
 import EnvelopeSignerForm from '../envelope-signing/envelope-signer-form';
 import { EnvelopeSignerHeader } from '../envelope-signing/envelope-signer-header';
+import { AccessibleFieldSummaryV2 } from './accessible-field-summary';
 import { DocumentSigningMobileWidget } from './document-signing-mobile-widget';
 import { DocumentSigningRejectDialog } from './document-signing-reject-dialog';
 import { useRequiredEnvelopeSigningContext } from './envelope-signing-provider';
@@ -91,7 +92,7 @@ export const DocumentSigningPageViewV2 = () => {
       <EnvelopeSignerHeader />
 
       {/* Main Content Area */}
-      <div className="flex h-[calc(100vh-4rem)] w-full">
+      <main className="flex h-[calc(100vh-4rem)] w-full">
         {/* Left Section - Step Navigation */}
         <div
           className={cn(
@@ -247,6 +248,10 @@ export const DocumentSigningPageViewV2 = () => {
               <EnvelopeRendererFileSelector fields={remainingFields} className="px-2 pt-4 pb-0 sm:px-4 sm:pb-1.5" />
             )}
 
+            <div className="px-4 pt-3 pb-1">
+              <AccessibleFieldSummaryV2 />
+            </div>
+
             {/* Document View */}
             <div className="embed--DocumentViewer flex flex-col items-center justify-center p-2 sm:mt-4 sm:p-4">
               {currentEnvelopeItem ? (
@@ -276,7 +281,7 @@ export const DocumentSigningPageViewV2 = () => {
             </div>
           </div>
         </div>
-      </div>
+      </main>
     </div>
   );
 };
