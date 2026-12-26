@@ -15,6 +15,7 @@ import { OrganisationMemberRole, OrganisationType, TeamMemberRole } from '@prism
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { isRouteErrorResponse, Outlet, redirect, useLoaderData } from 'react-router';
 
+import { AppFooter } from '~/components/general/app-footer';
 import { TeamProvider } from '~/providers/team';
 import { injectCss } from '~/utils/css-vars';
 import { getEmbedAuthoringErrorPath } from '~/utils/embed-authoring-error';
@@ -148,7 +149,10 @@ export default function AuthoringLayout() {
             maximumEnvelopeContentImageCount={organisationClaim.envelopeContentImageCount}
           >
             {hasFinishedInit ? (
-              <Outlet />
+              <>
+                <Outlet />
+                <AppFooter />
+              </>
             ) : (
               <div className="flex min-h-screen items-center justify-center">
                 <Spinner />

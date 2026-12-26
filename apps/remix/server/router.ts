@@ -1,6 +1,7 @@
 import { tsRestHonoApp } from '@documenso/api/hono';
 import { auth } from '@documenso/auth/server';
 import { rejectEmbedSessionMiddleware } from '@documenso/auth/server/lib/session/embed-session-restrictions';
+import { getAgplSourceLinkHeader } from '@documenso/lib/constants/app';
 import { jobsClient } from '@documenso/lib/jobs/client';
 import { migrateBrandingLogoDimensions } from '@documenso/lib/server-only/branding/migrate-branding-logo-dimensions';
 import { createRateLimitMiddleware } from '@documenso/lib/server-only/rate-limit/rate-limit-middleware';
@@ -113,12 +114,29 @@ app.use('/api/ai/*', csrfMiddleware);
 // embedded signing still falls through to its presign token.
 app.use('/api/ai/*', rejectEmbedSessionMiddleware);
 
+// Emit AGPL-3.0 Section 13 source link header on API v2 responses.
+const agplSourceLinkHeaderMiddleware = async (
+  c: Parameters<Parameters<typeof app.use>[1]>[0],
+  next: () => Promise<void>,
+) => {
+  await next();
+
+  const sourceLink = getAgplSourceLinkHeader();
+  const existing = c.res.headers.get('Link');
+
+  if (!existing || !existing.includes('rel="source"')) {
+    c.res.headers.append('Link', sourceLink);
+  }
+};
+
 // Apply cors and rate limits to API routes.
 app.use(`/api/v1/*`, cors());
 app.use('/api/v1/*', apiV1RateLimitMiddleware);
 app.use(`/api/v2/*`, cors());
+app.use('/api/v2/*', agplSourceLinkHeaderMiddleware);
 app.use('/api/v2/*', apiV2RateLimitMiddleware);
 app.use(`/api/v2-beta/*`, cors());
+app.use('/api/v2-beta/*', agplSourceLinkHeaderMiddleware);
 app.use('/api/v2-beta/*', apiV2RateLimitMiddleware);
 
 // Auth server.

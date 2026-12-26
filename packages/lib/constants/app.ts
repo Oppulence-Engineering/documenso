@@ -159,4 +159,25 @@ export const CSC_INSTANCE_SIGNATURE_LEVEL = (): TSignatureLevel => {
 
 export const DOCUMENSO_CLOUD_ENTERPRISE_CTA_URL = 'https://oppulence.com';
 
+export const AGPL_SOURCE_REPO_URL = 'https://github.com/Oppulence-Engineering/documenso';
+
+export const getAppCommitSha = (): string => {
+  const raw = (env('APP_COMMIT_SHA') || env('NEXT_PUBLIC_APP_COMMIT_SHA') || 'main').trim();
+
+  // Only allow safe git ref characters so a malformed env value cannot corrupt the Link header or URL.
+  if (!/^[a-zA-Z0-9._/-]+$/.test(raw)) {
+    return 'main';
+  }
+
+  return raw;
+};
+
+export const getAgplSourceUrl = (commitSha = getAppCommitSha()): string => {
+  return `${AGPL_SOURCE_REPO_URL}/tree/${commitSha}`;
+};
+
+export const getAgplSourceLinkHeader = (commitSha = getAppCommitSha()): string => {
+  return `<${getAgplSourceUrl(commitSha)}>; rel="source"`;
+};
+
 export const MAX_POSTGRES_INT = 2147483647;

@@ -1,6 +1,7 @@
 import backgroundPattern from '@documenso/assets/images/background-pattern.png';
 import { Outlet } from 'react-router';
 
+import { AppFooter } from '~/components/general/app-footer';
 import { PublicLegalLinks } from '~/components/general/public-legal-links';
 
 export default function Layout() {
@@ -27,6 +28,8 @@ export default function Layout() {
       <footer className="z-10 mt-8 w-full">
         <PublicLegalLinks />
       </footer>
+
+      <AppFooter />
     </main>
   );
 }

@@ -44,6 +44,9 @@ WORKDIR /app
 # Disable husky from installing hooks
 ENV HUSKY=0
 ENV DOCKER_OUTPUT=1
+
+ARG APP_COMMIT_SHA="main"
+ENV APP_COMMIT_SHA="$APP_COMMIT_SHA"
 ENV NEXT_TELEMETRY_DISABLED=1
 
 # Encryption keys
@@ -58,6 +61,9 @@ ENV NEXT_PRIVATE_ENCRYPTION_SECONDARY_KEY="$NEXT_PRIVATE_ENCRYPTION_SECONDARY_KE
 # required at runtime for SSR so window.__ENV__ exposes it to the client.
 ARG NEXT_PUBLIC_BASE_PATH=""
 ENV NEXT_PUBLIC_BASE_PATH="$NEXT_PUBLIC_BASE_PATH"
+
+ARG APP_COMMIT_SHA="main"
+ENV APP_COMMIT_SHA="$APP_COMMIT_SHA"
 
 # Telemetry credentials (optional, baked into image at build time)
 ARG NEXT_PRIVATE_TELEMETRY_KEY=""
@@ -99,6 +105,9 @@ FROM base AS runner
 
 ENV HUSKY=0
 ENV DOCKER_OUTPUT=1
+
+ARG APP_COMMIT_SHA="main"
+ENV APP_COMMIT_SHA="$APP_COMMIT_SHA"
 
 # Telemetry credentials (baked into image at build time, can be disabled at runtime)
 ARG NEXT_PRIVATE_TELEMETRY_KEY=""

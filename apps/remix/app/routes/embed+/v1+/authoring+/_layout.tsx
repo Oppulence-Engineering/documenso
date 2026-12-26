@@ -11,6 +11,7 @@ import { Spinner } from '@documenso/ui/primitives/spinner';
 import { useLayoutEffect, useState } from 'react';
 import { Outlet, redirect, useLoaderData } from 'react-router';
 
+import { AppFooter } from '~/components/general/app-footer';
 import { injectCss } from '~/utils/css-vars';
 import { getEmbedAuthoringErrorPath } from '~/utils/embed-authoring-error';
 
@@ -130,6 +131,7 @@ export default function AuthoringLayout() {
   return (
     <TrpcProvider headers={{ authorization: `Bearer ${token}` }}>
       <Outlet />
+      <AppFooter />
     </TrpcProvider>
   );
 }

@@ -10,6 +10,7 @@ import { EmbedDocumentWaitingForTurn } from '~/components/embed/embed-document-w
 import { EmbedPaywall } from '~/components/embed/embed-paywall';
 import { EmbedRecipientExpired } from '~/components/embed/embed-recipient-expired';
 import { EmbedSenderDisabled } from '~/components/embed/embed-sender-disabled';
+import { AppFooter } from '~/components/general/app-footer';
 
 // Note: CSP (`frame-ancestors *`), `Referrer-Policy`, and
 // `X-Content-Type-Options` are now emitted globally by
@@ -21,7 +22,12 @@ import { EmbedSenderDisabled } from '~/components/embed/embed-sender-disabled';
 // no-op and have been dropped along with the rest of `headers()`.
 
 export default function Layout() {
-  return <Outlet />;
+  return (
+    <>
+      <Outlet />
+      <AppFooter />
+    </>
+  );
 }
 
 export function ErrorBoundary() {
