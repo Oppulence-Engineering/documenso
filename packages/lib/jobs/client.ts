@@ -27,6 +27,7 @@ import { BULK_SEND_TEMPLATE_JOB_DEFINITION } from './definitions/internal/bulk-s
 import { CHECK_SIGNING_CERT_EXPIRY_JOB_DEFINITION } from './definitions/internal/check-signing-cert-expiry';
 import { CLEANUP_AUTH_HANDOFFS_JOB_DEFINITION } from './definitions/internal/cleanup-auth-handoffs';
 import { CLEANUP_RATE_LIMITS_JOB_DEFINITION } from './definitions/internal/cleanup-rate-limits';
+import { ENFORCE_RETENTION_POLICY_JOB_DEFINITION } from './definitions/internal/enforce-retention-policy';
 import { EXECUTE_WEBHOOK_JOB_DEFINITION } from './definitions/internal/execute-webhook';
 import { EXPIRE_RECIPIENTS_SWEEP_JOB_DEFINITION } from './definitions/internal/expire-recipients-sweep';
 import { PROCESS_BULK_ENVELOPE_BATCH_JOB_DEFINITION } from './definitions/internal/process-bulk-envelope-batch';
@@ -77,6 +78,7 @@ export const jobsClient = new JobClient([
   ARCHIVE_SEALED_ENVELOPE_JOB_DEFINITION,
   CHECK_SIGNING_CERT_EXPIRY_JOB_DEFINITION,
   PROCESS_BULK_ENVELOPE_BATCH_JOB_DEFINITION,
+  ENFORCE_RETENTION_POLICY_JOB_DEFINITION,
 ] as const);
 
 export const jobs = jobsClient;

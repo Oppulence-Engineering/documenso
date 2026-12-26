@@ -24,6 +24,7 @@ import { getOrganisationSessionRoute } from './get-organisation-session';
 import { getOrganisationsRoute } from './get-organisations';
 import { leaveOrganisationRoute } from './leave-organisation';
 import { revokeOrganisationEncryptionKeyRoute, setOrganisationEncryptionKeyRoute } from './manage-encryption-key';
+import { upsertOrganisationRetentionPolicyRoute } from './manage-retention-policy';
 import { resendOrganisationMemberInviteRoute } from './resend-organisation-member-invite';
 import { updateOrganisationRoute } from './update-organisation';
 import { updateOrganisationBrandingLogoRoute } from './update-organisation-branding-logo';
@@ -74,6 +75,9 @@ export const organisationRouter = router({
   encryptionKey: {
     set: setOrganisationEncryptionKeyRoute,
     revoke: revokeOrganisationEncryptionKeyRoute,
+  },
+  retentionPolicy: {
+    upsert: upsertOrganisationRetentionPolicyRoute,
   },
   internal: {
     getOrganisationSession: getOrganisationSessionRoute,

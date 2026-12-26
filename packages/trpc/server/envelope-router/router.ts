@@ -50,6 +50,7 @@ import { setEnvelopeContentsRoute } from './set-envelope-contents';
 import { setEnvelopeFieldsRoute } from './set-envelope-fields';
 import { setEnvelopeLegalHoldRoute } from './set-envelope-legal-hold';
 import { setEnvelopeRecipientsRoute } from './set-envelope-recipients';
+import { getEnvelopeShredCertificateRoute, shredEnvelopeRoute } from './shred-envelope';
 import { signEnvelopeFieldRoute } from './sign-envelope-field';
 import { signingStatusEnvelopeRoute } from './signing-status-envelope';
 import { submitEnvelopeRevisionCommentsRoute } from './submit-envelope-revision-comments';
@@ -133,6 +134,10 @@ export const envelopeRouter = router({
   },
   legalHold: {
     set: setEnvelopeLegalHoldRoute,
+  },
+  shred: {
+    execute: shredEnvelopeRoute,
+    getCertificate: getEnvelopeShredCertificateRoute,
   },
   bulk: {
     move: bulkMoveEnvelopesRoute,

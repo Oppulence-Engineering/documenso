@@ -569,6 +569,7 @@ model Envelope {
   signerAttachments   EnvelopeSignerAttachment[]
   revisionComments    EnvelopeRevisionComment[]
   dek                 EnvelopeDek?
+  shredCertificate    ShredCertificate?
   outgoingRelations   EnvelopeRelation[]   @relation("EnvelopeRelationSource")
   incomingRelations   EnvelopeRelation[]   @relation("EnvelopeRelationTarget")
 
@@ -619,6 +620,36 @@ model EnvelopeDek {
   envelope Envelope @relation(fields: [envelopeId], references: [id], onDelete: Cascade)
 
   @@index([organisationId])
+}
+
+model RetentionPolicy {
+  id             String   @id @default(cuid())
+  organisationId String   @unique
+  retentionDays  Int
+  enabled        Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @default(now()) @updatedAt
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+}
+
+model ShredCertificate {
+  id                     String   @id @default(cuid())
+  organisationId         String
+  teamId                 Int
+  envelopeId             String   @unique
+  envelopeSecondaryId    String
+  shreddedAt             DateTime @default(now())
+  deletedObjectKeysCount Int      @default(0)
+  dekDestroyed           Boolean  @default(false)
+  recipientCount         Int      @default(0)
+  certificateSha256      String
+  executedBy             String
+  createdAt              DateTime @default(now())
+
+  envelope Envelope @relation(fields: [envelopeId], references: [id], onDelete: Cascade)
+
+  @@index([organisationId, shreddedAt])
 }
 
 enum IdvVerificationStatus {
@@ -1165,7 +1196,8 @@ model Organisation {
   organisationAuthenticationPortalId String                           @unique
   organisationAuthenticationPortal   OrganisationAuthenticationPortal @relation(fields: [organisationAuthenticationPortalId], references: [id])
 
-  encryptionKey OrganisationEncryptionKey?
+  encryptionKey   OrganisationEncryptionKey?
+  retentionPolicy RetentionPolicy?
 
   @@index([name])
   @@index([ownerUserId])
