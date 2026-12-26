@@ -8,11 +8,23 @@ import { prisma } from '@documenso/prisma';
 import { signPdfWithMetadata } from '@documenso/signing';
 import { PDF } from '@libpdf/core';
 import type { DocumentData, Envelope, EnvelopeContent, EnvelopeItem, Field, Prisma } from '@prisma/client';
-import { DocumentStatus, EnvelopeType, RecipientRole, SigningStatus, WebhookTriggerEvents } from '@prisma/client';
+import {
+  DocumentDataType,
+  DocumentStatus,
+  EnvelopeType,
+  RecipientRole,
+  SigningStatus,
+  WebhookTriggerEvents,
+} from '@prisma/client';
 import { nanoid } from 'nanoid';
 
 import { NEXT_PRIVATE_USE_PLAYWRIGHT_PDF } from '../../../constants/app';
 import { AppError, AppErrorCode } from '../../../errors/app-error';
+import {
+  appendSignerExhibitsToPdf,
+  type SignerExhibitInput,
+} from '../../../server-only/attachment/merge-signer-exhibits';
+import type { SignerAttachmentMimeType } from '../../../server-only/attachment/validate-signer-attachment';
 import { loadContentImages } from '../../../server-only/data-content/load-content-images';
 import { getAuditLogsPdf } from '../../../server-only/htmltopdf/get-audit-logs-pdf';
 import { getCertificatePdf } from '../../../server-only/htmltopdf/get-certificate-pdf';
@@ -55,6 +67,16 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
         },
         documentMeta: true,
         recipients: true,
+        signerAttachments: {
+          orderBy: [
+            {
+              createdAt: 'asc',
+            },
+            {
+              id: 'asc',
+            },
+          ],
+        },
         fields: {
           include: {
             signature: true,
@@ -232,9 +254,40 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
       sealedAt: string;
     }> = [];
 
+    const mergeableExhibits: SignerExhibitInput[] = [];
+
+    if (!isRejected && envelope.signerAttachments.length > 0) {
+      for (const attachment of envelope.signerAttachments) {
+        if (!attachment.mergeIntoSealedPdf) {
+          continue;
+        }
+
+        if (
+          attachment.mimeType !== 'application/pdf' &&
+          attachment.mimeType !== 'image/png' &&
+          attachment.mimeType !== 'image/jpeg'
+        ) {
+          continue;
+        }
+
+        const exhibitBytes = await getFileServerSide({
+          type: attachment.storageType,
+          data: attachment.storageKey,
+        });
+
+        mergeableExhibits.push({
+          mimeType: attachment.mimeType as SignerAttachmentMimeType,
+          bytes: Buffer.from(exhibitBytes),
+          label: attachment.label,
+        });
+      }
+    }
+
     const sealTimestamp = new Date();
 
-    for (const { envelopeItem, pdfData, preSealDocumentSha256 } of prefetchedItems) {
+    for (let itemIndex = 0; itemIndex < prefetchedItems.length; itemIndex += 1) {
+      const { envelopeItem, pdfData, preSealDocumentSha256 } = prefetchedItems[itemIndex];
+      const isLastItem = itemIndex === prefetchedItems.length - 1;
       const originalEnvelopeItem = envelope.envelopeItems.find((item) => item.id === envelopeItem.id);
 
       if (!originalEnvelopeItem) {
@@ -319,6 +372,7 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
         preSealDocumentSha256,
         certificateDoc,
         auditLogDoc,
+        signerExhibits: isLastItem ? mergeableExhibits : [],
       });
 
       newDocumentData.push(result);
@@ -413,14 +467,39 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
       documentMeta: true,
       recipients: true,
       sealProof: true,
+      signerAttachments: {
+        orderBy: [
+          {
+            createdAt: 'asc',
+          },
+          {
+            id: 'asc',
+          },
+        ],
+      },
     },
   });
+
+  const signerAttachmentsPayload = updatedEnvelope.signerAttachments.map((item) => ({
+    id: item.id,
+    recipientId: item.recipientId,
+    label: item.label,
+    fileName: item.fileName,
+    mimeType: item.mimeType,
+    byteLength: item.byteLength,
+    sha256: item.sha256,
+    storageType: item.storageType,
+    storageKey: item.storageType === DocumentDataType.S3_PATH ? item.storageKey : null,
+    mergeIntoSealedPdf: item.mergeIntoSealedPdf,
+    createdAt: item.createdAt.toISOString(),
+  }));
 
   await triggerWebhook({
     event: isRejected ? WebhookTriggerEvents.DOCUMENT_REJECTED : WebhookTriggerEvents.DOCUMENT_COMPLETED,
     data: {
       ...ZWebhookDocumentSchema.parse(mapEnvelopeToWebhookDocumentPayload(updatedEnvelope)),
       ...(updatedEnvelope.sealProof ? { sealProof: updatedEnvelope.sealProof.proof } : {}),
+      ...(signerAttachmentsPayload.length > 0 ? { signerAttachments: signerAttachmentsPayload } : {}),
     },
     teamId: updatedEnvelope.teamId ?? undefined,
   });
@@ -462,6 +541,7 @@ type DecorateAndSignPdfOptions = {
   preSealDocumentSha256: string;
   certificateDoc: PDF | null;
   auditLogDoc: PDF | null;
+  signerExhibits?: readonly SignerExhibitInput[];
 };
 
 /**
@@ -478,6 +558,7 @@ const decorateAndSignPdf = async ({
   preSealDocumentSha256,
   certificateDoc,
   auditLogDoc,
+  signerExhibits = [],
 }: DecorateAndSignPdfOptions) => {
   let pdfDoc = await PDF.load(pdfData);
 
@@ -486,8 +567,12 @@ const decorateAndSignPdf = async ({
   // Upgrade to PDF 1.7 for better compatibility with signing
   pdfDoc.upgradeVersion('1.7');
 
-  // Taken before the certificate and audit log pages are appended.
+  // Taken before exhibit, certificate, and audit log pages are appended.
   const documentPageCount = pdfDoc.getPageCount();
+
+  if (signerExhibits.length > 0) {
+    await appendSignerExhibitsToPdf(pdfDoc, signerExhibits);
+  }
 
   if (certificateDoc) {
     await pdfDoc.copyPagesFrom(

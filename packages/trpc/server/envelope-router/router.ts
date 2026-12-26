@@ -37,6 +37,7 @@ import { getEnvelopeItemsRoute } from './get-envelope-items';
 import { getEnvelopeItemsByTokenRoute } from './get-envelope-items-by-token';
 import { getEnvelopeRelationsRoute } from './get-envelope-relations';
 import { getEnvelopeSealProofRoute } from './get-envelope-seal-proof';
+import { getEnvelopeSignerAttachmentsRoute } from './get-envelope-signer-attachments';
 import { getEnvelopeStructuredValuesRoute } from './get-envelope-structured-values';
 import { getEnvelopesByIdsRoute } from './get-envelopes-by-ids';
 import { redistributeEnvelopeRoute } from './redistribute-envelope';
@@ -64,6 +65,9 @@ export const envelopeRouter = router({
     create: createAttachmentRoute,
     update: updateAttachmentRoute,
     delete: deleteAttachmentRoute,
+  },
+  signerAttachment: {
+    find: getEnvelopeSignerAttachmentsRoute,
   },
   item: {
     getMany: getEnvelopeItemsRoute,

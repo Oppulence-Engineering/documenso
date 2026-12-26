@@ -547,6 +547,7 @@ model Envelope {
   documentMeta   DocumentMeta @relation(fields: [documentMetaId], references: [id])
 
   envelopeAttachments EnvelopeAttachment[]
+  signerAttachments   EnvelopeSignerAttachment[]
   outgoingRelations   EnvelopeRelation[]   @relation("EnvelopeRelationSource")
   incomingRelations   EnvelopeRelation[]   @relation("EnvelopeRelationTarget")
 
@@ -703,6 +704,27 @@ model EnvelopeAttachment {
   @@index([envelopeId])
 }
 
+model EnvelopeSignerAttachment {
+  id                 String           @id @default(cuid())
+  envelopeId         String
+  recipientId        Int
+  label              String
+  fileName           String
+  mimeType           String
+  byteLength         Int
+  sha256             String
+  storageType        DocumentDataType
+  storageKey         String
+  mergeIntoSealedPdf Boolean          @default(false)
+  createdAt          DateTime         @default(now())
+
+  envelope  Envelope  @relation(fields: [envelopeId], references: [id], onDelete: Cascade)
+  recipient Recipient @relation(fields: [recipientId], references: [id], onDelete: Cascade)
+
+  @@index([envelopeId, recipientId])
+  @@index([envelopeId, createdAt])
+}
+
 enum ReadStatus {
   NOT_OPENED
   OPENED
@@ -753,6 +775,7 @@ model Recipient {
   envelope             Envelope      @relation(fields: [envelopeId], references: [id], onDelete: Cascade)
   fields               Field[]
   signatures           Signature[]
+  signerAttachments    EnvelopeSignerAttachment[]
 
   cscCredential CscCredential?
   cscSession    CscSession?
