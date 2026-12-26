@@ -1,6 +1,7 @@
 import { normalizePdf } from '@documenso/lib/server-only/pdf/normalize-pdf';
 import { DOCUMENT_AUDIT_LOG_TYPE } from '@documenso/lib/types/document-audit-logs';
 import type { ApiRequestMetadata } from '@documenso/lib/universal/extract-request-metadata';
+import { getFileServerSide } from '@documenso/lib/universal/upload/get-file.server';
 import { putPdfFileServerSide } from '@documenso/lib/universal/upload/put-file.server';
 import { createDocumentAuditLogData } from '@documenso/lib/utils/document-audit-logs';
 import { prisma } from '@documenso/prisma';
@@ -8,6 +9,7 @@ import { type Envelope, type EnvelopeContent, EnvelopeType, type Field, type Rec
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
 import { assertEnvelopeMutable } from '../envelope/assert-envelope-mutable';
+import { computeSha256Hex, recordEnvelopeItemVersionSnapshot } from '../envelope/item-versions';
 import { assertEnvelopeNotUnderLegalHold } from '../envelope/legal-hold';
 import { lockEnvelope } from '../envelope/lock-envelope';
 import { assertContentCanBeChanged } from '../envelope-content/assert-content-can-be-changed';
@@ -43,6 +45,7 @@ type UnsafeReplaceEnvelopeItemPdfOptions = {
     title?: string;
     order?: number;
     file: File;
+    changeSummary?: string;
   };
 
   user: {
@@ -71,6 +74,7 @@ type UnsafeReplaceEnvelopeItemPdfResult = {
   fields: Field[] | undefined;
 
   contents: EnvelopeContent[] | undefined;
+  versionNumber?: number;
 };
 
 export const UNSAFE_replaceEnvelopeItemPdf = async ({
@@ -111,6 +115,43 @@ export const UNSAFE_replaceEnvelopeItemPdf = async ({
       },
     },
   );
+
+  const newPdfSha256 = computeSha256Hex(cleanedPdf);
+
+  let oldSha256 = computeSha256Hex(oldDocumentDataId);
+  const existingVersionCount = await prisma.envelopeItemVersion.count({
+    where: {
+      envelopeItemId,
+    },
+  });
+
+  if (existingVersionCount === 0) {
+    const oldDocData = await prisma.documentData.findUnique({
+      where: {
+        id: oldDocumentDataId,
+      },
+      select: {
+        type: true,
+        data: true,
+      },
+    });
+
+    if (oldDocData) {
+      try {
+        const oldBytes = await getFileServerSide({
+          type: oldDocData.type,
+          data: oldDocData.data,
+          cmekContext: {
+            teamId: envelope.teamId,
+            envelopeId: envelope.id,
+          },
+        });
+        oldSha256 = computeSha256Hex(oldBytes);
+      } catch {
+        oldSha256 = computeSha256Hex(oldDocData.data);
+      }
+    }
+  }
 
   let didFieldsChange = false;
   let didContentsChange = false;
@@ -251,6 +292,20 @@ export const UNSAFE_replaceEnvelopeItemPdf = async ({
       }
     }
 
+    const { versionNumber } = await recordEnvelopeItemVersionSnapshot({
+      tx,
+      envelopeId: envelope.id,
+      envelopeItemId: updatedItem.id,
+      oldDocumentDataId,
+      oldSha256,
+      oldPageCount: 1,
+      newDocumentDataId: newDocumentData.id,
+      newSha256: newPdfSha256,
+      newPageCount: filePageCount,
+      changeSummary: data.changeSummary ?? null,
+      createdByUserId: user.id,
+    });
+
     await tx.documentAuditLog.create({
       data: createDocumentAuditLogData({
         type: DOCUMENT_AUDIT_LOG_TYPE.ENVELOPE_ITEM_PDF_REPLACED,
@@ -270,6 +325,7 @@ export const UNSAFE_replaceEnvelopeItemPdf = async ({
     return {
       legalHoldBlocked: false as const,
       updatedItem,
+      versionNumber,
     };
   });
 
@@ -296,12 +352,20 @@ export const UNSAFE_replaceEnvelopeItemPdf = async ({
 
   const updatedEnvelopeItem = replaceOutcome.updatedItem;
 
-  // Delete the old DocumentData (now orphaned).
-  await prisma.documentData.delete({
+  // Preserve old DocumentData whenever it is referenced by an immutable redline version snapshot.
+  const versionReferenceCount = await prisma.envelopeItemVersion.count({
     where: {
-      id: oldDocumentDataId,
+      documentDataId: oldDocumentDataId,
     },
   });
+
+  if (versionReferenceCount === 0) {
+    await prisma.documentData.delete({
+      where: {
+        id: oldDocumentDataId,
+      },
+    });
+  }
 
   let fields: Field[] | undefined;
 
@@ -336,5 +400,6 @@ export const UNSAFE_replaceEnvelopeItemPdf = async ({
     updatedItem: updatedEnvelopeItem,
     fields,
     contents,
+    versionNumber: replaceOutcome.versionNumber,
   };
 };

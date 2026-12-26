@@ -43,6 +43,7 @@ export const ZRevisionCommentBBoxSchema = z
 
 export const ZRevisionCommentInputSchema = z.object({
   envelopeItemId: z.string().min(1).nullable().optional(),
+  parentCommentId: z.string().min(1).nullable().optional(),
   page: z.number().int().min(1),
   bbox: ZRevisionCommentBBoxSchema,
   text: z.string().trim().min(1).max(2000),
@@ -269,11 +270,41 @@ export const submitEnvelopeRevisionComments = async ({
       });
     }
 
+    const parentIds = Array.from(
+      new Set(
+        comments
+          .map((comment) => comment.parentCommentId)
+          .filter((parentId): parentId is string => typeof parentId === 'string' && parentId.length > 0),
+      ),
+    );
+
+    if (parentIds.length > 0) {
+      const existingParents = await tx.envelopeRevisionComment.findMany({
+        where: {
+          envelopeId: recipient.envelope.id,
+          id: {
+            in: parentIds,
+          },
+        },
+        select: {
+          id: true,
+        },
+      });
+
+      if (existingParents.length !== parentIds.length) {
+        throw new AppError(AppErrorCode.INVALID_BODY, {
+          message: 'One or more parentCommentId references do not belong to this envelope',
+          statusCode: 400,
+        });
+      }
+    }
+
     const inserted = await tx.envelopeRevisionComment.createManyAndReturn({
       data: comments.map((comment) => ({
         envelopeId: recipient.envelope.id,
         recipientId: lockedRecipient.id,
         envelopeItemId: comment.envelopeItemId ?? null,
+        parentCommentId: comment.parentCommentId ?? null,
         page: comment.page,
         x: comment.bbox.x,
         y: comment.bbox.y,

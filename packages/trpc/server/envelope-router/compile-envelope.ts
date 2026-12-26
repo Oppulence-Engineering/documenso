@@ -56,7 +56,7 @@ export const compileReplaceEnvelopeItemRoute = authenticatedProcedure
   .input(ZCompileReplaceEnvelopeItemRequestSchema)
   .output(ZCompileReplaceEnvelopeItemResponseSchema)
   .mutation(async ({ input, ctx }) => {
-    const { envelopeId, envelopeItemId, source, title } = input;
+    const { envelopeId, envelopeItemId, source, title, changeSummary } = input;
     const { user, teamId, metadata } = ctx;
 
     const { envelopeWhereInput } = await getEnvelopeWhereInput({
@@ -120,7 +120,7 @@ export const compileReplaceEnvelopeItemRoute = authenticatedProcedure
       type: 'application/pdf',
     });
 
-    const { updatedItem } = await UNSAFE_replaceEnvelopeItemPdf({
+    const { updatedItem, versionNumber } = await UNSAFE_replaceEnvelopeItemPdf({
       envelope,
       recipients: envelope.recipients,
       envelopeItemId,
@@ -128,6 +128,7 @@ export const compileReplaceEnvelopeItemRoute = authenticatedProcedure
       data: {
         file: replacementFile,
         title,
+        changeSummary,
       },
       user: {
         id: user.id,
@@ -143,5 +144,6 @@ export const compileReplaceEnvelopeItemRoute = authenticatedProcedure
       documentDataId: updatedItem.documentDataId,
       title: updatedItem.title,
       sha256,
+      versionNumber,
     };
   });

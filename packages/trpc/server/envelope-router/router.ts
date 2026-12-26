@@ -31,6 +31,11 @@ import { getEnvelopeRecipientRoute } from './envelope-recipients/get-envelope-re
 import { rejectEnvelopeRecipientOnBehalfOfRoute } from './envelope-recipients/reject-envelope-recipient-on-behalf-of';
 import { reportRecipientRoute } from './envelope-recipients/report-recipient';
 import { updateEnvelopeRecipientsRoute } from './envelope-recipients/update-envelope-recipients';
+import {
+  diffEnvelopeVersionsRoute,
+  getEnvelopeVersionsRoute,
+  resolveEnvelopeRevisionCommentsRoute,
+} from './envelope-versions';
 import { findEnvelopeAuditLogsRoute } from './find-envelope-audit-logs';
 import { findEnvelopesRoute } from './find-envelopes';
 import { getEditorEnvelopeRoute } from './get-editor-envelope';
@@ -143,6 +148,11 @@ export const envelopeRouter = router({
   revisionComment: {
     submit: submitEnvelopeRevisionCommentsRoute,
     find: getEnvelopeRevisionCommentsRoute,
+    resolve: resolveEnvelopeRevisionCommentsRoute,
+  },
+  versions: {
+    get: getEnvelopeVersionsRoute,
+    diff: diffEnvelopeVersionsRoute,
   },
   legalHold: {
     set: setEnvelopeLegalHoldRoute,

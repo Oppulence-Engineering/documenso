@@ -1,4 +1,5 @@
 import { ZRevisionCommentBBoxSchema } from '@documenso/lib/server-only/envelope/revision-comments';
+import { RevisionCommentStatus } from '@prisma/client';
 import { z } from 'zod';
 
 import type { TrpcRouteMeta } from '../trpc-instance';
@@ -33,6 +34,11 @@ export const ZGetEnvelopeRevisionCommentsResponseSchema = z.object({
       id: z.string(),
       recipientId: z.number().int(),
       envelopeItemId: z.string().nullable(),
+      parentCommentId: z.string().nullable(),
+      status: z.nativeEnum(RevisionCommentStatus),
+      resolvedInVersion: z.number().int().nullable(),
+      resolvedByUserId: z.number().int().nullable(),
+      resolvedAt: z.string().nullable(),
       page: z.number().int().min(1),
       bbox: ZRevisionCommentBBoxSchema,
       text: z.string(),
