@@ -93,7 +93,11 @@ export class Webhook {
         version: WEBHOOK_VERSION.V2,
         scope,
         events,
-        ...(siemCategories !== undefined ? { siemCategories } : {}),
+        ...(siemCategories !== undefined
+          ? {
+              siemCategories,
+            }
+          : {}),
         secret: generateWebhookSecret(),
         enabled: true,
         userId,

@@ -20,8 +20,8 @@ export const ZSetOrganisationEncryptionKeyRequestSchema = z.object({
     .min(10)
     .max(512)
     .refine(
-      (val) => val.startsWith('arn:aws:kms:') || val.startsWith('local-kms://'),
-      'kmsKeyArn must be a valid AWS KMS ARN (arn:aws:kms:...) or local-kms:// URI',
+      (val) => /^arn:aws(?:-[a-z0-9-]+)?:kms:/.test(val) || val.startsWith('local-kms://'),
+      'kmsKeyArn must be a valid AWS KMS ARN (arn:aws*:kms:...) or local-kms:// URI',
     ),
   kmsRegion: z
     .string()

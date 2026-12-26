@@ -85,7 +85,11 @@ export const adminSuperDeleteDocument = async ({ envelopeId, requestMetadata }: 
       }),
     });
 
-    const deleted = await tx.envelope.delete({ where: { id: envelopeId } });
+    const deleted = await tx.envelope.delete({
+      where: {
+        id: envelopeId,
+      },
+    });
 
     return {
       legalHoldBlocked: false as const,

@@ -203,8 +203,16 @@ export const updateEnvelopeRecipients = async ({
             sendStatus: mergedRecipient.role === RecipientRole.CC ? SendStatus.SENT : SendStatus.NOT_SENT,
             signingStatus: mergedRecipient.role === RecipientRole.CC ? SigningStatus.SIGNED : SigningStatus.NOT_SIGNED,
             authOptions,
-            ...(nextAccessPinHash !== undefined ? { accessPinHash: nextAccessPinHash } : {}),
-            ...(updateData.requireIdv !== undefined ? { requireIdv: updateData.requireIdv } : {}),
+            ...(nextAccessPinHash !== undefined
+              ? {
+                  accessPinHash: nextAccessPinHash,
+                }
+              : {}),
+            ...(updateData.requireIdv !== undefined
+              ? {
+                  requireIdv: updateData.requireIdv,
+                }
+              : {}),
           },
           include: {
             fields: true,

@@ -163,8 +163,8 @@ const adminAuditLogsExportPath = {
         schema: {
           type: 'integer' as const,
           minimum: 1,
-          maximum: 10000,
-          default: 1000,
+          maximum: 1000,
+          default: 500,
         },
       },
     ],

@@ -47,6 +47,7 @@ export const getTemplateByDirectLinkToken = async ({ token }: GetTemplateByDirec
 
   const recipientsWithMappedFields = envelope.recipients.map((recipient) => ({
     ...recipient,
+    accessPinHash: null,
     templateId: mapSecondaryIdToTemplateId(envelope.secondaryId),
     documentId: null,
     fields: recipient.fields.map((field) => ({

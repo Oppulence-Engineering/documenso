@@ -22,7 +22,7 @@ export const lockFieldForSigning = async (
 ) => {
   const envelope = await lockEnvelope(tx, envelopeId);
 
-  if (envelope.deletedAt) {
+  if (envelope.deletedAt || envelope.shreddedAt !== null) {
     throw new AppError(AppErrorCode.INVALID_REQUEST, {
       message: `Document ${envelopeId} has been deleted`,
     });

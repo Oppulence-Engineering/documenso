@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { prisma } from '@documenso/prisma';
 import { DocumentDataType } from '@prisma/client';
 
@@ -98,6 +98,133 @@ export const shredEnvelope = async ({
   executedBy: string;
   requestMetadata?: RequestMetadata;
 }) => {
+  // Phase 1: fast lock & pre-check to collect object keys without holding DB locks across object storage I/O.
+  const precheck = await prisma.$transaction(async (tx) => {
+    await lockEnvelope(tx, envelopeId);
+
+    const envelope = await tx.envelope.findUnique({
+      where: {
+        id: envelopeId,
+      },
+      include: {
+        team: {
+          select: {
+            id: true,
+            organisationId: true,
+          },
+        },
+        envelopeItems: {
+          include: {
+            documentData: {
+              select: {
+                id: true,
+                type: true,
+                data: true,
+                initialData: true,
+              },
+            },
+          },
+        },
+        signerAttachments: {
+          select: {
+            id: true,
+            storageType: true,
+            storageKey: true,
+          },
+        },
+        shredCertificate: true,
+      },
+    });
+
+    if (!envelope || (organisationId && envelope.team.organisationId !== organisationId)) {
+      throw new AppError(AppErrorCode.NOT_FOUND, {
+        message: 'Envelope not found',
+        statusCode: 404,
+      });
+    }
+
+    if (envelope.legalHold) {
+      return {
+        kind: 'LEGAL_HOLD' as const,
+        envelope: {
+          id: envelope.id,
+          legalHold: envelope.legalHold,
+          legalHoldReason: envelope.legalHoldReason,
+        },
+      };
+    }
+
+    if (envelope.shreddedAt !== null && envelope.shredCertificate) {
+      return {
+        kind: 'SHREDDED' as const,
+        certificate: envelope.shredCertificate,
+      };
+    }
+
+    const objectKeySet = new Set<string>();
+
+    for (const item of envelope.envelopeItems) {
+      if (item.documentData.type === DocumentDataType.S3_PATH) {
+        if (item.documentData.data) {
+          objectKeySet.add(item.documentData.data);
+        }
+
+        if (item.documentData.initialData) {
+          objectKeySet.add(item.documentData.initialData);
+        }
+      }
+    }
+
+    for (const attachment of envelope.signerAttachments) {
+      if (attachment.storageType === DocumentDataType.S3_PATH && attachment.storageKey) {
+        objectKeySet.add(attachment.storageKey);
+      }
+    }
+
+    return {
+      kind: 'PROCEED' as const,
+      objectKeys: Array.from(objectKeySet),
+    };
+  });
+
+  if (precheck.kind === 'LEGAL_HOLD') {
+    await assertEnvelopeNotUnderLegalHold({
+      envelope: precheck.envelope,
+      attemptedAction: 'SHRED',
+      requestMetadata,
+    });
+
+    throw new AppError(AppErrorCode.ENVELOPE_LEGAL_HOLD_ACTIVE, {
+      message: 'Envelope is under legal hold and cannot be deleted, cancelled, or shredded',
+      statusCode: 409,
+    });
+  }
+
+  if (precheck.kind === 'SHREDDED') {
+    return precheck.certificate;
+  }
+
+  // Phase 2: delete external object storage blobs outside any DB transaction so network latency
+  // never holds PostgreSQL row locks or hits transaction timeouts.
+  if (precheck.objectKeys.length > 0) {
+    const provider = getStorageProvider();
+    const results = await Promise.allSettled(
+      precheck.objectKeys.map(async (key) => {
+        await provider.deleteFile(key);
+      }),
+    );
+
+    const failedDelete = results.find((result) => result.status === 'rejected');
+
+    if (failedDelete && failedDelete.status === 'rejected') {
+      throw new AppError(AppErrorCode.UNKNOWN_ERROR, {
+        message: 'Failed to delete one or more envelope objects from storage during crypto-shredding',
+        statusCode: 503,
+      });
+    }
+  }
+
+  // Phase 3: re-acquire envelope lock, verify legalHold was not toggled concurrently, wipe DB state & issue cert.
   const outcome = await prisma.$transaction(async (tx) => {
     await lockEnvelope(tx, envelopeId);
 
@@ -173,47 +300,7 @@ export const shredEnvelope = async ({
     }
 
     const shreddedAt = new Date();
-    const objectKeySet = new Set<string>();
-
-    for (const item of envelope.envelopeItems) {
-      if (item.documentData.type === DocumentDataType.S3_PATH) {
-        if (item.documentData.data) {
-          objectKeySet.add(item.documentData.data);
-        }
-
-        if (item.documentData.initialData) {
-          objectKeySet.add(item.documentData.initialData);
-        }
-      }
-    }
-
-    for (const attachment of envelope.signerAttachments) {
-      if (attachment.storageType === DocumentDataType.S3_PATH && attachment.storageKey) {
-        objectKeySet.add(attachment.storageKey);
-      }
-    }
-
-    const objectKeys = Array.from(objectKeySet);
-
-    // Delete external object storage blobs before wiping DB keys and issuing the ShredCertificate
-    // so a transient storage failure never emits a false destruction certificate.
-    if (objectKeys.length > 0) {
-      const provider = getStorageProvider();
-      const results = await Promise.allSettled(
-        objectKeys.map(async (key) => {
-          await provider.deleteFile(key);
-        }),
-      );
-
-      const failedDelete = results.find((result) => result.status === 'rejected');
-
-      if (failedDelete && failedDelete.status === 'rejected') {
-        throw new AppError(AppErrorCode.UNKNOWN_ERROR, {
-          message: 'Failed to delete one or more envelope objects from storage during crypto-shredding',
-          statusCode: 503,
-        });
-      }
-    }
+    const objectKeys = precheck.objectKeys;
 
     for (const item of envelope.envelopeItems) {
       await tx.documentData.update({
@@ -263,6 +350,7 @@ export const shredEnvelope = async ({
         data: {
           email: anonymizeShreddedRecipientEmail(recipient.email, envelope.id),
           name: 'Redacted',
+          token: `shredded_${randomBytes(16).toString('hex')}`,
           accessPinHash: null,
           idvProvider: null,
           idvSessionId: null,

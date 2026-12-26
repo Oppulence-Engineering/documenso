@@ -225,16 +225,7 @@ export const ipMatchesCidr = (rawIp: string, cidr: string): boolean => {
     return false;
   }
 
-  let ipValue = ip.value;
-  let ipFamily = ip.family;
-
-  if (parsedCidr.family === 6 && ipFamily === 4) {
-    // Allow IPv6 CIDRs covering ::ffff:0:0/96 (prefix < 96, e.g. ::/0) to match IPv4 addresses.
-    ipValue = BIGINT_V4_MAPPED_PREFIX | ipValue;
-    ipFamily = 6;
-  }
-
-  if (ipFamily !== parsedCidr.family) {
+  if (ip.family !== parsedCidr.family) {
     return false;
   }
 
@@ -245,7 +236,7 @@ export const ipMatchesCidr = (rawIp: string, cidr: string): boolean => {
   }
 
   const shift = BigInt(maxBits - parsedCidr.prefix);
-  return ipValue >> shift === parsedCidr.network >> shift;
+  return ip.value >> shift === parsedCidr.network >> shift;
 };
 
 export const ZAccessPolicySchema = z.object({
@@ -365,12 +356,14 @@ export const extractTrustedClientNetworkContext = ({
 
     if (validTrustedCidrs.length > 0) {
       resolvedIp = null;
+      let sawMalformedHop = false;
 
       for (let i = rawHops.length - 1; i >= 0; i -= 1) {
         const hop = rawHops[i];
 
         if (!hop || !parseIpAddress(hop)) {
           // Stop immediately and fail closed if an untrusted right-most hop is malformed.
+          sawMalformedHop = true;
           resolvedIp = null;
           break;
         }
@@ -379,6 +372,12 @@ export const extractTrustedClientNetworkContext = ({
           resolvedIp = hop;
           break;
         }
+      }
+
+      // If every XFF hop was a valid IP inside trustedProxyCidrs (e.g., internal client behind
+      // corporate proxy/VPN), resolve to the earliest verified hop instead of failing closed as null.
+      if (resolvedIp === null && !sawMalformedHop && rawHops.length > 0) {
+        resolvedIp = rawHops[0];
       }
     } else {
       const rightMost = rawHops[rawHops.length - 1];

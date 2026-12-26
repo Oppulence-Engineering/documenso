@@ -15,6 +15,7 @@ describe('CIDR & ISO-3166 geo-fencing access policy engine (F028 / #23)', () => 
     expect(ipMatchesCidr('::ffff:10.20.5.9', '10.20.0.0/16')).toBe(true);
     expect(ipMatchesCidr('192.0.2.5', '::ffff:192.0.2.0/120')).toBe(true);
     expect(ipMatchesCidr('10.21.0.1', '10.20.0.0/16')).toBe(false);
+    expect(ipMatchesCidr('10.20.5.9', '::/0')).toBe(false);
     expect(ipMatchesCidr('2001:db8:abcd::1', '2001:db8::/32')).toBe(true);
     expect(ipMatchesCidr('2001:db9::1', '2001:db8::/32')).toBe(false);
   });
@@ -79,6 +80,36 @@ describe('CIDR & ISO-3166 geo-fencing access policy engine (F028 / #23)', () => 
     ).toEqual({
       ipAddress: '203.0.113.55',
       countryCode: 'US',
+    });
+
+    // When every hop is a valid IP inside trustedProxyCidrs (internal client behind corporate proxy),
+    // resolve to the earliest verified hop rather than null.
+    const internalHeaders = new Map([
+      ['x-forwarded-for', '10.0.1.50, 10.0.0.5'],
+      ['cf-ipcountry', 'US'],
+    ]);
+    expect(
+      extractTrustedClientNetworkContext({
+        getHeader: (name) => internalHeaders.get(name.toLowerCase()) ?? null,
+        remoteAddress: '10.0.0.2',
+        trustedProxyCidrs: ['10.0.0.0/8'],
+      }),
+    ).toEqual({
+      ipAddress: '10.0.1.50',
+      countryCode: 'US',
+    });
+
+    // Malformed XFF hop still fails closed to null.
+    const malformedHeaders = new Map([['x-forwarded-for', '10.0.1.50, not-an-ip, 10.0.0.5']]);
+    expect(
+      extractTrustedClientNetworkContext({
+        getHeader: (name) => malformedHeaders.get(name.toLowerCase()) ?? null,
+        remoteAddress: '10.0.0.2',
+        trustedProxyCidrs: ['10.0.0.0/8'],
+      }),
+    ).toEqual({
+      ipAddress: null,
+      countryCode: null,
     });
   });
 });

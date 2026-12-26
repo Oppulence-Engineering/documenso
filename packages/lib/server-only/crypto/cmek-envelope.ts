@@ -476,6 +476,24 @@ export const resolveKmsWrapperForArn = (kmsKeyArn: string, override?: KmsKeyWrap
   return createAwsKmsKeyWrapper();
 };
 
+export const assertOrgEncryptionKeyNotRevoked = async (organisationId: string): Promise<void> => {
+  const orgKey = await prisma.organisationEncryptionKey.findUnique({
+    where: {
+      organisationId,
+    },
+    select: {
+      status: true,
+    },
+  });
+
+  if (orgKey?.status === EncryptionKeyStatus.REVOKED) {
+    throw new AppError(AppErrorCode.FORBIDDEN, {
+      message: 'Organisation encryption key has been revoked',
+      statusCode: 403,
+    });
+  }
+};
+
 export const encryptEnvelopeBytesForOrg = async ({
   organisationId,
   envelopeId,

@@ -139,6 +139,7 @@ export const submitEnvelopeRevisionComments = async ({
           type: true,
           status: true,
           deletedAt: true,
+          shreddedAt: true,
           teamId: true,
           allowNegotiation: true,
           supersededByEnvelopeId: true,
@@ -162,7 +163,12 @@ export const submitEnvelopeRevisionComments = async ({
     },
   });
 
-  if (!recipient || recipient.envelope.type !== EnvelopeType.DOCUMENT || recipient.envelope.deletedAt !== null) {
+  if (
+    !recipient ||
+    recipient.envelope.type !== EnvelopeType.DOCUMENT ||
+    recipient.envelope.deletedAt !== null ||
+    recipient.envelope.shreddedAt !== null
+  ) {
     throw new AppError(AppErrorCode.NOT_FOUND, {
       message: 'Envelope not found',
       statusCode: 404,
@@ -238,6 +244,7 @@ export const submitEnvelopeRevisionComments = async ({
     if (
       !lockedRecipient ||
       lockedEnvelope.deletedAt !== null ||
+      lockedEnvelope.shreddedAt !== null ||
       lockedEnvelope.status !== DocumentStatus.PENDING ||
       !freshEnvelope?.allowNegotiation ||
       lockedRecipient.signingStatus !== SigningStatus.NOT_SIGNED ||

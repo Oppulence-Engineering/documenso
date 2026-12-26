@@ -40,12 +40,22 @@ export const resolveCmekOrganisationId = async (cmekContext: CmekContext): Promi
   return team?.organisationId ?? null;
 };
 
-export const getFileServerSide = async ({ type, data, cmekContext }: GetFileOptions) => {
-  const rawBytes = await match(type)
+export const getRawFileBytesServerSide = async ({
+  type,
+  data,
+}: {
+  type: DocumentDataType;
+  data: string;
+}): Promise<Uint8Array> => {
+  return await match(type)
     .with(DocumentDataType.BYTES, () => getFileFromBytes(data))
     .with(DocumentDataType.BYTES_64, () => getFileFromBytes64(data))
     .with(DocumentDataType.S3_PATH, async () => getFileFromS3(data))
     .exhaustive();
+};
+
+export const getFileServerSide = async ({ type, data, cmekContext }: GetFileOptions) => {
+  const rawBytes = await getRawFileBytesServerSide({ type, data });
 
   if (isCmekEncryptedPayload(rawBytes)) {
     if (!cmekContext) {

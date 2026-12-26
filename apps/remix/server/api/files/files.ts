@@ -350,6 +350,20 @@ export const filesRoute = new Hono<HonoEnv>()
               teamId: true,
               status: true,
               authOptions: true,
+              accessPolicyJson: true,
+              team: {
+                select: {
+                  organisation: {
+                    select: {
+                      organisationGlobalSettings: {
+                        select: {
+                          accessPolicyJson: true,
+                        },
+                      },
+                    },
+                  },
+                },
+              },
             },
           },
         },
@@ -357,6 +371,31 @@ export const filesRoute = new Hono<HonoEnv>()
 
       if (!recipient) {
         return c.json({ error: 'Not found' }, 404);
+      }
+
+      try {
+        await assertEnvelopeAccessPolicy({
+          envelopeId: recipient.envelope.id,
+          orgAccessPolicy: recipient.envelope.team.organisation.organisationGlobalSettings.accessPolicyJson,
+          envelopeAccessPolicy: recipient.envelope.accessPolicyJson,
+          getHeader: (headerName) => c.req.header(headerName),
+          remoteAddress: requestMetadata?.socketRemoteAddress ?? null,
+          recipient: {
+            id: recipient.id,
+            email: recipient.email,
+            name: recipient.name,
+          },
+        });
+      } catch (error) {
+        if (error instanceof AppError && error.code === AppErrorCode.FORBIDDEN) {
+          c.header('Cache-Control', 'private, no-store');
+          return c.json(
+            { error: 'Access denied by network or geographic access policy', code: 'ACCESS_POLICY_BLOCKED' },
+            403,
+          );
+        }
+
+        throw error;
       }
 
       const session = await getOptionalSession(c);
@@ -755,6 +794,7 @@ export const filesRoute = new Hono<HonoEnv>()
           accessPinHash: true,
           requireIdv: true,
           idvStatus: true,
+          idvSessionId: true,
           envelope: {
             select: {
               id: true,
@@ -891,15 +931,28 @@ export const filesRoute = new Hono<HonoEnv>()
           returnUrl,
         });
 
-        const updatedCount = await prisma.$transaction(async (tx) => {
-          await lockEnvelope(tx, recipient.envelope.id);
+        const idvOutcome = await prisma.$transaction(async (tx) => {
+          const lockedEnvelope = await lockEnvelope(tx, recipient.envelope.id);
 
+          if (
+            lockedEnvelope.shreddedAt !== null ||
+            lockedEnvelope.deletedAt !== null ||
+            lockedEnvelope.status !== DocumentStatus.PENDING
+          ) {
+            return {
+              outcome: 'INELIGIBLE' as const,
+            };
+          }
+
+          // Optimistic CAS on idvSessionId prevents concurrent double-clicks from overwriting an active session.
           const updated = await tx.recipient.updateMany({
             where: {
               id: recipient.id,
+              signingStatus: SigningStatus.NOT_SIGNED,
               idvStatus: {
                 not: IdvVerificationStatus.VERIFIED,
               },
+              idvSessionId: recipient.idvSessionId,
             },
             data: {
               idvProvider: session.provider,
@@ -927,15 +980,56 @@ export const filesRoute = new Hono<HonoEnv>()
                 },
               }),
             });
+
+            return {
+              outcome: 'CREATED' as const,
+            };
           }
 
-          return updated.count;
+          const currentRecipient = await tx.recipient.findUnique({
+            where: {
+              id: recipient.id,
+            },
+            select: {
+              signingStatus: true,
+              idvStatus: true,
+              idvSessionId: true,
+            },
+          });
+
+          if (currentRecipient?.idvStatus === IdvVerificationStatus.VERIFIED) {
+            return {
+              outcome: 'ALREADY_VERIFIED' as const,
+            };
+          }
+
+          if (
+            currentRecipient &&
+            currentRecipient.signingStatus === SigningStatus.NOT_SIGNED &&
+            currentRecipient.idvSessionId !== recipient.idvSessionId
+          ) {
+            return {
+              outcome: 'CONFLICT' as const,
+            };
+          }
+
+          return {
+            outcome: 'INELIGIBLE' as const,
+          };
         });
 
         c.header('Cache-Control', 'private, no-store');
 
-        if (updatedCount === 0) {
+        if (idvOutcome.outcome === 'ALREADY_VERIFIED') {
           return c.json({ required: true, status: IdvVerificationStatus.VERIFIED, alreadyVerified: true }, 200);
+        }
+
+        if (idvOutcome.outcome === 'CONFLICT') {
+          return c.json({ error: 'An identity verification session is already being initialized' }, 409);
+        }
+
+        if (idvOutcome.outcome === 'INELIGIBLE') {
+          return c.json({ error: 'Envelope is no longer eligible for identity verification' }, 403);
         }
 
         return c.json(

@@ -19,7 +19,7 @@ import { z } from 'zod';
 
 import type { HonoEnv } from '../../router';
 
-const EXPORT_DB_BATCH_SIZE = 500;
+const EXPORT_DB_BATCH_SIZE = 1000;
 
 const ZAdminAuditLogsExportQuerySchema = z.object({
   format: z.enum(['jsonl', 'csv']).optional().default('jsonl'),
@@ -27,7 +27,7 @@ const ZAdminAuditLogsExportQuerySchema = z.object({
   to: z.string().datetime().optional(),
   organisationId: z.string().min(1).optional(),
   cursor: z.string().min(1).max(512).optional(),
-  limit: z.coerce.number().int().min(1).max(10_000).optional().default(1000),
+  limit: z.coerce.number().int().min(1).max(EXPORT_DB_BATCH_SIZE).optional().default(500),
 });
 
 const ZExportCursorSchema = z.object({
@@ -456,67 +456,48 @@ export const siemExportRoute = new Hono<HonoEnv>().get(
       return null;
     };
 
-    if (limit <= EXPORT_DB_BATCH_SIZE) {
-      const pageRecords: SiemExportRecord[] = [];
+    // Pre-evaluate the bounded page (<= EXPORT_DB_BATCH_SIZE) so deterministic pagination
+    // headers (`X-Has-More`, `X-Next-Cursor`) are always emitted before body streaming begins.
+    const pageRecords: SiemExportRecord[] = [];
 
-      while (pageRecords.length < limit) {
-        const record = await popNextRecord();
+    while (pageRecords.length < limit) {
+      const record = await popNextRecord();
 
-        if (!record) {
-          break;
-        }
-
-        pageRecords.push(record);
+      if (!record) {
+        break;
       }
 
-      // Snapshot cursor state BEFORE peeking ahead so the lookahead record is not skipped on the next page.
-      const nextCursorPayload: ExportCursor = {
-        ...(docAfter ? { doc: { t: docAfter.t.toISOString(), id: docAfter.id } } : {}),
-        ...(usalAfter ? { usal: { t: usalAfter.t.toISOString(), id: usalAfter.id } } : {}),
-      };
+      pageRecords.push(record);
+    }
 
-      const lookahead = await popNextRecord();
-      const hasMore = lookahead !== null;
+    // Snapshot cursor state BEFORE peeking ahead so the lookahead record is not skipped on the next page.
+    const nextCursorPayload: ExportCursor = {
+      ...(docAfter ? { doc: { t: docAfter.t.toISOString(), id: docAfter.id } } : {}),
+      ...(usalAfter ? { usal: { t: usalAfter.t.toISOString(), id: usalAfter.id } } : {}),
+    };
 
-      c.header('X-Has-More', String(hasMore));
+    const lookahead = await popNextRecord();
+    const hasMore = lookahead !== null;
 
-      if (hasMore) {
-        c.header('X-Next-Cursor', encodeExportCursor(nextCursorPayload));
-      }
+    c.header('X-Has-More', String(hasMore));
 
-      return stream(c, async (writer) => {
-        if (format === 'csv') {
-          await writer.write(SIEM_EXPORT_CSV_HEADER);
-
-          for (const record of pageRecords) {
-            await writer.write(formatSiemExportCsvRow(record));
-          }
-
-          return;
-        }
-
-        for (const record of pageRecords) {
-          await writer.write(formatSiemExportJsonlLine(record));
-        }
-      });
+    if (hasMore) {
+      c.header('X-Next-Cursor', encodeExportCursor(nextCursorPayload));
     }
 
     return stream(c, async (writer) => {
       if (format === 'csv') {
         await writer.write(SIEM_EXPORT_CSV_HEADER);
-      }
 
-      let emitted = 0;
-
-      while (emitted < limit) {
-        const record = await popNextRecord();
-
-        if (!record) {
-          break;
+        for (const record of pageRecords) {
+          await writer.write(formatSiemExportCsvRow(record));
         }
 
-        await writer.write(format === 'csv' ? formatSiemExportCsvRow(record) : formatSiemExportJsonlLine(record));
-        emitted += 1;
+        return;
+      }
+
+      for (const record of pageRecords) {
+        await writer.write(formatSiemExportJsonlLine(record));
       }
     });
   },

@@ -7,6 +7,7 @@ const DELIVER_SIEM_EVENT_JOB_ID = 'internal.deliver-siem-event';
 
 const ZDeliverSiemEventJobPayloadSchema = z.object({
   event: ZSiemAuditEventPayloadSchema,
+  targetScope: z.enum(['ORGANISATION', 'INSTANCE']).optional(),
 });
 
 export type TDeliverSiemEventJobPayload = z.infer<typeof ZDeliverSiemEventJobPayloadSchema>;

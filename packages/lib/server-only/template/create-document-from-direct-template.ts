@@ -32,7 +32,7 @@ import { ZSignatureLevelSchema } from '../../types/signature-level';
 import { mapEnvelopeToWebhookDocumentPayload, ZWebhookDocumentSchema } from '../../types/webhook-payload';
 import type { ApiRequestMetadata } from '../../universal/extract-request-metadata';
 import { getFileServerSide } from '../../universal/upload/get-file.server';
-import { putPdfFileServerSide } from '../../universal/upload/put-file.server';
+import { putFileServerSide, putPdfFileServerSide } from '../../universal/upload/put-file.server';
 import { isRequiredField } from '../../utils/advanced-fields-helpers';
 import { extractDerivedDocumentMeta } from '../../utils/document';
 import type { CreateDocumentAuditLogDataResponse } from '../../utils/document-audit-logs';
@@ -60,6 +60,8 @@ import {
 } from '../../utils/recipients';
 import { redactAuditFieldValue } from '../../utils/redact-audit-field';
 import { assertRecipientFieldsComplete } from '../../utils/signing-items';
+import { assertEnvelopeAccessPolicy } from '../auth/enforce-access-policy';
+import { assertOrgEncryptionKeyNotRevoked } from '../crypto/cmek-envelope';
 import { encryptExistingEnvelopeDocumentDataIfCmekEnabled } from '../crypto/encrypt-existing-envelope-data';
 import { loadContentImages } from '../data-content/load-content-images';
 import { extractRecipientAutoInsertValues, sendDocument } from '../document/send-document';
@@ -85,6 +87,7 @@ export type CreateDocumentFromDirectTemplateOptions = {
   signedFieldValues: TDirectTemplateSignedFieldValue[];
   templateUpdatedAt: Date;
   requestMetadata: ApiRequestMetadata;
+  getHeader?: (headerName: string) => string | undefined | null;
   user?: {
     id: number;
     name?: string;
@@ -125,6 +128,7 @@ export const createDocumentFromDirectTemplate = async ({
   nextSigner,
   esignConsent,
   requestMetadata,
+  getHeader,
   user,
 }: CreateDocumentFromDirectTemplateOptions): Promise<TCreateDocumentFromDirectTemplateResponse> => {
   const directRecipientEmail = providedDirectRecipientEmail.toLowerCase();
@@ -178,6 +182,11 @@ export const createDocumentFromDirectTemplate = async ({
                   envelopeContentImageCount: true,
                 },
               },
+              organisationGlobalSettings: {
+                select: {
+                  accessPolicyJson: true,
+                },
+              },
             },
           },
         },
@@ -227,6 +236,34 @@ export const createDocumentFromDirectTemplate = async ({
       message: 'Invalid or missing direct recipient',
     });
   }
+
+  await assertEnvelopeAccessPolicy({
+    envelopeId: directTemplateEnvelope.id,
+    orgAccessPolicy: directTemplateEnvelope.team.organisation.organisationGlobalSettings.accessPolicyJson,
+    envelopeAccessPolicy: directTemplateEnvelope.accessPolicyJson,
+    getHeader: getHeader ?? (() => undefined),
+    remoteAddress: requestMetadata.requestMetadata.socketRemoteAddress ?? null,
+    recipient: {
+      id: directTemplateRecipient.id,
+      email: directRecipientEmail,
+      name: initialDirectRecipientName ?? directTemplateRecipient.name,
+    },
+  });
+
+  if (
+    directTemplateEnvelope.accessPinHash ||
+    directTemplateEnvelope.requireIdv ||
+    directTemplateEnvelope.requireFreshStepUp ||
+    directTemplateRecipient.accessPinHash ||
+    directTemplateRecipient.requireIdv
+  ) {
+    throw new AppError(AppErrorCode.FORBIDDEN, {
+      message: 'Direct template links cannot be used when PIN, IDV, or step-up authentication is required',
+      statusCode: 403,
+    });
+  }
+
+  await assertOrgEncryptionKeyNotRevoked(directTemplateEnvelope.team.organisationId);
 
   const recipientsWithMissingFields = getRecipientsWithMissingFields(
     recipients,
@@ -619,6 +656,26 @@ export const createDocumentFromDirectTemplate = async ({
         images: contentImages,
       });
 
+      // Never share the template's raw S3 key as initialData (shredding one document would corrupt the template).
+      let unsharedInitialData: string | undefined;
+
+      if (itemContents.length > 0) {
+        const storedInitial = await putFileServerSide(
+          {
+            name: `${titleToUse}_initial.pdf`,
+            type: 'application/pdf',
+            arrayBuffer: async () => Promise.resolve(buffer),
+          },
+          {
+            tenant: {
+              organisationId: directTemplateEnvelope.team.organisationId,
+              teamId: directTemplateEnvelope.teamId,
+            },
+          },
+        );
+        unsharedInitialData = storedInitial.data;
+      }
+
       const { documentData: newDocumentData } = await putPdfFileServerSide(
         {
           name: titleToUse,
@@ -626,8 +683,7 @@ export const createDocumentFromDirectTemplate = async ({
           arrayBuffer: async () => Promise.resolve(envelopeItemWithContents),
         },
         {
-          // Kept as the initial data so the original PDF survives the rendered contents.
-          initialData: item.documentData.data,
+          initialData: unsharedInitialData,
           tenant: {
             organisationId: directTemplateEnvelope.team.organisationId,
             teamId: directTemplateEnvelope.teamId,
@@ -680,6 +736,7 @@ export const createDocumentFromDirectTemplate = async ({
         status: DocumentStatus.PENDING,
         externalId: directTemplateExternalId,
         visibility: settings.documentVisibility,
+        accessPolicyJson: directTemplateEnvelope.accessPolicyJson ?? undefined,
         envelopeItems: {
           createMany: {
             data: envelopeItemsToCreate,
@@ -705,6 +762,8 @@ export const createDocumentFromDirectTemplate = async ({
                 sendStatus: recipient.role === RecipientRole.CC ? SendStatus.SENT : SendStatus.NOT_SENT,
                 signingStatus: recipient.role === RecipientRole.CC ? SigningStatus.SIGNED : SigningStatus.NOT_SIGNED,
                 signingOrder: resolveSigningOrder(recipient.id),
+                accessPinHash: recipient.accessPinHash,
+                requireIdv: recipient.requireIdv,
                 token: nanoid(),
               };
             }),

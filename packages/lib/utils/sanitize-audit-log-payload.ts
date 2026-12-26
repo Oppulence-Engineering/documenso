@@ -36,7 +36,6 @@ const SENSITIVE_KEY_WORDS = new Set([
   'cookie',
   'authorization',
   'bearer',
-  'sad',
 ]);
 
 const isDisallowedAuditKey = (rawKey: string): boolean => {

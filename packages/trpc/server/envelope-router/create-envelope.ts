@@ -206,6 +206,8 @@ export const createEnvelopeRouteCaller = async ({
     accessAuth: recipient.accessAuth,
     actionAuth: recipient.actionAuth,
     routingConditionJson: recipient.routingConditionJson ?? null,
+    accessPin: recipient.accessPin,
+    requireIdv: recipient.requireIdv,
     fields: recipient.fields?.map((field) => ({
       ...field,
       documentDataId: getDocumentDataId(field.identifier),

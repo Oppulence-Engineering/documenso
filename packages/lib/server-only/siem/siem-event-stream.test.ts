@@ -74,4 +74,29 @@ describe('real-time Standard Webhooks V2 SIEM event stream (F030b / #43)', () =>
     expect(matchesSiemCategoryFilter('security', ['auth', 'security'])).toBe(true);
     expect(matchesSiemCategoryFilter('signing', ['auth', 'security'])).toBe(false);
   });
+
+  it('redacts PII and credentials in buildUserSecuritySiemAuditEvent', () => {
+    const event = buildUserSecuritySiemAuditEvent({
+      organisationId: 'org_siem',
+      eventType: UserSecurityAuditLogType.SIGN_IN_2FA_FAIL,
+      userId: 99,
+      rawMetadata: {
+        email: 'admin@corp.example',
+        twoFactorSecret: 'JBSWY3DPEHPK3PXP',
+        backupCodes: ['1111-2222'],
+        password: 'SuperSecretPassword!',
+        token: 'raw_session_token',
+        ipAddress: '198.51.100.7',
+      },
+    });
+
+    const serialized = JSON.stringify(event);
+    expect(serialized).not.toContain('admin@corp.example');
+    expect(serialized).not.toContain('JBSWY3DPEHPK3PXP');
+    expect(serialized).not.toContain('1111-2222');
+    expect(serialized).not.toContain('SuperSecretPassword!');
+    expect(serialized).not.toContain('raw_session_token');
+    expect(event.actorIdHash).toMatch(/^[a-f0-9]{32}$/);
+    expect(event.category).toBe('security');
+  });
 });

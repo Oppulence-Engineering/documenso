@@ -102,6 +102,6 @@ export class AzureBlobProvider implements StorageProvider {
 
   async deleteFile(key: string): Promise<void> {
     const containerClient = this.serviceClient.getContainerClient(this.containerName);
-    await containerClient.deleteBlob(key);
+    await containerClient.getBlobClient(key).deleteIfExists();
   }
 }

@@ -421,10 +421,8 @@ export const completeDocumentWithToken = async ({
       }
 
       if (verifiedStepUp) {
-        // Single-use replay protection: consume the step-up assertion hash atomically under the envelope lock.
-        const replayHash = createHash('sha256')
-          .update(`stepup:${lockedRecipient.id}:${verifiedStepUp.assertionHash}`, 'utf8')
-          .digest('hex');
+        // Single-use replay protection across all envelopes: consume the step-up assertion hash atomically.
+        const replayHash = createHash('sha256').update(`stepup:${verifiedStepUp.assertionHash}`, 'utf8').digest('hex');
 
         try {
           await tx.consumedRecipientOtp.create({

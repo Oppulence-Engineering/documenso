@@ -1,7 +1,8 @@
 import { prisma } from '@documenso/prisma';
 import { DocumentDataType, EncryptionKeyStatus } from '@prisma/client';
 
-import { getFileServerSide } from '../../universal/upload/get-file.server';
+import { AppError, AppErrorCode } from '../../errors/app-error';
+import { getRawFileBytesServerSide } from '../../universal/upload/get-file.server';
 import { getStorageProvider } from '../../universal/upload/providers';
 import { putFileServerSide } from '../../universal/upload/put-file.server';
 import { isCmekEncryptedPayload } from './cmek-envelope';
@@ -31,7 +32,18 @@ export const encryptExistingEnvelopeDocumentDataIfCmekEnabled = async ({
     },
   });
 
-  if (!orgKey || orgKey.status !== EncryptionKeyStatus.ACTIVE) {
+  if (!orgKey) {
+    return;
+  }
+
+  if (orgKey.status === EncryptionKeyStatus.REVOKED) {
+    throw new AppError(AppErrorCode.FORBIDDEN, {
+      message: 'Organisation encryption key has been revoked',
+      statusCode: 403,
+    });
+  }
+
+  if (orgKey.status !== EncryptionKeyStatus.ACTIVE) {
     return;
   }
 
@@ -65,13 +77,12 @@ export const encryptExistingEnvelopeDocumentDataIfCmekEnabled = async ({
         return { type: storageType, value: rawValue, oldS3Key: null };
       }
 
-      const existingBytes = await getFileServerSide({
+      const rawBytes = await getRawFileBytesServerSide({
         type: storageType,
         data: rawValue,
-        cmekContext,
       });
 
-      if (isCmekEncryptedPayload(existingBytes)) {
+      if (isCmekEncryptedPayload(rawBytes)) {
         return { type: storageType, value: rawValue, oldS3Key: null };
       }
 
@@ -79,7 +90,7 @@ export const encryptExistingEnvelopeDocumentDataIfCmekEnabled = async ({
         {
           name: fileName,
           type: 'application/pdf',
-          arrayBuffer: async () => Promise.resolve(existingBytes),
+          arrayBuffer: async () => Promise.resolve(rawBytes),
         },
         {
           tenant: {

@@ -8,6 +8,71 @@ import { isRecipientIdvSatisfied } from '../idv/identity-verification-provider';
 import { isRecipientAuthorized } from './is-recipient-authorized';
 import { verifyRecipientOtpSessionCookie } from './recipient-access-otp-session';
 
+export type AssertRecipientTokenAccessPolicyOptions = {
+  token: string;
+  getHeader?: (headerName: string) => string | undefined | null;
+  socketRemoteAddress?: string | null;
+};
+
+/**
+ * Enforces organisation + envelope network/geo access policy for pre-auth recipient
+ * token endpoints (OTP request, OTP verification, signing status polling).
+ */
+export const assertRecipientTokenAccessPolicy = async ({
+  token,
+  getHeader,
+  socketRemoteAddress,
+}: AssertRecipientTokenAccessPolicyOptions) => {
+  const recipient = await prisma.recipient.findFirst({
+    where: {
+      token,
+    },
+    select: {
+      id: true,
+      email: true,
+      name: true,
+      envelope: {
+        select: {
+          id: true,
+          accessPolicyJson: true,
+          team: {
+            select: {
+              organisation: {
+                select: {
+                  organisationGlobalSettings: {
+                    select: {
+                      accessPolicyJson: true,
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+
+  if (!recipient) {
+    return null;
+  }
+
+  await assertEnvelopeAccessPolicy({
+    envelopeId: recipient.envelope.id,
+    orgAccessPolicy: recipient.envelope.team.organisation.organisationGlobalSettings.accessPolicyJson,
+    envelopeAccessPolicy: recipient.envelope.accessPolicyJson,
+    getHeader: getHeader ?? (() => undefined),
+    remoteAddress: socketRemoteAddress ?? null,
+    recipient: {
+      id: recipient.id,
+      email: recipient.email,
+      name: recipient.name,
+    },
+  });
+
+  return recipient;
+};
+
 export type AssertRecipientTokenAccessOptions = {
   token: string;
   cookieHeader: string | null | undefined;

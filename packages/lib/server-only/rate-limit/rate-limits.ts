@@ -69,6 +69,14 @@ export const startRecipientIdvRateLimit = createRateLimit({
   window: '15m',
 });
 
+export const issueStepUpReceiptRateLimit = createRateLimit({
+  action: 'envelope.step-up-issue',
+  failClosed: true,
+  max: 5,
+  globalMax: 50,
+  window: '15m',
+});
+
 // ---- Auth (Tier 2 - Unauthenticated) ----
 
 export const loginRateLimit = createRateLimit({

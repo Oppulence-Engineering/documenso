@@ -46,6 +46,7 @@ import type { TRecipientRoutingCondition } from '../../utils/routing-condition';
 import { buildTeamWhereQuery } from '../../utils/teams';
 import { hashAccessPin } from '../auth/access-pin';
 import { assertStepUpAuthCounselCleared } from '../auth/step-up-assertion';
+import { assertOrgEncryptionKeyNotRevoked } from '../crypto/cmek-envelope';
 import { encryptExistingEnvelopeDocumentDataIfCmekEnabled } from '../crypto/encrypt-existing-envelope-data';
 import { incrementDocumentId, incrementTemplateId } from '../envelope/increment-id';
 import { assertOrganisationRatesAndLimits } from '../rate-limit/assert-organisation-rates-and-limits';
@@ -231,6 +232,8 @@ export const createEnvelope = async ({
       message: 'Team not found',
     });
   }
+
+  await assertOrgEncryptionKeyNotRevoked(team.organisationId);
 
   if (validationWebhookId) {
     await assertValidationWebhookAccessible({

@@ -1,4 +1,5 @@
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
+import { assertRecipientTokenAccessPolicy } from '@documenso/lib/server-only/document/assert-recipient-token-access';
 import { prisma } from '@documenso/prisma';
 import { DocumentStatus, EnvelopeType, RecipientRole, SigningStatus } from '@prisma/client';
 
@@ -19,6 +20,12 @@ export const signingStatusEnvelopeRoute = maybeAuthenticatedProcedure
       input: {
         token,
       },
+    });
+
+    await assertRecipientTokenAccessPolicy({
+      token,
+      getHeader: (headerName) => ctx.req.headers.get(headerName),
+      socketRemoteAddress: ctx.metadata.requestMetadata.socketRemoteAddress,
     });
 
     const envelope = await prisma.envelope.findFirst({

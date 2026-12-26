@@ -11,7 +11,26 @@ import type { TDeliverSiemEventJobPayload } from './deliver-siem-event';
 const SIEM_DELIVERY_CONCURRENCY = 5;
 
 export const run = async ({ payload, io }: { payload: TDeliverSiemEventJobPayload; io: JobRunIO }) => {
-  const { event } = payload;
+  const { event, targetScope } = payload;
+
+  const scopeFilters: Prisma.WebhookWhereInput[] = [];
+
+  if (targetScope !== 'INSTANCE' && event.organisationId) {
+    scopeFilters.push({
+      scope: WebhookScope.ORGANISATION,
+      organisationId: event.organisationId,
+    });
+  }
+
+  if (targetScope !== 'ORGANISATION') {
+    scopeFilters.push({
+      scope: WebhookScope.INSTANCE,
+    });
+  }
+
+  if (scopeFilters.length === 0) {
+    return;
+  }
 
   const webhooks = await prisma.webhook.findMany({
     where: {
@@ -20,19 +39,7 @@ export const run = async ({ payload, io }: { payload: TDeliverSiemEventJobPayloa
       events: {
         has: WEBHOOK_V2_EVENT_TYPE.SIEM_AUDIT_EVENT,
       },
-      OR: [
-        ...(event.organisationId
-          ? [
-              {
-                scope: WebhookScope.ORGANISATION,
-                organisationId: event.organisationId,
-              },
-            ]
-          : []),
-        {
-          scope: WebhookScope.INSTANCE,
-        },
-      ],
+      OR: scopeFilters,
     },
     select: {
       id: true,

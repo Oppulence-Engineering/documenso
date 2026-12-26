@@ -790,6 +790,7 @@ model DocumentAuditLog {
 
   @@unique([envelopeId, sequenceNumber])
   @@index([envelopeId])
+  @@index([createdAt, id])
 }
 
 enum DocumentDataType {

@@ -1,3 +1,4 @@
+import { assertRecipientTokenAccessPolicy } from '@documenso/lib/server-only/document/assert-recipient-token-access';
 import { requestRecipientSmsOtp } from '@documenso/lib/server-only/sms-otp/sms-otp';
 
 import { procedure } from '../trpc';
@@ -11,6 +12,12 @@ export const accessAuthRequestSmsOtpRoute = procedure
   .output(ZAccessAuthRequestSmsOtpResponseSchema)
   .mutation(async ({ input, ctx }) => {
     const { token } = input;
+
+    await assertRecipientTokenAccessPolicy({
+      token,
+      getHeader: (headerName) => ctx.req.headers.get(headerName),
+      socketRemoteAddress: ctx.metadata.requestMetadata.socketRemoteAddress,
+    });
 
     return await requestRecipientSmsOtp({
       token,

@@ -2,6 +2,8 @@ import { formatPath } from '@documenso/lib/constants/app';
 import { Button } from '@documenso/ui/primitives/button';
 import { Input } from '@documenso/ui/primitives/input';
 import { Label } from '@documenso/ui/primitives/label';
+import { msg } from '@lingui/core/macro';
+import { useLingui } from '@lingui/react';
 import { Trans } from '@lingui/react/macro';
 import { IdvVerificationStatus } from '@prisma/client';
 import { KeyRoundIcon, ShieldCheckIcon } from 'lucide-react';
@@ -22,6 +24,7 @@ export type DocumentSigningPinIdvGateProps =
     };
 
 export const DocumentSigningPinIdvGate = (props: DocumentSigningPinIdvGateProps) => {
+  const { _ } = useLingui();
   const revalidator = useRevalidator();
   const [pin, setPin] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -34,7 +37,7 @@ export const DocumentSigningPinIdvGate = (props: DocumentSigningPinIdvGateProps)
     const trimmedPin = pin.trim();
 
     if (!trimmedPin) {
-      setErrorMessage('Please enter the document access PIN.');
+      setErrorMessage(_(msg`Please enter the document access PIN.`));
       return;
     }
 
@@ -54,13 +57,13 @@ export const DocumentSigningPinIdvGate = (props: DocumentSigningPinIdvGateProps)
 
       if (!response.ok) {
         const body = (await response.json().catch(() => null)) as { error?: string } | null;
-        setErrorMessage(body?.error ?? 'Invalid access PIN.');
+        setErrorMessage(body?.error ?? _(msg`Invalid access PIN.`));
         return;
       }
 
       void revalidator.revalidate();
     } catch {
-      setErrorMessage('PIN verification request failed. Please try again.');
+      setErrorMessage(_(msg`PIN verification request failed. Please try again.`));
     } finally {
       setIsSubmitting(false);
     }
@@ -83,7 +86,7 @@ export const DocumentSigningPinIdvGate = (props: DocumentSigningPinIdvGateProps)
       } | null;
 
       if (!response.ok) {
-        setErrorMessage(body?.error ?? 'Unable to start identity verification.');
+        setErrorMessage(body?.error ?? _(msg`Unable to start identity verification.`));
         return;
       }
 
@@ -97,9 +100,9 @@ export const DocumentSigningPinIdvGate = (props: DocumentSigningPinIdvGateProps)
         return;
       }
 
-      setErrorMessage('Identity verification provider did not return a redirect URL.');
+      setErrorMessage(_(msg`Identity verification provider did not return a redirect URL.`));
     } catch {
-      setErrorMessage('Identity verification request failed. Please try again.');
+      setErrorMessage(_(msg`Identity verification request failed. Please try again.`));
     } finally {
       setIsSubmitting(false);
     }

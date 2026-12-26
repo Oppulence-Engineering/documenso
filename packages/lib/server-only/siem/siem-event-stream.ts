@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { prisma, registerAuditLogWriteListener } from '@documenso/prisma';
-import { UserSecurityAuditLogType } from '@prisma/client';
+import { UserSecurityAuditLogType, WebhookScope } from '@prisma/client';
 import { z } from 'zod';
 
 import { jobs } from '../../jobs/client';
@@ -207,12 +207,16 @@ export const buildUserSecuritySiemAuditEvent = ({
  * Enqueues a normalized SIEM event onto the dedicated low-priority BullMQ SIEM queue
  * completely asynchronously so SIEM endpoint outages never add latency to signing routes.
  */
-export const dispatchSiemAuditEventNonBlocking = (event: SiemAuditEventPayload): void => {
+export const dispatchSiemAuditEventNonBlocking = (
+  event: SiemAuditEventPayload,
+  targetScope?: 'ORGANISATION' | 'INSTANCE',
+): void => {
   void jobs
     .triggerJob({
       name: 'internal.deliver-siem-event',
       payload: {
         event,
+        ...(targetScope ? { targetScope } : {}),
       },
     })
     .catch((err) => {
@@ -234,13 +238,13 @@ const hasEnabledSiemSubscriber = async (organisationId: string | null): Promise<
         ...(organisationId
           ? [
               {
+                scope: WebhookScope.ORGANISATION,
                 organisationId,
               },
             ]
           : []),
         {
-          organisationId: null,
-          teamId: null,
+          scope: WebhookScope.INSTANCE,
         },
       ],
     },
@@ -289,12 +293,10 @@ export const registerSiemAuditLogBridge = (): void => {
               },
             });
 
-            if (!envelope) {
-              continue;
+            if (envelope) {
+              teamId = envelope.teamId;
+              organisationId = envelope.team.organisationId;
             }
-
-            teamId = envelope.teamId;
-            organisationId = envelope.team.organisationId;
           }
 
           if (!(await hasEnabledSiemSubscriber(organisationId))) {
@@ -302,22 +304,6 @@ export const registerSiemAuditLogBridge = (): void => {
           }
 
           const rowId = typeof row.id === 'string' ? row.id : undefined;
-
-          if (rowId) {
-            const committed = await prisma.documentAuditLog.findUnique({
-              where: {
-                id: rowId,
-              },
-              select: {
-                id: true,
-              },
-            });
-
-            if (!committed) {
-              continue;
-            }
-          }
-
           const userId = typeof row.userId === 'number' ? row.userId : null;
           const email = typeof row.email === 'string' ? row.email : null;
           const actorType: 'USER' | 'RECIPIENT' | 'SYSTEM' = userId !== null ? 'USER' : email ? 'RECIPIENT' : 'SYSTEM';
@@ -351,36 +337,86 @@ export const registerSiemAuditLogBridge = (): void => {
             continue;
           }
 
-          if (!(await hasEnabledSiemSubscriber(null))) {
+          const memberships = await prisma.organisationMember.findMany({
+            where: {
+              userId,
+            },
+            select: {
+              organisationId: true,
+            },
+          });
+
+          const orgIds = Array.from(new Set(memberships.map((m) => m.organisationId)));
+
+          const matchingWebhooks = await prisma.webhook.findMany({
+            where: {
+              enabled: true,
+              version: WEBHOOK_VERSION.V2,
+              events: {
+                has: WEBHOOK_V2_EVENT_TYPE.SIEM_AUDIT_EVENT,
+              },
+              OR: [
+                ...(orgIds.length > 0
+                  ? [
+                      {
+                        scope: WebhookScope.ORGANISATION,
+                        organisationId: {
+                          in: orgIds,
+                        },
+                      },
+                    ]
+                  : []),
+                {
+                  scope: WebhookScope.INSTANCE,
+                },
+              ],
+            },
+            select: {
+              scope: true,
+              organisationId: true,
+            },
+          });
+
+          if (matchingWebhooks.length === 0) {
             continue;
           }
 
           const rowId = typeof row.id === 'number' ? row.id : undefined;
+          const occurredAt = row.createdAt instanceof Date ? row.createdAt : new Date();
 
-          if (rowId !== undefined) {
-            const committed = await prisma.userSecurityAuditLog.findUnique({
-              where: {
-                id: rowId,
-              },
-              select: {
-                id: true,
-              },
+          const subscribedOrgIds = Array.from(
+            new Set(
+              matchingWebhooks
+                .filter((wh) => wh.scope === WebhookScope.ORGANISATION && wh.organisationId !== null)
+                .map((wh) => wh.organisationId as string),
+            ),
+          );
+
+          for (const orgId of subscribedOrgIds) {
+            const orgEvent = buildUserSecuritySiemAuditEvent({
+              eventId: rowId !== undefined ? `usal_${rowId}_${orgId}` : undefined,
+              organisationId: orgId,
+              eventType,
+              userId,
+              occurredAt,
             });
 
-            if (!committed) {
-              continue;
-            }
+            dispatchSiemAuditEventNonBlocking(orgEvent, 'ORGANISATION');
           }
 
-          const event = buildUserSecuritySiemAuditEvent({
-            eventId: rowId !== undefined ? `usal_${rowId}` : undefined,
-            organisationId: null,
-            eventType,
-            userId,
-            occurredAt: row.createdAt instanceof Date ? row.createdAt : new Date(),
-          });
+          const hasInstanceSubscriber = matchingWebhooks.some((wh) => wh.scope === WebhookScope.INSTANCE);
 
-          dispatchSiemAuditEventNonBlocking(event);
+          if (hasInstanceSubscriber) {
+            const instanceEvent = buildUserSecuritySiemAuditEvent({
+              eventId: rowId !== undefined ? `usal_${rowId}` : undefined,
+              organisationId: null,
+              eventType,
+              userId,
+              occurredAt,
+            });
+
+            dispatchSiemAuditEventNonBlocking(instanceEvent, 'INSTANCE');
+          }
         }
       }
     })().catch((err) => {

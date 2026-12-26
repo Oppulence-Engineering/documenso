@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { verifyTwoFactorAuthenticationToken } from '@documenso/lib/server-only/2fa/verify-2fa-token';
 import {
@@ -7,10 +8,12 @@ import {
 } from '@documenso/lib/server-only/auth/step-up-assertion';
 import { assertRecipientTokenAccess } from '@documenso/lib/server-only/document/assert-recipient-token-access';
 import { isRecipientAuthorized } from '@documenso/lib/server-only/document/is-recipient-authorized';
+import { assertRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limit-middleware';
+import { issueStepUpReceiptRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limits';
 import { DocumentAuth } from '@documenso/lib/types/document-auth';
 import { createDocumentAuthOptions } from '@documenso/lib/utils/document-auth';
 import { prisma } from '@documenso/prisma';
-import { DocumentStatus, EnvelopeType, SigningStatus } from '@prisma/client';
+import { DocumentStatus, EnvelopeType, Prisma, SigningStatus } from '@prisma/client';
 
 import { authenticatedProcedure } from '../trpc';
 import { ZIssueStepUpReceiptRequestSchema, ZIssueStepUpReceiptResponseSchema } from './issue-step-up-receipt.types';
@@ -21,6 +24,13 @@ export const issueStepUpReceiptRoute = authenticatedProcedure
   .output(ZIssueStepUpReceiptResponseSchema)
   .mutation(async ({ input, ctx }) => {
     assertStepUpAuthCounselCleared();
+
+    assertRateLimit(
+      await issueStepUpReceiptRateLimit.check({
+        ip: ctx.metadata.requestMetadata.ipAddress ?? 'unknown',
+        identifier: String(ctx.user.id),
+      }),
+    );
 
     const { token } = input;
 
@@ -72,7 +82,7 @@ export const issueStepUpReceiptRoute = authenticatedProcedure
         },
       });
 
-      if (!userRecord || !userRecord.twoFactorEnabled) {
+      if (!userRecord || !userRecord.twoFactorEnabled || !userRecord.twoFactorSecret) {
         throw new AppError(AppErrorCode.UNAUTHORIZED, {
           message: 'Two-factor authentication is not enabled for this account',
           statusCode: 401,
@@ -90,6 +100,29 @@ export const issueStepUpReceiptRoute = authenticatedProcedure
           message: 'Invalid two-factor authentication code',
           statusCode: 401,
         });
+      }
+
+      // Single-use TOTP consumption prevents minting multiple step-up receipts within the 90s TOTP window.
+      const totpReplayDigest = createHash('sha256')
+        .update(`stepup-totp-v1:${userRecord.id}:${input.totpCode.trim()}`, 'utf8')
+        .digest('hex');
+
+      try {
+        await prisma.consumedRecipientOtp.create({
+          data: {
+            digest: totpReplayDigest,
+            expiresAt: new Date(Date.now() + 90_000),
+          },
+        });
+      } catch (error) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+          throw new AppError(AppErrorCode.UNAUTHORIZED, {
+            message: 'Two-factor authentication code has already been used',
+            statusCode: 401,
+          });
+        }
+
+        throw error;
       }
     } else {
       const isPasskeyValid = await isRecipientAuthorized({

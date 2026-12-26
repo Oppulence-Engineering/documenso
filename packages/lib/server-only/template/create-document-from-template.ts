@@ -47,7 +47,7 @@ import { ZSignatureLevelSchema } from '../../types/signature-level';
 import { mapEnvelopeToWebhookDocumentPayload, ZWebhookDocumentSchema } from '../../types/webhook-payload';
 import type { ApiRequestMetadata } from '../../universal/extract-request-metadata';
 import { getFileServerSide } from '../../universal/upload/get-file.server';
-import { putNormalizedPdfFileServerSide } from '../../universal/upload/put-file.server';
+import { putFileServerSide, putNormalizedPdfFileServerSide } from '../../universal/upload/put-file.server';
 import { extractDerivedDocumentMeta } from '../../utils/document';
 import { createDocumentAuditLogData } from '../../utils/document-audit-logs';
 import {
@@ -60,6 +60,7 @@ import { getCopiedEnvelopeItemTitle, mapSecondaryIdToTemplateId } from '../../ut
 import { buildEnvelopeContentCopyData } from '../../utils/envelope-content';
 import { assertFieldGroupsValid } from '../../utils/field-groups';
 import { buildTeamWhereQuery } from '../../utils/teams';
+import { assertOrgEncryptionKeyNotRevoked } from '../crypto/cmek-envelope';
 import { encryptExistingEnvelopeDocumentDataIfCmekEnabled } from '../crypto/encrypt-existing-envelope-data';
 import { getEnvelopeWhereInput } from '../envelope/get-envelope-by-id';
 import { incrementDocumentId } from '../envelope/increment-id';
@@ -392,6 +393,8 @@ export const createDocumentFromTemplate = async ({
     });
   }
 
+  await assertOrgEncryptionKeyNotRevoked(callerTeam.organisationId);
+
   if (folderId) {
     const folder = await prisma.folder.findUnique({
       where: {
@@ -516,7 +519,7 @@ export const createDocumentFromTemplate = async ({
         });
       }
 
-      let buffer = await getFileServerSide({
+      const originalBuffer = await getFileServerSide({
         ...documentDataToDuplicate,
         cmekContext: {
           organisationId: callerTeam.organisationId,
@@ -524,18 +527,38 @@ export const createDocumentFromTemplate = async ({
         },
       });
 
+      let buffer = originalBuffer;
+
       const titleToUse = getCopiedEnvelopeItemTitle({
         customTitle: foundCustomDocumentData?.title,
         templateItemTitle: item.title,
         envelopeTitle: finalEnvelopeTitle,
       });
 
+      let unsharedInitialData: string | undefined;
+
       if (formValues) {
         // eslint-disable-next-line require-atomic-updates
         buffer = await insertFormValuesInPdf({
-          pdf: Buffer.from(buffer),
+          pdf: Buffer.from(originalBuffer),
           formValues,
         });
+
+        // Upload an unshared copy of the pre-prefill PDF so shredding one document never affects the template.
+        const storedInitial = await putFileServerSide(
+          {
+            name: `${titleToUse}_initial.pdf`,
+            type: 'application/pdf',
+            arrayBuffer: async () => Promise.resolve(originalBuffer),
+          },
+          {
+            tenant: {
+              organisationId: callerTeam.organisationId,
+              teamId,
+            },
+          },
+        );
+        unsharedInitialData = storedInitial.data;
       }
 
       const { documentData: newDocumentData, filePageCount } = await putNormalizedPdfFileServerSide(
@@ -545,8 +568,9 @@ export const createDocumentFromTemplate = async ({
           arrayBuffer: async () => Promise.resolve(buffer),
         },
         {
-          initialData: documentDataToDuplicate.data,
+          initialData: unsharedInitialData,
           tenant: {
+            organisationId: callerTeam.organisationId,
             teamId,
           },
         },

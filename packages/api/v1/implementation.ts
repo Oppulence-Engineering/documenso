@@ -850,7 +850,13 @@ export const ApiContractV1Implementation = tsr.router(ApiContractV1, {
     }
 
     if (body.formValues) {
-      const pdf = await getFileServerSide(firstEnvelopeItemData);
+      const pdf = await getFileServerSide({
+        ...firstEnvelopeItemData,
+        cmekContext: {
+          organisationId: team.organisationId,
+          envelopeId: createdEnvelope.id,
+        },
+      });
 
       const prefilled = await insertFormValuesInPdf({
         pdf: Buffer.from(pdf),
@@ -867,6 +873,10 @@ export const ApiContractV1Implementation = tsr.router(ApiContractV1, {
           tenant: {
             teamId: team.id,
             organisationId: team.organisationId,
+          },
+          cmekContext: {
+            organisationId: team.organisationId,
+            envelopeId: createdEnvelope.id,
           },
         },
       );
