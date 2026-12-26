@@ -1,7 +1,6 @@
 import crypto from 'node:crypto';
 
-import type { Prisma } from '@documenso/prisma';
-import { RevisionCommentStatus } from '@prisma/client';
+import { type Prisma, RevisionCommentStatus } from '@prisma/client';
 
 export type VersionSnapshotLike = {
   id: string;

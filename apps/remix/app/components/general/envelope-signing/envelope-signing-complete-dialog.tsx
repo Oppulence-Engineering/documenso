@@ -114,7 +114,8 @@ export const EnvelopeSignerCompleteDialog = () => {
         });
       }
 
-      const handoffToken = 'handoffToken' in result ? result.handoffToken : undefined;
+      const handoffToken =
+        'handoffToken' in result && typeof result.handoffToken === 'string' ? result.handoffToken : undefined;
 
       if (onDocumentCompleted) {
         onDocumentCompleted({

@@ -626,7 +626,8 @@ const hasDisallowedTypstCode = (source: string): boolean => {
         }
 
         let wrappedInParens = false;
-        if (tokens[argIdx]?.kind === 'punct' && tokens[argIdx].value === '(') {
+        const openParenTok = tokens[argIdx];
+        if (openParenTok?.kind === 'punct' && openParenTok.value === '(') {
           wrappedInParens = true;
           argIdx += 1;
           while (tokens[argIdx]?.kind === 'newline') {
@@ -649,7 +650,8 @@ const hasDisallowedTypstCode = (source: string): boolean => {
           while (tokens[afterIdx]?.kind === 'newline') {
             afterIdx += 1;
           }
-          if (!(tokens[afterIdx]?.kind === 'punct' && tokens[afterIdx].value === ')')) {
+          const closeParenTok = tokens[afterIdx];
+          if (!(closeParenTok?.kind === 'punct' && closeParenTok.value === ')')) {
             return true;
           }
           afterIdx += 1;
@@ -742,7 +744,7 @@ const defaultTypstExecutor: TypstCompileExecutor = async ({
         http_proxy: 'http://127.0.0.1:0',
         https_proxy: 'http://127.0.0.1:0',
         NO_PROXY: '',
-      },
+      } as unknown as NodeJS.ProcessEnv,
     },
   );
 

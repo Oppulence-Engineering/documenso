@@ -550,8 +550,8 @@ model Envelope {
   reassignmentPolicy     ReassignmentPolicy @default(DISABLED)
   scheduledSendAt        DateTime?
   expiresAt              DateTime?
-  reminderScheduleJson   Json?
-  watermarkConfigJson    Json?
+  reminderScheduleJson   Json? /// [ReminderSchedule]
+  watermarkConfigJson    Json? /// [WatermarkConfig]
   distributionChannels   String[]           @default(["email"])
   visibility             DocumentVisibility @default(EVERYONE)
 

@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 
-import { type Prisma, prisma } from '@documenso/prisma';
-import type { RecipientAttestationType } from '@prisma/client';
+import { prisma } from '@documenso/prisma';
+import type { Prisma, RecipientAttestationType } from '@prisma/client';
 
 export const DEFAULT_IDV_ATTESTATION_TTL_DAYS = 90;
 

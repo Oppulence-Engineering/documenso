@@ -121,7 +121,12 @@ export const getEnvelopeEvidenceBundleRoute = authenticatedProcedure
       },
       documents,
       sealProof: (envelope.sealProof?.proof as Record<string, unknown> | null) ?? null,
-      auditChainVerification,
+      auditChainVerification: {
+        valid: auditChainVerification.valid,
+        verifiedCount: auditChainVerification.eventCount,
+        brokenAtSequence: auditChainVerification.brokenAtSequence ?? null,
+        chainHeadSha256: auditChainVerification.headSha256,
+      },
       auditLogs,
       batesPrefix,
       redactPii,
