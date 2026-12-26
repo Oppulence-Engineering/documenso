@@ -31,6 +31,7 @@ import { bodyLimitMiddleware } from './body-limit-middleware';
 import { type AppContext, appContext } from './context';
 import { csrfMiddleware } from './csrf-middleware';
 import { resolveEmbedSigningFrameAncestors } from './embed-csp';
+import { idempotencyMiddleware } from './idempotency-middleware';
 import { appMiddleware } from './middleware';
 import { FRAME_ANCESTORS_OVERRIDE_KEY, securityHeadersMiddleware } from './security-headers';
 import { openApiTrpcServerHandler } from './trpc/hono-trpc-open-api';
@@ -144,9 +145,11 @@ app.use('/api/v1/*', apiV1RateLimitMiddleware);
 app.use(`/api/v2/*`, cors());
 app.use('/api/v2/*', agplSourceLinkHeaderMiddleware);
 app.use('/api/v2/*', apiV2RateLimitMiddleware);
+app.use('/api/v2/*', idempotencyMiddleware);
 app.use(`/api/v2-beta/*`, cors());
 app.use('/api/v2-beta/*', agplSourceLinkHeaderMiddleware);
 app.use('/api/v2-beta/*', apiV2RateLimitMiddleware);
+app.use('/api/v2-beta/*', idempotencyMiddleware);
 
 // Auth server.
 app.route('/api/auth', auth);
