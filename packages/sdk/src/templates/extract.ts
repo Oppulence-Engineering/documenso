@@ -111,12 +111,35 @@ export type ExtractedW9AchData = {
   redactedExternalIds: string[];
 };
 
+export type ExtractedProposalData = {
+  templateId: 'proposal';
+  envelopeId: string;
+  status: string;
+  proposalNumber: string | null;
+  proposalTitle: string | null;
+  currency: string | null;
+  billingFrequency: string | null;
+  validUntilDate: string | null;
+  discountPercent: number | null;
+  billingContactEmail: string | null;
+  purchaseOrderNumber: string | null;
+  subtotalMinor: number | null;
+  taxTotalMinor: number | null;
+  grandTotalMinor: number | null;
+  netTotalMinor: number | null;
+  selectedItems: ExtractedLineItemRow[];
+  providerSignedAt: string | null;
+  prospectSignedAt: string | null;
+  redactedExternalIds: string[];
+};
+
 export type ExtractedContractDataMap = {
   msa: ExtractedMsaData;
   nda: ExtractedNdaData;
   sow: ExtractedSowData;
   'order-form': ExtractedOrderFormData;
   'w9-ach': ExtractedW9AchData;
+  proposal: ExtractedProposalData;
 };
 
 const indexByExternalId = (values: readonly StructuredFieldValueEntry[]): Map<string, StructuredFieldValueEntry> => {
@@ -376,6 +399,32 @@ export const extractContractStructuredData = <T extends ContractTemplateId>(
         vendorSignedAt: byId.get('w9.vendor_signature')?.signedAt ?? null,
         redactedExternalIds,
       } as ExtractedContractDataMap[T];
+
+    case 'proposal': {
+      const table = parseLineItems(byId.get('proposal.packages'));
+
+      return {
+        templateId: 'proposal',
+        envelopeId: payload.envelopeId,
+        status: payload.status,
+        proposalNumber: metaString(meta, 'proposalNumber'),
+        proposalTitle: metaString(meta, 'proposalTitle'),
+        currency: table.currency ?? metaString(meta, 'currency'),
+        billingFrequency: metaString(meta, 'billingFrequency'),
+        validUntilDate: readString(byId.get('proposal.valid_until_date')) ?? metaString(meta, 'validUntilDate'),
+        discountPercent: readNumeric(byId.get('proposal.discount_percent')) ?? metaNumber(meta, 'discountPercent'),
+        billingContactEmail: readString(byId.get('proposal.billing_contact_email')),
+        purchaseOrderNumber: readString(byId.get('proposal.purchase_order_number')),
+        subtotalMinor: table.subtotalMinor,
+        taxTotalMinor: table.taxTotalMinor,
+        grandTotalMinor: table.grandTotalMinor,
+        netTotalMinor: readMinorAmount(byId.get('proposal.net_total_minor')) ?? table.grandTotalMinor,
+        selectedItems: table.selectedItems,
+        providerSignedAt: byId.get('proposal.provider_signature')?.signedAt ?? null,
+        prospectSignedAt: byId.get('proposal.prospect_signature')?.signedAt ?? null,
+        redactedExternalIds,
+      } as ExtractedContractDataMap[T];
+    }
     default:
       throw new Error(`Unknown contract template ID: ${String(templateId)}`);
   }
