@@ -344,7 +344,7 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
 };
 
 type DecorateAndSignPdfOptions = {
-  envelope: Pick<Envelope, 'id' | 'title' | 'useLegacyFieldInsertion' | 'internalVersion'>;
+  envelope: Pick<Envelope, 'id' | 'title' | 'teamId' | 'useLegacyFieldInsertion' | 'internalVersion'>;
   envelopeItem: EnvelopeItem & { documentData: DocumentData };
   envelopeItemFields: Field[];
   envelopeItemContents: EnvelopeContent[];
@@ -450,7 +450,12 @@ const decorateAndSignPdf = async ({
       type: 'application/pdf',
       arrayBuffer: async () => Promise.resolve(pdfBytes),
     },
-    envelopeItem.documentData.initialData,
+    {
+      initialData: envelopeItem.documentData.initialData,
+      tenant: {
+        teamId: envelope.teamId,
+      },
+    },
   );
 
   return {

@@ -608,8 +608,14 @@ export const createDocumentFromDirectTemplate = async ({
           type: 'application/pdf',
           arrayBuffer: async () => Promise.resolve(envelopeItemWithContents),
         },
-        // Kept as the initial data so the original PDF survives the rendered contents.
-        item.documentData.data,
+        {
+          // Kept as the initial data so the original PDF survives the rendered contents.
+          initialData: item.documentData.data,
+          tenant: {
+            organisationId: directTemplateEnvelope.team.organisationId,
+            teamId: directTemplateEnvelope.teamId,
+          },
+        },
       );
 
       const newEnvelopeItemId = prefixedId('envelope_item');

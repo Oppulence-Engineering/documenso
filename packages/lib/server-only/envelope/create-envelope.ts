@@ -264,11 +264,18 @@ export const createEnvelope = async ({
 
         const titleToUse = item.title || title;
 
-        const { documentData: newDocumentData } = await putPdfFileServerSide({
-          name: titleToUse,
-          type: 'application/pdf',
-          arrayBuffer: async () => Promise.resolve(normalizedPdf),
-        });
+        const { documentData: newDocumentData } = await putPdfFileServerSide(
+          {
+            name: titleToUse,
+            type: 'application/pdf',
+            arrayBuffer: async () => Promise.resolve(normalizedPdf),
+          },
+          {
+            tenant: {
+              teamId,
+            },
+          },
+        );
 
         return {
           title: titleToUse.endsWith('.pdf') ? titleToUse.slice(0, -4) : titleToUse,

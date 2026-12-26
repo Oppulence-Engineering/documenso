@@ -7,7 +7,8 @@ import { match } from 'ts-pattern';
 import { AppError } from '../../errors/app-error';
 import { createDocumentData } from '../../server-only/document-data/create-document-data';
 import { normalizePdf } from '../../server-only/pdf/normalize-pdf';
-import { uploadS3File } from './server-actions';
+import { resolveTenantKeyPrefix, uploadS3File } from './server-actions';
+import type { TenantKeyScope } from './tenant-key';
 
 type File = {
   name: string;
@@ -15,12 +16,20 @@ type File = {
   arrayBuffer: () => Promise<ArrayBuffer | Uint8Array>;
 };
 
+export type PutPdfFileOptions = {
+  initialData?: string;
+  tenant?: TenantKeyScope;
+};
+
 /**
  * Uploads a document file to the appropriate storage location and creates
  * a document data record.
  */
-export const putPdfFileServerSide = async (file: File, initialData?: string) => {
+export const putPdfFileServerSide = async (file: File, initialDataOrOptions?: string | PutPdfFileOptions) => {
   const isEncryptedDocumentsAllowed = false; // Was feature flag.
+
+  const options: PutPdfFileOptions =
+    typeof initialDataOrOptions === 'string' ? { initialData: initialDataOrOptions } : (initialDataOrOptions ?? {});
 
   const arrayBuffer = await file.arrayBuffer();
 
@@ -38,9 +47,11 @@ export const putPdfFileServerSide = async (file: File, initialData?: string) => 
     file.name = `${file.name}.pdf`;
   }
 
-  const { type, data } = await putFileServerSide(file);
+  const { type, data } = await putFileServerSide(file, {
+    tenant: options.tenant,
+  });
 
-  const createdData = await createDocumentData({ type, data, initialData });
+  const createdData = await createDocumentData({ type, data, initialData: options.initialData });
 
   return {
     documentData: createdData,
@@ -51,6 +62,7 @@ export const putPdfFileServerSide = async (file: File, initialData?: string) => 
 type PutNormalizedPdfFileOptions = {
   flattenForm?: boolean;
   initialData?: string;
+  tenant?: TenantKeyScope;
 };
 
 /**
@@ -58,7 +70,7 @@ type PutNormalizedPdfFileOptions = {
  */
 export const putNormalizedPdfFileServerSide = async (
   file: File,
-  { initialData, ...normalizePdfOptions }: PutNormalizedPdfFileOptions = {},
+  { initialData, tenant, ...normalizePdfOptions }: PutNormalizedPdfFileOptions = {},
 ) => {
   const buffer = Buffer.from(await file.arrayBuffer());
 
@@ -66,11 +78,14 @@ export const putNormalizedPdfFileServerSide = async (
 
   const fileName = file.name.endsWith('.pdf') ? file.name : `${file.name}.pdf`;
 
-  const uploadedFile = await putFileServerSide({
-    name: fileName,
-    type: 'application/pdf',
-    arrayBuffer: async () => Promise.resolve(normalized),
-  });
+  const uploadedFile = await putFileServerSide(
+    {
+      name: fileName,
+      type: 'application/pdf',
+      arrayBuffer: async () => Promise.resolve(normalized),
+    },
+    { tenant },
+  );
 
   const documentData = await createDocumentData({
     type: uploadedFile.type,
@@ -84,15 +99,19 @@ export const putNormalizedPdfFileServerSide = async (
   };
 };
 
+export type PutFileServerSideOptions = {
+  tenant?: TenantKeyScope;
+};
+
 /**
  * Uploads a file to the appropriate storage location.
  */
-export const putFileServerSide = async (file: File) => {
+export const putFileServerSide = async (file: File, options?: PutFileServerSideOptions) => {
   const NEXT_PUBLIC_UPLOAD_TRANSPORT = env('NEXT_PUBLIC_UPLOAD_TRANSPORT');
 
   return await match(NEXT_PUBLIC_UPLOAD_TRANSPORT)
-    .with('s3', async () => putFileInObjectStorage(file))
-    .with('azure-blob', async () => putFileInObjectStorage(file))
+    .with('s3', async () => putFileInObjectStorage(file, options))
+    .with('azure-blob', async () => putFileInObjectStorage(file, options))
     .otherwise(async () => putFileInDatabase(file));
 };
 
@@ -109,7 +128,7 @@ const putFileInDatabase = async (file: File) => {
   };
 };
 
-const putFileInObjectStorage = async (file: File) => {
+const putFileInObjectStorage = async (file: File, options?: PutFileServerSideOptions) => {
   const buffer = await file.arrayBuffer();
 
   const blob = new Blob([buffer], { type: file.type });
@@ -118,7 +137,9 @@ const putFileInObjectStorage = async (file: File) => {
     type: file.type,
   });
 
-  const { key } = await uploadS3File(newFile);
+  const tenantPrefix = await resolveTenantKeyPrefix(options?.tenant);
+
+  const { key } = await uploadS3File(newFile, { tenantPrefix });
 
   return {
     type: DocumentDataType.S3_PATH,

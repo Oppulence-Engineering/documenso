@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { checkInputAgainstScope, readTeamReferences } from './check-input-against-scope';
+import { checkInputAgainstScope, extractSecondaryReferences, readTeamReferences } from './check-input-against-scope';
 
 const team = { kind: 'team' as const, apiTokenId: 1, teamId: 7, organisationId: 'org_a' };
 const org = { kind: 'organisation' as const, apiTokenId: 1, teamId: null, organisationId: 'org_a' };
@@ -10,6 +10,7 @@ describe('checkInputAgainstScope', () => {
   it('allows anything for instance tokens', () => {
     expect(checkInputAgainstScope(instance, { organisationId: 'org_z', teamId: 99 }, '/organisation/x')).toBeNull();
     expect(checkInputAgainstScope(instance, {}, '/admin/user/1')).toBeNull();
+    expect(checkInputAgainstScope(instance, { name: 'New Org' }, '/organisation/create')).toBeNull();
   });
 
   it('rejects TEAM tokens on organisation and admin paths', () => {
@@ -28,14 +29,13 @@ describe('checkInputAgainstScope', () => {
     expect(checkInputAgainstScope(team, { teamId: 7 }, '/document')).toBeNull();
     expect(checkInputAgainstScope(team, { teamId: 8 }, '/document')).toMatchObject({ status: 403 });
     expect(checkInputAgainstScope(team, { transferTeamId: 8 }, '/document')).toMatchObject({ status: 403 });
+    expect(checkInputAgainstScope(team, { excludeTeamId: 8 }, '/document')).toMatchObject({ status: 403 });
   });
 
-  it('readTeamReferences collects every team-naming key', () => {
-    expect(readTeamReferences({ teamId: 1, transferTeamId: 2, teamReference: 'acme', other: 'x' })).toEqual([
-      '1',
-      'acme',
-      '2',
-    ]);
+  it('readTeamReferences collects every team-naming key including excludeTeamId', () => {
+    expect(
+      readTeamReferences({ teamId: 1, transferTeamId: 2, teamReference: 'acme', excludeTeamId: 3, other: 'x' }),
+    ).toEqual(['1', 'acme', '2', '3']);
     expect(readTeamReferences(undefined)).toEqual([]);
   });
 
@@ -50,12 +50,54 @@ describe('checkInputAgainstScope', () => {
     });
   });
 
-  it('ORG token cannot call admin paths', () => {
+  it('ORG token cannot call admin paths or create new organisations', () => {
     expect(checkInputAgainstScope(org, {}, '/admin/user/1')).toMatchObject({ status: 403 });
+    expect(checkInputAgainstScope(org, { name: 'Sibling' }, '/organisation/create')).toMatchObject({ status: 403 });
   });
 
   it('ignores non-object input', () => {
     expect(checkInputAgainstScope(org, undefined, '/organisation/x')).toBeNull();
     expect(checkInputAgainstScope(org, 'string', '/organisation/x')).toBeNull();
+  });
+});
+
+describe('extractSecondaryReferences', () => {
+  it('extracts top-level and nested secondary resource references', () => {
+    const refs = extractSecondaryReferences(
+      {
+        organisationId: 'org_a',
+        memberIds: ['mem_1', 'mem_2'],
+        invitationId: 'inv_1',
+        groups: [{ organisationGroupId: 'grp_1' }, { organisationGroupId: 'grp_2' }],
+        envelopeId: 'envelope_abc',
+        documentId: 42,
+        webhookId: 'wh_1',
+      },
+      '/organisation/{organisationId}/groups/create',
+    );
+
+    expect(refs).toEqual({
+      organisationGroupIds: ['grp_1', 'grp_2'],
+      teamGroupIds: [],
+      organisationMemberIds: ['mem_1', 'mem_2'],
+      teamMemberIds: [],
+      invitationIds: ['inv_1'],
+      envelopeIds: ['envelope_abc'],
+      numericEnvelopeIds: [42],
+      webhookIds: ['wh_1'],
+    });
+  });
+
+  it('routes memberId to teamMemberIds on team member endpoints and captures webhook id', () => {
+    expect(
+      extractSecondaryReferences({ teamId: 5, memberId: 'tmem_1' }, '/team/{teamId}/member/{memberId}/delete'),
+    ).toMatchObject({
+      teamMemberIds: ['tmem_1'],
+      organisationMemberIds: [],
+    });
+
+    expect(extractSecondaryReferences({ id: 'wh_99' }, '/organisation/{organisationId}/webhook/{id}')).toMatchObject({
+      webhookIds: ['wh_99'],
+    });
   });
 });

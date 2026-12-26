@@ -78,6 +78,9 @@ export const useEnvelopeRoute = authenticatedProcedure
         // We disable flattening here since `createDocumentFromTemplate` will handle it.
         const { documentData } = await putNormalizedPdfFileServerSide(file, {
           flattenForm: false,
+          tenant: {
+            teamId: ctx.teamId,
+          },
         });
 
         return {

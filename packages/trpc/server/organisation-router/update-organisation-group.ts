@@ -28,11 +28,14 @@ export const updateOrganisationGroupRoute = authenticatedProcedure
       },
     });
 
+    const scopedOrganisationId =
+      ctx.scope?.kind === 'organisation' ? (ctx.scope.organisationId ?? undefined) : undefined;
+
     const organisationGroup = await prisma.organisationGroup.findFirst({
       where: {
         id,
         organisation: buildOrganisationWhereQuery({
-          organisationId: undefined,
+          organisationId: scopedOrganisationId,
           userId: user.id,
           roles: ORGANISATION_MEMBER_ROLE_PERMISSIONS_MAP['MANAGE_ORGANISATION'],
         }),

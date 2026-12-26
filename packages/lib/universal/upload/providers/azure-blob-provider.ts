@@ -1,4 +1,3 @@
-import path from 'node:path';
 import {
   BlobSASPermissions,
   BlobServiceClient,
@@ -6,11 +5,16 @@ import {
   StorageSharedKeyCredential,
 } from '@azure/storage-blob';
 import { env } from '@documenso/lib/utils/env';
-import slugify from '@sindresorhus/slugify';
 
 import { ONE_HOUR } from '../../../constants/time';
-import { alphaid } from '../../id';
-import type { PresignedUrl, StorageProvider, UploadFileInput, UploadFileResult } from './storage-provider';
+import { buildObjectStorageKey } from '../tenant-key';
+import type {
+  PresignedUrl,
+  PresignPostOptions,
+  StorageProvider,
+  UploadFileInput,
+  UploadFileResult,
+} from './storage-provider';
 
 export class AzureBlobProvider implements StorageProvider {
   private serviceClient: BlobServiceClient;
@@ -50,18 +54,19 @@ export class AzureBlobProvider implements StorageProvider {
     return `${blobClient.url}?${sasToken}`;
   }
 
-  async getPresignPostUrl(fileName: string, _contentType: string, userId?: number): Promise<PresignedUrl> {
-    const { name, ext } = path.parse(fileName);
+  async getPresignPostUrl(
+    fileName: string,
+    _contentType: string,
+    userIdOrOptions?: number | PresignPostOptions,
+  ): Promise<PresignedUrl> {
+    const options: PresignPostOptions =
+      typeof userIdOrOptions === 'number' ? { userId: userIdOrOptions } : (userIdOrOptions ?? {});
 
-    let slugified = slugify(name);
-    if (slugified.length === 0 || slugified.length > 100) {
-      slugified = alphaid(8);
-    }
-
-    let key = `${alphaid(12)}/${slugified}${ext}`;
-    if (userId) {
-      key = `${userId}/${key}`;
-    }
+    const key = buildObjectStorageKey({
+      fileName,
+      userId: options.userId,
+      tenantPrefix: options.tenantPrefix,
+    });
 
     const url = this.buildSasUrl(key, BlobSASPermissions.parse('cw'));
     return { key, url };
@@ -78,8 +83,10 @@ export class AzureBlobProvider implements StorageProvider {
   }
 
   async uploadFile(input: UploadFileInput): Promise<UploadFileResult> {
-    const { name, ext } = path.parse(input.name);
-    const key = `${alphaid(12)}/${slugify(name)}${ext}`;
+    const key = buildObjectStorageKey({
+      fileName: input.name,
+      tenantPrefix: input.tenantPrefix,
+    });
 
     const containerClient = this.serviceClient.getContainerClient(this.containerName);
     const blockBlobClient = containerClient.getBlockBlobClient(key);
