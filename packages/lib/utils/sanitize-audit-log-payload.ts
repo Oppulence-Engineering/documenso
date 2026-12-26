@@ -89,10 +89,7 @@ const sanitizeValue = (value: unknown, depth: number): unknown => {
  * raw customText) and guarantees field insertion/prefill payloads never store
  * plaintext signer text or raw signature image data.
  */
-export const sanitizeAuditLogPayload = <T extends TDocumentAuditLog['type']>(
-  type: T,
-  data: Extract<TDocumentAuditLog, { type: T }>['data'],
-): Extract<TDocumentAuditLog, { type: T }>['data'] => {
+export const sanitizeAuditLogPayload = <TData>(type: TDocumentAuditLog['type'], data: TData): TData => {
   const sanitized = sanitizeValue(data, 0) as Record<string, unknown>;
 
   if (
@@ -133,5 +130,5 @@ export const sanitizeAuditLogPayload = <T extends TDocumentAuditLog['type']>(
   }
 
   // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
-  return sanitized as Extract<TDocumentAuditLog, { type: T }>['data'];
+  return sanitized as unknown as TData;
 };

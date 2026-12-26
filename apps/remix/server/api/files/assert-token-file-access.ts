@@ -1,0 +1,121 @@
+import { getOptionalSession } from '@documenso/auth/server/lib/utils/get-session';
+import { verifyRecipientOtpSessionCookie } from '@documenso/lib/server-only/document/recipient-access-otp-session';
+import { DocumentAccessAuth } from '@documenso/lib/types/document-auth';
+import { extractDocumentAuthMethods } from '@documenso/lib/utils/document-auth';
+import { prisma } from '@documenso/prisma';
+import type { Context } from 'hono';
+
+import type { HonoEnv } from '../../router';
+
+export type TokenFileAccessResult =
+  | {
+      allowed: true;
+      requiresAuth: boolean;
+    }
+  | {
+      allowed: false;
+      response: Response;
+    };
+
+/**
+ * Enforces pre-view ACCESS authentication (ACCOUNT, TWO_FACTOR_AUTH, and
+ * EXTERNAL_TWO_FACTOR_AUTH) on all `/api/files/token/:token/*` byte-streaming
+ * endpoints. QR verification tokens (`qr_*`) for completed certificates remain
+ * exempt.
+ *
+ * Returns a `403` JSON response with `Cache-Control: private, no-store` and
+ * zero PDF/image bytes whenever required access authentication has not been
+ * satisfied.
+ */
+export const assertTokenFileAccess = async (c: Context<HonoEnv>, token: string): Promise<TokenFileAccessResult> => {
+  if (token.startsWith('qr_')) {
+    return {
+      allowed: true,
+      requiresAuth: false,
+    };
+  }
+
+  const recipient = await prisma.recipient.findFirst({
+    where: {
+      token,
+    },
+    select: {
+      id: true,
+      email: true,
+      envelopeId: true,
+      authOptions: true,
+      envelope: {
+        select: {
+          authOptions: true,
+        },
+      },
+    },
+  });
+
+  if (!recipient) {
+    return {
+      allowed: true,
+      requiresAuth: false,
+    };
+  }
+
+  const { derivedRecipientAccessAuth } = extractDocumentAuthMethods({
+    documentAuth: recipient.envelope.authOptions,
+    recipientAuth: recipient.authOptions,
+  });
+
+  if (derivedRecipientAccessAuth.length === 0) {
+    return {
+      allowed: true,
+      requiresAuth: false,
+    };
+  }
+
+  const requires2FA = derivedRecipientAccessAuth.some(
+    (method) => method === DocumentAccessAuth.TWO_FACTOR_AUTH || method === DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH,
+  );
+
+  if (requires2FA) {
+    const hasVerifiedOtpSession = verifyRecipientOtpSessionCookie({
+      cookieHeader: c.req.header('cookie'),
+      envelopeId: recipient.envelopeId,
+      recipientId: recipient.id,
+    });
+
+    if (!hasVerifiedOtpSession) {
+      c.header('Cache-Control', 'private, no-store');
+      return {
+        allowed: false,
+        response: c.json(
+          {
+            error: 'Recipient OTP authentication required before accessing document files',
+            code: 'RECIPIENT_ACCESS_OTP_REQUIRED',
+          },
+          403,
+        ),
+      };
+    }
+  }
+
+  if (derivedRecipientAccessAuth.includes(DocumentAccessAuth.ACCOUNT)) {
+    const session = await getOptionalSession(c);
+    if (!session.isAuthenticated || session.user.email.toLowerCase() !== recipient.email.toLowerCase()) {
+      c.header('Cache-Control', 'private, no-store');
+      return {
+        allowed: false,
+        response: c.json(
+          {
+            error: 'Account authentication required before accessing document files',
+            code: 'RECIPIENT_ACCESS_ACCOUNT_REQUIRED',
+          },
+          403,
+        ),
+      };
+    }
+  }
+
+  return {
+    allowed: true,
+    requiresAuth: true,
+  };
+};

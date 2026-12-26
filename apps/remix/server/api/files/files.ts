@@ -1,14 +1,23 @@
 import { getOptionalNonEmbedSession } from '@documenso/auth/server/lib/session/embed-session-restrictions';
+import { getOptionalSession } from '@documenso/auth/server/lib/utils/get-session';
 import { APP_DOCUMENT_UPLOAD_SIZE_LIMIT } from '@documenso/lib/constants/app';
 import { AppError } from '@documenso/lib/errors/app-error';
+import { assertRecipientAccess2FA } from '@documenso/lib/server-only/document/assert-recipient-access-2fa';
+import {
+  buildRecipientOtpSetCookieHeader,
+  createRecipientOtpSessionCookieValue,
+} from '@documenso/lib/server-only/document/recipient-access-otp-session';
 import { verifyEmbeddingPresignToken } from '@documenso/lib/server-only/embedding-presign/verify-embedding-presign-token';
+import { DocumentAuth } from '@documenso/lib/types/document-auth';
 import { putNormalizedPdfFileServerSide } from '@documenso/lib/universal/upload/put-file.server';
 import { prisma } from '@documenso/prisma';
 import { sValidator } from '@hono/standard-validator';
 import type { Prisma } from '@prisma/client';
 import { Hono } from 'hono';
+import { z } from 'zod';
 
 import type { HonoEnv } from '../../router';
+import { assertTokenFileAccess } from './assert-token-file-access';
 import { checkEnvelopeFileAccess, handleEnvelopeItemFileRequest, resolveFileUploadUserId } from './files.helpers';
 import {
   ZGetEnvelopeItemFileDownloadRequestParamsSchema,
@@ -238,11 +247,103 @@ export const filesRoute = new Hono<HonoEnv>()
       }
     },
   )
+  .post(
+    '/token/:token/verify-otp',
+    sValidator(
+      'param',
+      z.object({
+        token: z.string().min(1),
+      }),
+    ),
+    sValidator(
+      'json',
+      z.object({
+        code: z.string().min(1).max(32),
+        method: z.enum(['email', 'authenticator', 'external']).default('email'),
+      }),
+    ),
+    async (c) => {
+      const { token } = c.req.valid('param');
+      const { code, method } = c.req.valid('json');
+      const { requestMetadata } = c.get('context');
+
+      const recipient = await prisma.recipient.findFirst({
+        where: {
+          token,
+        },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          envelopeId: true,
+          authOptions: true,
+          envelope: {
+            select: {
+              id: true,
+              authOptions: true,
+            },
+          },
+        },
+      });
+
+      if (!recipient) {
+        return c.json({ error: 'Not found' }, 404);
+      }
+
+      const session = await getOptionalSession(c);
+      const accessAuthOptions =
+        method === 'external'
+          ? {
+              type: DocumentAuth.EXTERNAL_TWO_FACTOR_AUTH,
+              token: code,
+            }
+          : {
+              type: DocumentAuth.TWO_FACTOR_AUTH,
+              token: code,
+              method,
+            };
+
+      try {
+        await assertRecipientAccess2FA({
+          envelope: recipient.envelope,
+          recipient,
+          accessAuthOptions,
+          userId: session.isAuthenticated ? session.user.id : undefined,
+          requestMetadata,
+        });
+      } catch (error) {
+        if (error instanceof AppError) {
+          const { status, body } = AppError.toRestAPIError(error);
+          return c.json({ error: body.message, code: error.code }, status);
+        }
+
+        return c.json({ error: 'OTP verification failed' }, 403);
+      }
+
+      const cookieValue = createRecipientOtpSessionCookieValue({
+        envelopeId: recipient.envelopeId,
+        recipientId: recipient.id,
+      });
+
+      const isSecure = c.req.url.startsWith('https://') || c.req.header('x-forwarded-proto') === 'https';
+
+      c.header('Set-Cookie', buildRecipientOtpSetCookieHeader(cookieValue, { isSecure }));
+      c.header('Cache-Control', 'private, no-store');
+
+      return c.json({ verified: true }, 200);
+    },
+  )
   .get(
     '/token/:token/envelopeItem/:envelopeItemId',
     sValidator('param', ZGetEnvelopeItemFileTokenRequestParamsSchema),
     async (c) => {
       const { token, envelopeItemId } = c.req.valid('param');
+
+      const accessCheck = await assertTokenFileAccess(c, token);
+
+      if (!accessCheck.allowed) {
+        return accessCheck.response;
+      }
 
       let envelopeWhereQuery: Prisma.EnvelopeItemWhereUniqueInput = {
         id: envelopeItemId,
@@ -280,7 +381,7 @@ export const filesRoute = new Hono<HonoEnv>()
         return c.json({ error: 'Document data not found' }, 404);
       }
 
-      return await handleEnvelopeItemFileRequest({
+      const response = await handleEnvelopeItemFileRequest({
         title: envelopeItem.title,
         status: envelopeItem.envelope.status,
         documentData: envelopeItem.documentData,
@@ -288,6 +389,12 @@ export const filesRoute = new Hono<HonoEnv>()
         isDownload: false,
         context: c,
       });
+
+      if (accessCheck.requiresAuth) {
+        response.headers.set('Cache-Control', 'private, no-store');
+      }
+
+      return response;
     },
   )
   .get(
@@ -296,6 +403,12 @@ export const filesRoute = new Hono<HonoEnv>()
     async (c) => {
       const { token, envelopeItemId, version } = c.req.valid('param');
 
+      const accessCheck = await assertTokenFileAccess(c, token);
+
+      if (!accessCheck.allowed) {
+        return accessCheck.response;
+      }
+
       let envelopeWhereQuery: Prisma.EnvelopeItemWhereUniqueInput = {
         id: envelopeItemId,
         envelope: {
@@ -332,7 +445,7 @@ export const filesRoute = new Hono<HonoEnv>()
         return c.json({ error: 'Document data not found' }, 404);
       }
 
-      return await handleEnvelopeItemFileRequest({
+      const response = await handleEnvelopeItemFileRequest({
         title: envelopeItem.title,
         status: envelopeItem.envelope.status,
         documentData: envelopeItem.documentData,
@@ -340,6 +453,12 @@ export const filesRoute = new Hono<HonoEnv>()
         isDownload: true,
         context: c,
       });
+
+      if (accessCheck.requiresAuth) {
+        response.headers.set('Cache-Control', 'private, no-store');
+      }
+
+      return response;
     },
   );
 

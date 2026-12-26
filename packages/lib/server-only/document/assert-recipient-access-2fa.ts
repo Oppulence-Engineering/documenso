@@ -18,12 +18,17 @@ export type AssertRecipientAccess2FAOptions = {
   accessAuthOptions?: TRecipientAccessAuth;
   userId?: number;
   requestMetadata?: RequestMetadata;
+  /**
+   * When true, the caller already passed the pre-view OTP challenge via a signed
+   * HttpOnly cookie bound to `(envelope.id, recipient.id)`.
+   */
+  hasVerifiedAccess2FASession?: boolean;
 };
 
 /**
- * Throws unless the recipient passes the 2FA that their access auth requires before they complete the document.
+ * Throws unless the recipient passes the 2FA that their access auth requires before they view or complete the document.
  * Each code counts against a per-recipient attempt limit, so a wrong guess cannot be repeated without bound.
- * Writes a validated or failed audit log for each checked code.
+ * Writes a validated or failed audit log including ipAddress and userAgent for each checked code.
  */
 export const assertRecipientAccess2FA = async ({
   envelope,
@@ -31,6 +36,7 @@ export const assertRecipientAccess2FA = async ({
   accessAuthOptions,
   userId,
   requestMetadata,
+  hasVerifiedAccess2FASession = false,
 }: AssertRecipientAccess2FAOptions) => {
   const { derivedRecipientAccessAuth } = extractDocumentAuthMethods({
     documentAuth: envelope.authOptions,
@@ -41,6 +47,10 @@ export const assertRecipientAccess2FA = async ({
     !derivedRecipientAccessAuth.includes(DocumentAuth.TWO_FACTOR_AUTH) &&
     !derivedRecipientAccessAuth.includes(DocumentAuth.EXTERNAL_TWO_FACTOR_AUTH)
   ) {
+    return;
+  }
+
+  if (hasVerifiedAccess2FASession && !accessAuthOptions) {
     return;
   }
 
@@ -83,6 +93,11 @@ export const assertRecipientAccess2FA = async ({
       data: createDocumentAuditLogData({
         type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_ACCESS_AUTH_2FA_FAILED,
         envelopeId: envelope.id,
+        user: {
+          email: recipient.email,
+          name: recipient.name,
+        },
+        requestMetadata,
         data: auditLogData,
       }),
     });
@@ -96,6 +111,11 @@ export const assertRecipientAccess2FA = async ({
     data: createDocumentAuditLogData({
       type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_ACCESS_AUTH_2FA_VALIDATED,
       envelopeId: envelope.id,
+      user: {
+        email: recipient.email,
+        name: recipient.name,
+      },
+      requestMetadata,
       data: auditLogData,
     }),
   });

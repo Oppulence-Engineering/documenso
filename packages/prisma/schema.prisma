@@ -1476,3 +1476,12 @@ model AdminTag {
   @@index([userId])
   @@index([organisationId])
 }
+
+model ConsumedRecipientOtp {
+  id        String   @id @default(cuid())
+  digest    String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([expiresAt])
+}

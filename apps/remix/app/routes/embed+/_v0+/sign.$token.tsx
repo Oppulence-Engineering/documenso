@@ -4,6 +4,7 @@ import { IS_BILLING_ENABLED } from '@documenso/lib/constants/app';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { captureServerEvent } from '@documenso/lib/server-only/analytics/capture-server-event';
 import { getDocumentAndSenderByToken } from '@documenso/lib/server-only/document/get-document-by-token';
+import { verifyRecipientOtpSessionCookie } from '@documenso/lib/server-only/document/recipient-access-otp-session';
 import { viewedDocument } from '@documenso/lib/server-only/document/viewed-document';
 import { resolveEmbedSignature } from '@documenso/lib/server-only/embedding/resolve-embed-signature';
 import { getEnvelopeForRecipientSigning } from '@documenso/lib/server-only/envelope/get-envelope-for-recipient-signing';
@@ -107,10 +108,20 @@ async function handleV1Loader({ params, request }: Route.LoaderArgs) {
     documentAuth: document.authOptions,
   });
 
+  const hasVerifiedOtpSession = verifyRecipientOtpSessionCookie({
+    cookieHeader: request.headers.get('cookie'),
+    envelopeId: document.envelopeId,
+    recipientId: recipient.id,
+  });
+
   const isAccessAuthValid = derivedRecipientAccessAuth.every((accesssAuth) =>
     match(accesssAuth)
       .with(DocumentAccessAuth.ACCOUNT, () => user && user.email === recipient.email)
-      .with(DocumentAccessAuth.TWO_FACTOR_AUTH, DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH, () => true) // Allow without account requirement
+      .with(
+        DocumentAccessAuth.TWO_FACTOR_AUTH,
+        DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH,
+        () => hasVerifiedOtpSession,
+      )
       .exhaustive(),
   );
 
@@ -222,9 +233,28 @@ async function handleV2Loader({ params, request }: Route.LoaderArgs) {
 
   const { user } = await getOptionalSession(request);
 
+  const recipientLookup = await prisma.recipient.findFirst({
+    where: {
+      token,
+    },
+    select: {
+      id: true,
+      envelopeId: true,
+    },
+  });
+
+  const hasVerifiedAccess2FASession = recipientLookup
+    ? verifyRecipientOtpSessionCookie({
+        cookieHeader: request.headers.get('cookie'),
+        envelopeId: recipientLookup.envelopeId,
+        recipientId: recipientLookup.id,
+      })
+    : false;
+
   const envelopeForSigning = await getEnvelopeForRecipientSigning({
     token,
     userId: user?.id,
+    hasVerifiedAccess2FASession,
   })
     .then((envelopeForSigning) => {
       return {

@@ -32,6 +32,12 @@ type IsRecipientAuthorizedOptions = {
    * using the user ID.
    */
   authOptions?: TDocumentAuthMethods;
+
+  /**
+   * Whether the caller holds a verified signed HttpOnly recipient OTP session cookie
+   * scoped strictly to `(recipient.envelopeId, recipient.id)`.
+   */
+  hasVerifiedAccess2FASession?: boolean;
 };
 
 const getUserByEmail = async (email: string) => {
@@ -57,6 +63,7 @@ export const isRecipientAuthorized = async ({
   recipient,
   userId,
   authOptions,
+  hasVerifiedAccess2FASession = false,
 }: IsRecipientAuthorizedOptions): Promise<boolean> => {
   const { derivedRecipientAccessAuth, derivedRecipientActionAuth } = extractDocumentAuthMethods({
     documentAuth: documentAuthOptions,
@@ -79,14 +86,24 @@ export const isRecipientAuthorized = async ({
     return true;
   }
 
-  // Early true return for ACCESS auth if all methods are 2FA since validation happens in ACCESS_2FA.
-  if (
-    type === 'ACCESS' &&
-    authMethods.every(
-      (method) => method === DocumentAuth.TWO_FACTOR_AUTH || method === DocumentAuth.EXTERNAL_TWO_FACTOR_AUTH,
-    )
-  ) {
-    return true;
+  // Pre-view ACCESS confidentiality gate: require a verified signed OTP session cookie
+  // whenever TWO_FACTOR_AUTH or EXTERNAL_TWO_FACTOR_AUTH is enabled on the envelope/recipient.
+  const requires2FAAccess = authMethods.some(
+    (method) => method === DocumentAuth.TWO_FACTOR_AUTH || method === DocumentAuth.EXTERNAL_TWO_FACTOR_AUTH,
+  );
+
+  if (type === 'ACCESS' && requires2FAAccess) {
+    if (!hasVerifiedAccess2FASession) {
+      return false;
+    }
+
+    if (
+      authMethods.every(
+        (method) => method === DocumentAuth.TWO_FACTOR_AUTH || method === DocumentAuth.EXTERNAL_TWO_FACTOR_AUTH,
+      )
+    ) {
+      return true;
+    }
   }
 
   // Create auth options when none are passed for account.
@@ -128,7 +145,7 @@ export const isRecipientAuthorized = async ({
     })
     .with({ type: DocumentAuth.TWO_FACTOR_AUTH }, async ({ token, method }) => {
       if (type === 'ACCESS') {
-        return true;
+        return hasVerifiedAccess2FASession;
       }
 
       if (type === 'ACCESS_2FA' && method === 'email') {
@@ -136,7 +153,7 @@ export const isRecipientAuthorized = async ({
           envelopeId: recipient.envelopeId,
           email: recipient.email,
           code: token,
-          window: 10, // 5 minutes worth of tokens
+          window: 20, // 10 minutes worth of 30s tokens (single-use)
         });
       }
 
@@ -166,7 +183,7 @@ export const isRecipientAuthorized = async ({
     })
     .with({ type: DocumentAuth.EXTERNAL_TWO_FACTOR_AUTH }, async ({ token }) => {
       if (type === 'ACCESS') {
-        return true;
+        return hasVerifiedAccess2FASession;
       }
 
       return await External2FA.validateCode({

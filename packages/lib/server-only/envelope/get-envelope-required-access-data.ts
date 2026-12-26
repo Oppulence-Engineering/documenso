@@ -2,6 +2,8 @@ import { prisma } from '@documenso/prisma';
 import { DocumentStatus, EnvelopeType } from '@prisma/client';
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
+import { DocumentAccessAuth } from '../../types/document-auth';
+import { extractDocumentAuthMethods } from '../../utils/document-auth';
 
 export const getEnvelopeRequiredAccessData = async ({ token }: { token: string }) => {
   const envelope = await prisma.envelope.findFirst({
@@ -48,8 +50,19 @@ export const getEnvelopeRequiredAccessData = async ({ token }: { token: string }
     },
   });
 
+  const { derivedRecipientAccessAuth } = extractDocumentAuthMethods({
+    documentAuth: envelope.authOptions,
+    recipientAuth: recipient.authOptions,
+  });
+
+  const requiresAccess2FA = derivedRecipientAccessAuth.some(
+    (method) => method === DocumentAccessAuth.TWO_FACTOR_AUTH || method === DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH,
+  );
+
   return {
     recipientEmail: recipient.email,
     recipientHasAccount: Boolean(recipientUserAccount),
+    requiresAccess2FA,
+    derivedRecipientAccessAuth,
   } as const;
 };
