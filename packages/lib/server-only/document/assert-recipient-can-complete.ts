@@ -40,6 +40,13 @@ export const assertRecipientCanComplete = (
 
   assertRecipientNotExpired(recipient);
 
+  if (recipient.signingStatus === SigningStatus.SKIPPED_BY_CONDITION) {
+    throw new AppError(AppErrorCode.FORBIDDEN, {
+      message: 'Recipient was skipped because their routing condition was not met',
+      statusCode: 403,
+    });
+  }
+
   if (recipient.signingStatus === SigningStatus.REJECTED) {
     throw new AppError(AppErrorCode.UNKNOWN_ERROR, {
       message: 'Recipient has already rejected the document',

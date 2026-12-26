@@ -390,15 +390,21 @@ type SequencingOptions = {
  */
 export const isRecipientTurnBySigningOrder = <T extends SignableRecipient>(
   recipients: T[],
-  currentRecipient: PositionedRecipient,
+  currentRecipient: PositionedRecipient & Partial<Pick<Recipient, 'signingStatus'>>,
   options: SequencingOptions = {},
-): boolean =>
-  !recipients.some(
+): boolean => {
+  if (currentRecipient.signingStatus === SigningStatus.SKIPPED_BY_CONDITION) {
+    return false;
+  }
+
+  return !recipients.some(
     (recipient) =>
       !isCcRecipient(recipient) &&
       recipient.signingStatus !== SigningStatus.SIGNED &&
+      recipient.signingStatus !== SigningStatus.SKIPPED_BY_CONDITION &&
       isRecipientBefore(recipient, currentRecipient, options),
   );
+};
 
 /**
  * Every pending recipient in the earliest pending step — the "active step".
@@ -465,7 +471,8 @@ export const getNextDictatableRecipient = <T extends SignableRecipient & Pick<Re
       recipient.id !== currentRecipientId &&
       !isCcRecipient(recipient) &&
       isSameSigningStep(recipient, currentRecipient) &&
-      recipient.signingStatus !== SigningStatus.SIGNED,
+      recipient.signingStatus !== SigningStatus.SIGNED &&
+      recipient.signingStatus !== SigningStatus.SKIPPED_BY_CONDITION,
   );
 
   if (hasUnsignedPeers) {

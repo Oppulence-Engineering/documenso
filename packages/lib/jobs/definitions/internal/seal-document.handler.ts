@@ -127,7 +127,10 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
     const isComplete =
       envelope.recipients.some((recipient) => recipient.signingStatus === SigningStatus.REJECTED) ||
       envelope.recipients.every(
-        (recipient) => recipient.signingStatus === SigningStatus.SIGNED || recipient.role === RecipientRole.CC,
+        (recipient) =>
+          recipient.signingStatus === SigningStatus.SIGNED ||
+          recipient.signingStatus === SigningStatus.SKIPPED_BY_CONDITION ||
+          recipient.role === RecipientRole.CC,
       );
 
     if (!isComplete) {
@@ -156,8 +159,15 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
     // Get the rejection reason from the rejected recipient
     const rejectionReason = rejectedRecipient?.rejectionReason ?? '';
 
+    const skippedRecipientIds = new Set(
+      envelope.recipients
+        .filter((recipient) => recipient.signingStatus === SigningStatus.SKIPPED_BY_CONDITION)
+        .map((recipient) => recipient.id),
+    );
+    const activeRecipientFields = fields.filter((field) => !skippedRecipientIds.has(field.recipientId));
+
     // Skip the field check if the document is rejected
-    if (!isRejected && hasIncompleteFields(envelope.internalVersion, fields)) {
+    if (!isRejected && hasIncompleteFields(envelope.internalVersion, activeRecipientFields)) {
       throw new Error(`Document ${envelope.id} has unsigned or invalid required fields`);
     }
 

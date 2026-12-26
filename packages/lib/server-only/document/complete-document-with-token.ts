@@ -26,6 +26,7 @@ import type { EnvelopeIdOptions } from '../../utils/envelope';
 import { mapSecondaryIdToDocumentId, unsafeBuildEnvelopeIdQuery } from '../../utils/envelope';
 import { getRecipientsInActiveSigningStep, isRecipientTurnBySigningOrder } from '../../utils/recipient-groups';
 import { isRecipientBefore } from '../../utils/recipients';
+import { evaluateRecipientRoutingCondition } from '../../utils/routing-condition';
 import { lockEnvelope } from '../envelope/lock-envelope';
 import { getIsRecipientsTurnToSign } from '../recipient/get-is-recipient-turn';
 import { assertSenderNotDisabled } from '../user/assert-user-not-disabled';
@@ -424,7 +425,7 @@ export const completeDocumentWithToken = async ({
     },
   });
 
-  const pendingRecipients = await prisma.recipient.findMany({
+  let pendingRecipients = await prisma.recipient.findMany({
     select: {
       id: true,
       signingOrder: true,
@@ -432,12 +433,11 @@ export const completeDocumentWithToken = async ({
       name: true,
       email: true,
       role: true,
+      routingConditionJson: true,
     },
     where: {
       envelopeId: envelope.id,
-      signingStatus: {
-        not: SigningStatus.SIGNED,
-      },
+      signingStatus: SigningStatus.NOT_SIGNED,
       role: {
         not: RecipientRole.CC,
       },
@@ -446,6 +446,85 @@ export const completeDocumentWithToken = async ({
     // if there is a tie.
     orderBy: [{ signingOrder: { sort: 'asc', nulls: 'last' } }, { id: 'asc' }],
   });
+
+  if (pendingRecipients.length > 0 && envelope.documentMeta?.signingOrder === DocumentSigningOrder.SEQUENTIAL) {
+    const sequencing = { strictlySequential: isTspEnvelope(envelope) };
+
+    const allEnvelopeFields = await prisma.field.findMany({
+      where: {
+        envelopeId: envelope.id,
+      },
+      select: {
+        externalId: true,
+        customText: true,
+        inserted: true,
+      },
+    });
+
+    // Deterministically advance past any sequential recipients whose routingConditionJson
+    // evaluates false, recording each skip in DocumentAuditLog before activating the next step.
+    while (pendingRecipients.length > 0) {
+      const candidateStep = getRecipientsInActiveSigningStep(pendingRecipients, sequencing);
+      const hasCompletedCurrentStep = candidateStep.every((pendingRecipient) =>
+        isRecipientBefore(recipient, pendingRecipient, sequencing),
+      );
+
+      if (!hasCompletedCurrentStep || candidateStep.length === 0) {
+        break;
+      }
+
+      const skippedIds: number[] = [];
+
+      for (const candidate of candidateStep) {
+        if (!candidate.routingConditionJson) {
+          continue;
+        }
+
+        const evaluation = evaluateRecipientRoutingCondition(candidate.routingConditionJson, allEnvelopeFields);
+
+        if (!evaluation.matched && evaluation.condition) {
+          const matchedCondition = evaluation.condition;
+          skippedIds.push(candidate.id);
+
+          await prisma.$transaction(async (tx) => {
+            await tx.recipient.update({
+              where: {
+                id: candidate.id,
+              },
+              data: {
+                signingStatus: SigningStatus.SKIPPED_BY_CONDITION,
+              },
+            });
+
+            await tx.documentAuditLog.create({
+              data: createDocumentAuditLogData({
+                type: DOCUMENT_AUDIT_LOG_TYPE.RECIPIENT_SKIPPED_BY_CONDITION,
+                envelopeId: envelope.id,
+                user: {
+                  name: recipientName,
+                  email: recipientEmail,
+                },
+                requestMetadata,
+                data: {
+                  recipientId: candidate.id,
+                  recipientEmail: candidate.email,
+                  recipientName: candidate.name,
+                  whenFieldExternalId: matchedCondition.whenFieldExternalId,
+                  operator: matchedCondition.operator,
+                },
+              }),
+            });
+          });
+        }
+      }
+
+      if (skippedIds.length === 0) {
+        break;
+      }
+
+      pendingRecipients = pendingRecipients.filter((pending) => !skippedIds.includes(pending.id));
+    }
+  }
 
   if (pendingRecipients.length > 0) {
     await jobs.triggerJob({
@@ -545,7 +624,11 @@ export const completeDocumentWithToken = async ({
       id: envelope.id,
       recipients: {
         every: {
-          OR: [{ signingStatus: SigningStatus.SIGNED }, { role: RecipientRole.CC }],
+          OR: [
+            { signingStatus: SigningStatus.SIGNED },
+            { signingStatus: SigningStatus.SKIPPED_BY_CONDITION },
+            { role: RecipientRole.CC },
+          ],
         },
       },
     },

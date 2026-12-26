@@ -72,7 +72,10 @@ import { getTeamSettings } from '../team/get-team-settings';
 import { triggerWebhook } from '../webhooks/trigger/trigger-webhook';
 import { getOrganisationTemplateWhereInput } from './get-organisation-template-by-id';
 
-type FinalRecipient = Pick<Recipient, 'name' | 'email' | 'role' | 'authOptions' | 'signingOrder' | 'token'> & {
+type FinalRecipient = Pick<
+  Recipient,
+  'name' | 'email' | 'role' | 'authOptions' | 'signingOrder' | 'token' | 'routingConditionJson'
+> & {
   templateRecipientId: number;
   fields: Field[];
 };
@@ -442,6 +445,7 @@ export const createDocumentFromTemplate = async ({
       role: templateRecipient.role,
       signingOrder: foundRecipient?.signingOrder ?? templateRecipient.signingOrder,
       authOptions: templateRecipient.authOptions,
+      routingConditionJson: templateRecipient.routingConditionJson ?? null,
       token: nanoid(),
     };
   });
@@ -464,6 +468,7 @@ export const createDocumentFromTemplate = async ({
         accessAuth: authOptions.accessAuth,
         actionAuth: authOptions.actionAuth,
       }),
+      routingConditionJson: null,
       token: nanoid(),
     };
   });
@@ -684,6 +689,7 @@ export const createDocumentFromTemplate = async ({
                 signingStatus: recipient.role === RecipientRole.CC ? SigningStatus.SIGNED : SigningStatus.NOT_SIGNED,
                 signingOrder: recipient.signingOrder,
                 token: recipient.token,
+                routingConditionJson: recipient.routingConditionJson ?? undefined,
               };
             }),
           },

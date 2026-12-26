@@ -41,6 +41,7 @@ import { extractDerivedDocumentMeta } from '../../utils/document';
 import { createDocumentAuthOptions, createRecipientAuthOptions } from '../../utils/document-auth';
 import { assertEnvelopeContentSaveWithinLimits } from '../../utils/envelope-content';
 import { assertFieldGroupAllowedForType, assertFieldGroupsValid } from '../../utils/field-groups';
+import type { TRecipientRoutingCondition } from '../../utils/routing-condition';
 import { buildTeamWhereQuery } from '../../utils/teams';
 import { incrementDocumentId, incrementTemplateId } from '../envelope/increment-id';
 import { assertOrganisationRatesAndLimits } from '../rate-limit/assert-organisation-rates-and-limits';
@@ -71,6 +72,7 @@ type CreateEnvelopeRecipientOptions = {
   signingOrder?: number;
   accessAuth?: TRecipientAccessAuthTypes[];
   actionAuth?: TRecipientActionAuthTypes[];
+  routingConditionJson?: TRecipientRoutingCondition | null;
   fields?: CreateEnvelopeRecipientFieldOptions[];
 };
 
@@ -564,6 +566,7 @@ export const createEnvelope = async ({
             sendStatus: recipient.role === RecipientRole.CC ? SendStatus.SENT : SendStatus.NOT_SENT,
             signingStatus: recipient.role === RecipientRole.CC ? SigningStatus.SIGNED : SigningStatus.NOT_SIGNED,
             authOptions: recipientAuthOptions,
+            routingConditionJson: recipient.routingConditionJson ?? undefined,
             fields: {
               createMany: {
                 data: recipientFieldsToCreate,

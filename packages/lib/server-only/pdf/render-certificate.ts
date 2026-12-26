@@ -481,9 +481,11 @@ const renderColumnThree = (options: RenderColumnOptions) => {
     value:
       recipient.signingStatus === SigningStatus.REJECTED
         ? recipient.rejectionReason || ''
-        : isOwner
-          ? i18n._(msg`I am the owner of this document`)
-          : i18n._(RECIPIENT_ROLE_SIGNING_REASONS[recipient.role]),
+        : recipient.signingStatus === SigningStatus.SKIPPED_BY_CONDITION
+          ? i18n._(msg`Skipped (condition not met)`)
+          : isOwner
+            ? i18n._(msg`I am the owner of this document`)
+            : i18n._(RECIPIENT_ROLE_SIGNING_REASONS[recipient.role]),
   });
 
   for (const [index, item] of itemsToRender.entries()) {

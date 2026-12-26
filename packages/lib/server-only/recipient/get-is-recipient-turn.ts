@@ -1,5 +1,5 @@
 import { prisma } from '@documenso/prisma';
-import { DocumentSigningOrder, EnvelopeType } from '@prisma/client';
+import { DocumentSigningOrder, EnvelopeType, SigningStatus } from '@prisma/client';
 
 import { isTspEnvelope } from '../../types/signature-level';
 import { isRecipientTurnBySigningOrder } from '../../utils/recipient-groups';
@@ -24,14 +24,14 @@ export async function getIsRecipientsTurnToSign({ token }: GetIsRecipientTurnOpt
     },
   });
 
-  if (envelope.documentMeta?.signingOrder !== DocumentSigningOrder.SEQUENTIAL) {
-    return true;
-  }
-
   const currentRecipient = envelope.recipients.find((recipient) => recipient.token === token);
 
-  if (!currentRecipient) {
+  if (!currentRecipient || currentRecipient.signingStatus === SigningStatus.SKIPPED_BY_CONDITION) {
     return false;
+  }
+
+  if (envelope.documentMeta?.signingOrder !== DocumentSigningOrder.SEQUENTIAL) {
+    return true;
   }
 
   return isRecipientTurnBySigningOrder(envelope.recipients, currentRecipient, {
