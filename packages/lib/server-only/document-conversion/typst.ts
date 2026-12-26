@@ -123,6 +123,23 @@ const skipTypstBlockComment = (src: string, start: number): number => {
   return i;
 };
 
+const skipTypstRaw = (src: string, start: number): number => {
+  let ticks = 0;
+  while (start + ticks < src.length && src[start + ticks] === '`') {
+    ticks += 1;
+  }
+
+  // In Typst syntax, exactly two backticks `` is an empty raw literal closing immediately.
+  if (ticks === 2) {
+    return start + 2;
+  }
+
+  const closeMarker = '`'.repeat(ticks);
+  const endIdx = src.indexOf(closeMarker, start + ticks);
+
+  return endIdx === -1 ? src.length : endIdx + ticks;
+};
+
 const readTypstString = (src: string, start: number): { value: string; next: number } => {
   let i = start + 1;
   let value = '';
@@ -130,7 +147,28 @@ const readTypstString = (src: string, start: number): { value: string; next: num
   while (i < src.length) {
     const ch = src[i];
     if (ch === '\\' && i + 1 < src.length) {
-      value += src[i + 1];
+      const esc = src[i + 1];
+      if (esc === 'u' && src[i + 2] === '{') {
+        const closeBrace = src.indexOf('}', i + 3);
+        if (closeBrace !== -1) {
+          const hex = src.slice(i + 3, closeBrace);
+          const cp = parseInt(hex, 16);
+          if (/^[0-9a-fA-F]+$/.test(hex) && Number.isFinite(cp) && cp <= 0x10ffff) {
+            value += String.fromCodePoint(cp);
+            i = closeBrace + 1;
+            continue;
+          }
+        }
+      }
+      if (esc === 'n') {
+        value += '\n';
+      } else if (esc === 'r') {
+        value += '\r';
+      } else if (esc === 't') {
+        value += '\t';
+      } else {
+        value += esc;
+      }
       i += 2;
       continue;
     }
@@ -178,13 +216,7 @@ const extractTypstCodeTokenStreams = (src: string): TypstCodeToken[][] => {
       }
 
       if (ch === '`') {
-        let ticks = 0;
-        while (i + ticks < src.length && src[i + ticks] === '`') {
-          ticks += 1;
-        }
-        const closeMarker = '`'.repeat(ticks);
-        const endIdx = src.indexOf(closeMarker, i + ticks);
-        i = endIdx === -1 ? src.length : endIdx + ticks;
+        i = skipTypstRaw(src, i);
         continue;
       }
 
@@ -205,7 +237,7 @@ const extractTypstCodeTokenStreams = (src: string): TypstCodeToken[][] => {
       }
 
       if (ch === '#') {
-        i = scanHashCodeEntry(i + 1);
+        i = scanHashCodeEntry(i + 1, stopOnCloseBracket);
         continue;
       }
 
@@ -250,6 +282,11 @@ const extractTypstCodeTokenStreams = (src: string): TypstCodeToken[][] => {
         const { value, next } = readTypstString(src, i);
         tokens.push({ kind: 'string', value });
         i = next;
+        continue;
+      }
+
+      if (ch === '`') {
+        i = skipTypstRaw(src, i);
         continue;
       }
 
@@ -304,7 +341,7 @@ const extractTypstCodeTokenStreams = (src: string): TypstCodeToken[][] => {
     return i;
   };
 
-  const peekNextNonSpaceChar = (from: number): string | undefined => {
+  const peekNextNonSpace = (from: number): { char: string | undefined; index: number } => {
     let j = from;
     while (j < src.length) {
       if (src[j] === ' ' || src[j] === '\t' || src[j] === '\r' || src[j] === '\n') {
@@ -320,12 +357,12 @@ const extractTypstCodeTokenStreams = (src: string): TypstCodeToken[][] => {
         j = skipTypstBlockComment(src, j);
         continue;
       }
-      return src[j];
+      return { char: src[j], index: j };
     }
-    return undefined;
+    return { char: undefined, index: j };
   };
 
-  const scanHashCodeEntry = (start: number): number => {
+  const scanHashCodeEntry = (start: number, stopOnCloseBracket: boolean): number => {
     if (start >= src.length) {
       return start;
     }
@@ -405,7 +442,13 @@ const extractTypstCodeTokenStreams = (src: string): TypstCodeToken[][] => {
       return i;
     }
 
-    // Statement mode (`#let`, `#include`, `#import`, `#show`, `#set`, etc.).
+    // Statement mode (`#let`, `#include`, `#import`, `#show`, `#set`, `#if`, `#for`, `#while`, `#context`, etc.).
+    let hasSeenLetEquals = false;
+    let controlFlowNeedsBody =
+      firstIdent === 'if' || firstIdent === 'for' || firstIdent === 'while' || firstIdent === 'context';
+    const CONTINUATION_KEYWORDS = new Set(['and', 'or', 'not', 'in', 'as', 'else', 'let', 'context', 'return']);
+    const CONTINUATION_TRAILING_PUNCTS = new Set(['=', '>', '+', '-', '*', '/', ',', ':']);
+
     while (i < src.length) {
       const ch = src[i];
 
@@ -425,21 +468,29 @@ const extractTypstCodeTokenStreams = (src: string): TypstCodeToken[][] => {
         break;
       }
 
+      if (ch === ']' && stopOnCloseBracket && parenDepth === 0 && braceDepth === 0) {
+        break;
+      }
+
       if (ch === '\n' && parenDepth === 0 && braceDepth === 0) {
-        const nextChar = peekNextNonSpaceChar(i + 1);
+        const { char: nextChar, index: nextIdx } = peekNextNonSpace(i + 1);
         const lastTok = tokens[tokens.length - 1];
+        const nextIsElse = src.slice(nextIdx, nextIdx + 4) === 'else' && !isTypstIdentPart(src[nextIdx + 4]);
+        const continuesLetAssignment = firstIdent === 'let' && !hasSeenLetEquals && nextChar === '=';
+        const continuesAfterControlFlow = controlFlowNeedsBody && nextChar !== undefined;
         const continuesExpression =
-          nextChar === '=' ||
+          continuesLetAssignment ||
+          continuesAfterControlFlow ||
+          nextIsElse ||
           nextChar === '.' ||
-          nextChar === '+' ||
-          nextChar === ':' ||
-          (lastTok?.kind === 'punct' &&
-            (lastTok.value === '=' || lastTok.value === '>' || lastTok.value === '+' || lastTok.value === ':'));
+          (lastTok?.kind === 'punct' && CONTINUATION_TRAILING_PUNCTS.has(lastTok.value)) ||
+          (lastTok?.kind === 'ident' && CONTINUATION_KEYWORDS.has(lastTok.value));
 
         if (!continuesExpression) {
           i += 1;
           break;
         }
+        tokens.push({ kind: 'newline' });
         i += 1;
         continue;
       }
@@ -456,10 +507,18 @@ const extractTypstCodeTokenStreams = (src: string): TypstCodeToken[][] => {
         continue;
       }
 
+      if (ch === '`') {
+        i = skipTypstRaw(src, i);
+        continue;
+      }
+
       if (ch === '[') {
         tokens.push({ kind: 'punct', value: '[' });
         i = scanMarkup(i + 1, true);
         tokens.push({ kind: 'punct', value: ']' });
+        if (controlFlowNeedsBody) {
+          controlFlowNeedsBody = false;
+        }
         continue;
       }
 
@@ -481,6 +540,14 @@ const extractTypstCodeTokenStreams = (src: string): TypstCodeToken[][] => {
       }
 
       if (ch === '{') {
+        if (parenDepth === 0 && braceDepth === 0) {
+          tokens.push({ kind: 'punct', value: '{' });
+          i = scanBalancedCode(i + 1, '}', tokens);
+          if (controlFlowNeedsBody) {
+            controlFlowNeedsBody = false;
+          }
+          continue;
+        }
         braceDepth += 1;
         tokens.push({ kind: 'punct', value: '{' });
         i += 1;
@@ -502,8 +569,16 @@ const extractTypstCodeTokenStreams = (src: string): TypstCodeToken[][] => {
         while (i < src.length && isTypstIdentPart(src[i])) {
           i += 1;
         }
-        tokens.push({ kind: 'ident', value: src.slice(idStart, i) });
+        const identVal = src.slice(idStart, i);
+        tokens.push({ kind: 'ident', value: identVal });
+        if (identVal === 'else') {
+          controlFlowNeedsBody = true;
+        }
         continue;
+      }
+
+      if (ch === '=' && parenDepth === 0 && braceDepth === 0) {
+        hasSeenLetEquals = true;
       }
 
       tokens.push({ kind: 'punct', value: ch });
@@ -524,7 +599,9 @@ const isStatementTerminatorToken = (token: TypstCodeToken | undefined): boolean 
     return true;
   }
 
-  return token.kind === 'punct' && (token.value === ';' || token.value === '}' || token.value === ')');
+  return (
+    token.kind === 'punct' && (token.value === ';' || token.value === '}' || token.value === ')' || token.value === ']')
+  );
 };
 
 const hasDisallowedTypstCode = (source: string): boolean => {

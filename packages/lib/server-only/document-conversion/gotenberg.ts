@@ -15,6 +15,7 @@ import {
   assertHtmlNoSsrfReferences,
   assertValidConvertedPdf,
   decodeHtmlEntities,
+  extractCssImportTargets,
   extractNormalizedCssSurfaces,
   parseHtmlOpeningTagsAndStyles,
 } from './guards';
@@ -434,7 +435,10 @@ export const convertHtmlToPdfViaGotenberg = async ({
         continue;
       }
 
-      const href = decodeHtmlEntities(attr.value).trim().split(/[?#]/)[0];
+      const href = decodeHtmlEntities(attr.value)
+        .replace(/[\t\r\n]/g, '')
+        .trim()
+        .split(/[?#]/)[0];
 
       if (href && RASTER_IMAGE_EXTENSION.test(href)) {
         throw new AppError('CONVERSION_SSRF_BLOCKED', {
@@ -446,13 +450,17 @@ export const convertHtmlToPdfViaGotenberg = async ({
     }
   }
 
-  const cssImportRegex = /@import(?:\s+url\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s]+))\s*\)|\s*"([^"]+)"|\s*'([^']+)')/gi;
-  for (const textSource of [html, ...textAssetsToScan]) {
-    const surfaces = extractNormalizedCssSurfaces(textSource, textSource === html ? parsedHtml : undefined);
+  for (const [idx, textSource] of [html, ...textAssetsToScan].entries()) {
+    const surfaces = extractNormalizedCssSurfaces(textSource, idx === 0 ? parsedHtml : undefined, {
+      includeRawCssSurface: idx > 0,
+    });
 
     for (const surface of surfaces) {
-      for (const imp of surface.matchAll(cssImportRegex)) {
-        const target = (imp[1] ?? imp[2] ?? imp[3] ?? imp[4] ?? imp[5] ?? '').split(/[?#]/)[0];
+      for (const rawTarget of extractCssImportTargets(surface)) {
+        const target = rawTarget
+          .replace(/[\t\r\n]/g, '')
+          .trim()
+          .split(/[?#]/)[0];
 
         if (target && RASTER_IMAGE_EXTENSION.test(target)) {
           throw new AppError('CONVERSION_SSRF_BLOCKED', {

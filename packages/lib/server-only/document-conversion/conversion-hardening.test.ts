@@ -211,7 +211,11 @@ describe('Gotenberg 8 PDF conversion hardening & Typst adapter', () => {
     const samplePdf = await createPdfBufferWithPages(1);
     const compiled = await compileTypstToPdf({
       source: [
-        '= Plugin Architecture',
+        '#let title = "Agreement"',
+        '= The plugin architecture',
+        '#set page(margin: 1in)',
+        '+ Fees include all applicable taxes.',
+        '#box[#include "a.typ"]',
         'Install the plugin (optional) to continue.',
         'Includes (plugin support) out of the box.',
         'Supports themes, plugin extensions, and exports.',
@@ -223,7 +227,7 @@ describe('Gotenberg 8 PDF conversion hardening & Typst adapter', () => {
     });
     expect(compiled.subarray(0, 5).toString('ascii')).toBe('%PDF-');
 
-    // Block Typst eval/plugin/std aliasing, reflection, multiline #let, code blocks, dynamic #include, and concatenation.
+    // Block Typst eval/plugin/std aliasing, reflection, multiline control flow, raw literals, unicode escapes, and dynamic #include.
     for (const maliciousSource of [
       '#let p = plugin\n#let mod = p("x.wasm")',
       '#let e = std.eval\n#e("1+1")',
@@ -236,6 +240,18 @@ describe('Gotenberg 8 PDF conversion hardening & Typst adapter', () => {
       '#let f = "evil" + ".gif"\n#include f',
       '#{ let x = 1\n include "evil.gif" }',
       '#include "a.typ" + ".gif"',
+      '`` #eval("1+1")',
+      '#{ let x = `"` ; eval("1+1") }',
+      '#{ let x = `}` ; eval("1+1") }',
+      '#read("/\\u{65}tc/passwd")',
+      '#include "\\u{2e}\\u{2e}/outside.typ"',
+      '#if true\n{ eval("1+1") }',
+      '#if false {} else\n{ eval("1+1") }',
+      '#for x in (1,)\n{ eval("1+1") }',
+      '#while true\n{ eval("1+1") }',
+      '#context\neval("1+1")',
+      '#let x = false or\neval("1+1")',
+      '#{ let a = [#let x = 1]; eval("1+1") }',
     ]) {
       await expect(
         compileTypstToPdf({
@@ -315,11 +331,30 @@ describe('Gotenberg 8 PDF conversion hardening & Typst adapter', () => {
       '<style a=x">body{background:url(/*c*/ "//169.254.169.254/latest/meta-data/")}</style>',
       '<svg><animate attributeName="href" values="/etc/passwd"/></svg>',
       '<img/onerror=alert(1)>',
+      '<div></div><!--><img src="http://169.254.169.254/latest/meta-data/">',
+      '<div></div><!---><script>fetch("http://169.254.169.254/")</script>',
+      '<div></div><!--x--!><script>fetch("http://169.254.169.254/")</script>',
+      '<html><style>/* </ style> */ body{background:url("http://169.254.169.254/latest/")}</style></html>',
+      '<html><style>/* </style-x> */ body{background:url("http://169.254.169.254/latest/")}</style></html>',
+      '<svg><style><script>fetch("http://169.254.169.254/")</script></style></svg>',
+      '<svg><style>body{background:&#117;rl("&#104;ttp://169.254.169.254/latest/meta-data/")}</style></svg>',
+      '<img =" src="http://169.254.169.254/latest/meta-data/" x=">',
+      '<style>.a\\"{} body{background:url(/*c*/ "//169.254.169.254/")}</style>',
+      '<style>a{content:"\n} body{background:url(/*c*/ "//169.254.169.254/")}</style>',
+      '<style>body{background:url(/etc/passwd?\\ a)}</style>',
+      '<style>body{background:url("/etc/passwd?\\" a")}</style>',
     ];
 
     for (const payload of bypassPayloads) {
       expect(() => assertHtmlNoSsrfReferences(payload), `expected blocked: ${payload}`).toThrow(AppError);
     }
+
+    // Standalone CSS asset containing an HTML-like tag in a comment must still be scanned as CSS.
+    expect(() =>
+      assertHtmlNoSsrfReferences('<html><link rel="stylesheet" href="evil.css"></html>', [
+        '/* <div> */ body{background:url("http://169.254.169.254/latest/meta-data/")}',
+      ]),
+    ).toThrow(AppError);
 
     process.env.NEXT_PRIVATE_DOCUMENT_CONVERSION_URL = 'http://gotenberg.internal:3000';
     const gifPolyglotAsset = {
@@ -334,8 +369,11 @@ describe('Gotenberg 8 PDF conversion hardening & Typst adapter', () => {
       '<html><head><link a=x" rel=stylesheet href=evil.gif></head><body>hi</body></html>',
       '<html><head><link rel="stylesheet" title="href=safe.css " href="evil.gif"></head><body>hi</body></html>',
       '<html><head><link rel="style&#115;heet" href="evil.gi&#102;"></head><body>hi</body></html>',
+      '<html><head><link rel="stylesheet" href="evil.gi&#9;f"></head><body>hi</body></html>',
       '<html><head><style>@import url(evil.gif);</style></head><body>hi</body></html>',
       '<html><head><style>@import"evil.gif";</style></head><body>hi</body></html>',
+      '<html><head><style>@import "evil.gif ";</style></head><body>hi</body></html>',
+      '<html><head><style>@import "evil.gi\tf";</style></head><body>hi</body></html>',
       '<html><head><style>@import "evil.gi\\66";</style></head><body>hi</body></html>',
       '<div>/*</div><style>@import/*c*/"evil.gif";',
       '<style>.a\\/\\*{} @import/*c*/"evil.gif";</style>',
@@ -351,5 +389,22 @@ describe('Gotenberg 8 PDF conversion hardening & Typst adapter', () => {
         statusCode: 422,
       });
     }
+
+    await expect(
+      convertHtmlToPdfViaGotenberg({
+        html: '<html><head><link rel="stylesheet" href="evil.css"></head><body>hi</body></html>',
+        assets: [
+          {
+            filename: 'evil.css',
+            content: '/* <div> */ @import "evil.gif";',
+            mimeType: 'text/css',
+          },
+          gifPolyglotAsset,
+        ],
+      }),
+    ).rejects.toMatchObject({
+      code: 'CONVERSION_SSRF_BLOCKED',
+      statusCode: 422,
+    });
   });
 });

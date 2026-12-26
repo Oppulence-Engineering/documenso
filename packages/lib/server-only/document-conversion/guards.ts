@@ -57,12 +57,42 @@ export const parseHtmlOpeningTagsAndStyles = (
   const tags: ParsedHtmlTag[] = [];
   const styleBlocks: string[] = [];
   const len = html.length;
+  let foreignDepth = 0;
   let i = 0;
 
   while (i < len) {
     if (html.startsWith('<!--', i)) {
-      const commentEnd = html.indexOf('-->', i + 4);
-      i = commentEnd === -1 ? len : commentEnd + 3;
+      if (html[i + 4] === '>') {
+        i += 5;
+        continue;
+      }
+      if (html.startsWith('->', i + 4)) {
+        i += 6;
+        continue;
+      }
+      const stdEnd = html.indexOf('-->', i + 4);
+      const bangEnd = html.indexOf('--!>', i + 4);
+      if (stdEnd === -1 && bangEnd === -1) {
+        i = len;
+      } else if (stdEnd !== -1 && (bangEnd === -1 || stdEnd < bangEnd)) {
+        i = stdEnd + 3;
+      } else {
+        i = bangEnd + 4;
+      }
+      continue;
+    }
+
+    if (html[i] === '<' && html[i + 1] === '/' && i + 2 < len && /[a-zA-Z]/.test(html[i + 2])) {
+      let j = i + 2;
+      while (j < len && /[a-zA-Z0-9:-]/.test(html[j])) {
+        j += 1;
+      }
+      const closeTagName = html.slice(i + 2, j).toLowerCase();
+      if ((closeTagName === 'svg' || closeTagName === 'math') && foreignDepth > 0) {
+        foreignDepth -= 1;
+      }
+      const gt = html.indexOf('>', j);
+      i = gt === -1 ? len : gt + 1;
       continue;
     }
 
@@ -78,9 +108,13 @@ export const parseHtmlOpeningTagsAndStyles = (
     }
     const tagName = html.slice(tagStart, i).toLowerCase();
     const attributes: ParsedHtmlAttribute[] = [];
+    let isSelfClosing = false;
 
     while (i < len) {
       while (i < len && (isAsciiWhitespace(html[i]) || html[i] === '/')) {
+        if (html[i] === '/' && html[i + 1] === '>') {
+          isSelfClosing = true;
+        }
         i += 1;
       }
 
@@ -92,6 +126,10 @@ export const parseHtmlOpeningTagsAndStyles = (
       }
 
       const attrStart = i;
+      // HTML5 §13.2.5.32: a leading `=` in Before-attribute-name state starts the attribute name.
+      if (html[i] === '=') {
+        i += 1;
+      }
       while (i < len && !isAsciiWhitespace(html[i]) && html[i] !== '=' && html[i] !== '>' && html[i] !== '/') {
         i += 1;
       }
@@ -144,15 +182,21 @@ export const parseHtmlOpeningTagsAndStyles = (
       attributes,
     });
 
-    if (tagName === 'style') {
+    if ((tagName === 'svg' || tagName === 'math') && !isSelfClosing) {
+      foreignDepth += 1;
+    }
+
+    if (tagName === 'style' && !isSelfClosing) {
       const rest = html.slice(i);
-      const closeMatch = /<\s*\/\s*style\b[^>]*>/i.exec(rest);
-      if (closeMatch && closeMatch.index !== undefined) {
-        styleBlocks.push(rest.slice(0, closeMatch.index));
-        i += closeMatch.index + closeMatch[0].length;
-      } else {
-        styleBlocks.push(rest);
-        i = len;
+      // HTML5 RAWTEXT end tag requires literal `</style` followed by ASCII whitespace, `/`, or `>`.
+      const closeMatch = /<\/style(?=[\t\n\f\r />])[^>]*>/i.exec(rest);
+      const body = closeMatch && closeMatch.index !== undefined ? rest.slice(0, closeMatch.index) : rest;
+      styleBlocks.push(body);
+
+      // In HTML (foreignDepth === 0), `<style>` is RAWTEXT so skip over body; inside `<svg>`/`<math>`,
+      // HTML5 keeps parsing child tags (e.g. `<script>`) so keep scanning from `i`.
+      if (foreignDepth === 0) {
+        i = closeMatch && closeMatch.index !== undefined ? i + closeMatch.index + closeMatch[0].length : len;
       }
     }
   }
@@ -434,9 +478,16 @@ export const stripCssComments = (css: string): string => {
       if (ch === '\\' && i + 1 < css.length) {
         result += next;
         i += 1;
-      } else if (ch === quote) {
+      } else if (ch === quote || ch === '\n' || ch === '\r' || ch === '\f') {
+        // CSS Syntax Level 3: unescaped newline terminates a bad-string token.
         quote = null;
       }
+      continue;
+    }
+
+    if (ch === '\\' && i + 1 < css.length) {
+      result += ch + next;
+      i += 1;
       continue;
     }
 
@@ -665,29 +716,32 @@ const parseHtml5SrcsetUrls = (rawSrcset: string): string[] => {
 export const extractNormalizedCssSurfaces = (
   rawContent: string,
   parsedHtml?: { tags: ParsedHtmlTag[]; styleBlocks: string[] },
+  options?: { includeRawCssSurface?: boolean },
 ): string[] => {
   const parsed = parsedHtml ?? parseHtmlOpeningTagsAndStyles(rawContent);
   const surfaces = new Set<string>();
 
-  if (parsed.tags.length === 0) {
-    // Standalone CSS asset: strip CSS comments first, then decode CSS escapes.
-    surfaces.add(decodeCssEscapes(stripCssComments(rawContent)));
-    surfaces.add(decodeCssEscapes(rawContent));
-    return Array.from(surfaces);
+  const addCssVariants = (cssText: string) => {
+    const commentStripped = stripCssComments(cssText);
+    surfaces.add(commentStripped);
+    surfaces.add(decodeCssEscapes(commentStripped));
+    surfaces.add(decodeCssEscapes(cssText));
+  };
+
+  if (options?.includeRawCssSurface || parsed.tags.length === 0) {
+    addCssVariants(rawContent);
   }
 
   for (const styleBody of parsed.styleBlocks) {
-    // `<style>` is HTML5 RAWTEXT: no HTML entity decoding; strip CSS comments before CSS escapes.
-    surfaces.add(decodeCssEscapes(stripCssComments(styleBody)));
-    surfaces.add(decodeCssEscapes(styleBody));
+    // HTML `<style>` is RAWTEXT, while foreign `<svg><style>` / `<math><style>` decodes HTML entities first.
+    addCssVariants(styleBody);
+    addCssVariants(decodeHtmlEntities(styleBody));
   }
 
   for (const tag of parsed.tags) {
     for (const attr of tag.attributes) {
       if (attr.name === 'style' && attr.value) {
-        const htmlDecoded = decodeHtmlEntities(attr.value);
-        surfaces.add(decodeCssEscapes(stripCssComments(htmlDecoded)));
-        surfaces.add(decodeCssEscapes(htmlDecoded));
+        addCssVariants(decodeHtmlEntities(attr.value));
       }
     }
   }
@@ -695,9 +749,25 @@ export const extractNormalizedCssSurfaces = (
   return Array.from(surfaces);
 };
 
+export const extractCssImportTargets = (surface: string): string[] => {
+  const targets: string[] = [];
+  const cssImportRegex =
+    /@import(?:\s+url\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|((?:[^)\\\s]|\\.)+))\s*\)|\s*"((?:[^"\\]|\\.)*)"|\s*'((?:[^'\\]|\\.)*)')/gi;
+
+  for (const match of surface.matchAll(cssImportRegex)) {
+    const raw = match[1] ?? match[2] ?? match[3] ?? match[4] ?? match[5];
+    if (raw) {
+      targets.push(decodeCssEscapes(raw).trim());
+    }
+  }
+
+  return targets;
+};
+
 const extractCandidateUrlsFromSource = (
   rawContent: string,
   parsedHtml: { tags: ParsedHtmlTag[]; styleBlocks: string[] },
+  includeRawCssSurface: boolean,
 ): string[] => {
   const candidates = new Set<string>();
 
@@ -719,23 +789,19 @@ const extractCandidateUrlsFromSource = (
     }
   }
 
-  const cssUrlRegex = /url\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s]+))\s*\)/gi;
-  const cssImportRegex = /@import(?:\s+url\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s]+))\s*\)|\s*"([^"]+)"|\s*'([^']+)')/gi;
+  const cssUrlRegex = /url\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|((?:[^)\\\s]|\\.)+))\s*\)/gi;
   const rawSchemeRegex = /\b(?:https?|wss?|file|ftp|gopher|view-source|data):[^\s"'<>)]+/gi;
 
-  for (const surface of extractNormalizedCssSurfaces(rawContent, parsedHtml)) {
+  for (const surface of extractNormalizedCssSurfaces(rawContent, parsedHtml, { includeRawCssSurface })) {
     for (const match of surface.matchAll(cssUrlRegex)) {
       const value = match[1] ?? match[2] ?? match[3];
       if (value) {
-        candidates.add(value.trim());
+        candidates.add(decodeCssEscapes(value).trim());
       }
     }
 
-    for (const match of surface.matchAll(cssImportRegex)) {
-      const value = match[1] ?? match[2] ?? match[3] ?? match[4] ?? match[5];
-      if (value) {
-        candidates.add(value.trim());
-      }
+    for (const target of extractCssImportTargets(surface)) {
+      candidates.add(target);
     }
 
     extractBalancedImageSetUrls(surface, candidates);
@@ -753,9 +819,12 @@ const extractCandidateUrlsFromSource = (
  * private networks, loopback addresses, cloud metadata (`169.254.169.254`), or disallowed schemes.
  */
 export const assertHtmlNoSsrfReferences = (html: string, textAssets: string[] = []): void => {
-  const sources = [html, ...textAssets];
+  const entries = [
+    { source: html, includeRawCssSurface: false },
+    ...textAssets.map((source) => ({ source, includeRawCssSurface: true })),
+  ];
 
-  for (const source of sources) {
+  for (const { source, includeRawCssSurface } of entries) {
     const parsedHtml = parseHtmlOpeningTagsAndStyles(source);
 
     for (const tag of parsedHtml.tags) {
@@ -790,7 +859,7 @@ export const assertHtmlNoSsrfReferences = (html: string, textAssets: string[] = 
       }
     }
 
-    const urls = extractCandidateUrlsFromSource(source, parsedHtml);
+    const urls = extractCandidateUrlsFromSource(source, parsedHtml, includeRawCssSurface);
 
     for (const url of urls) {
       if (isBlockedConversionUrl(url)) {
