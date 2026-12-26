@@ -902,6 +902,10 @@ export const createDocumentFromDirectTemplate = async ({
         externalId: directTemplateExternalId,
         visibility: settings.documentVisibility,
         accessPolicyJson: directTemplateEnvelope.accessPolicyJson ?? undefined,
+        reassignmentPolicy: directTemplateEnvelope.reassignmentPolicy,
+        reminderScheduleJson: directTemplateEnvelope.reminderScheduleJson ?? undefined,
+        watermarkConfigJson: directTemplateEnvelope.watermarkConfigJson ?? undefined,
+        distributionChannels: directTemplateEnvelope.distributionChannels,
         envelopeItems: {
           createMany: {
             data: envelopeItemsToCreate,

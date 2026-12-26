@@ -139,15 +139,23 @@ export const shouldPauseReminderForOpenRevisions = ({
 
 export const computeNextReminderAt = ({
   sentAt,
+  lastReminderSentAt = null,
   reminderCount,
   schedule,
 }: {
   sentAt: Date;
+  lastReminderSentAt?: Date | null;
   reminderCount: number;
   schedule: ReminderSchedule;
 }): Date | null => {
   if (reminderCount < 0 || reminderCount >= schedule.intervalsHours.length) {
     return null;
+  }
+
+  // Anchor subsequent reminders to lastReminderSentAt when available so manual resends
+  // or open-revision pauses do not emit past timestamps that burst on consecutive sweeps.
+  if (reminderCount > 0 && lastReminderSentAt) {
+    return new Date(lastReminderSentAt.getTime() + schedule.intervalsHours[reminderCount] * 3_600_000);
   }
 
   let totalHours = 0;

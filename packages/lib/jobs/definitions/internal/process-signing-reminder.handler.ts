@@ -31,6 +31,7 @@ import { DOCUMENT_AUDIT_LOG_TYPE, DOCUMENT_EMAIL_TYPE } from '../../../types/doc
 import { extractDerivedDocumentEmailSettings } from '../../../types/document-email';
 import { mapEnvelopeToWebhookDocumentPayload, ZWebhookDocumentSchema } from '../../../types/webhook-payload';
 import { createDocumentAuditLogData } from '../../../utils/document-audit-logs';
+import { isRecipientEmailValidForSending } from '../../../utils/recipients';
 import { renderCustomEmailTemplate } from '../../../utils/render-custom-email-template';
 import { renderEmailWithI18N } from '../../../utils/render-email-with-i18n';
 import { shouldShowNewAccountWarning } from '../../../utils/sender-trust';
@@ -242,6 +243,12 @@ export const run = async ({ payload, io }: { payload: TProcessSigningReminderJob
     return;
   }
 
+  if (!isRecipientEmailValidForSending(recipient)) {
+    io.logger.info(`Recipient ${recipient.id} has no valid email address, skipping email reminder`);
+    await finishWithoutEmail();
+    return;
+  }
+
   const {
     branding,
     emailLanguage,
@@ -351,43 +358,62 @@ export const run = async ({ payload, io }: { payload: TProcessSigningReminderJob
       }),
     ]);
 
-    await emailTransport.sendMail({
-      to: {
-        name: recipient.name,
-        address: recipient.email,
-      },
-      from: senderEmail,
-      replyTo: replyToEmail,
-      subject: emailSubject,
-      html,
-      text,
-      headers: buildEnvelopeEmailHeaders({
-        userId: envelope.userId,
-        envelopeId: envelope.id,
-        teamId: envelope.teamId,
-      }),
-    });
+    let emailSent = false;
 
-    await prisma.documentAuditLog.create({
-      data: createDocumentAuditLogData({
-        type: DOCUMENT_AUDIT_LOG_TYPE.EMAIL_SENT,
-        envelopeId: envelope.id,
-        data: {
-          recipientEmail: recipient.email,
-          recipientName: recipient.name,
-          recipientId: recipient.id,
-          recipientRole: recipient.role,
-          emailType: DOCUMENT_EMAIL_TYPE.REMINDER,
-          isResending: false,
+    try {
+      await emailTransport.sendMail({
+        to: {
+          name: recipient.name,
+          address: recipient.email,
         },
-      }),
-    });
+        from: senderEmail,
+        replyTo: replyToEmail,
+        subject: emailSubject,
+        html,
+        text,
+        headers: buildEnvelopeEmailHeaders({
+          userId: envelope.userId,
+          envelopeId: envelope.id,
+          teamId: envelope.teamId,
+        }),
+      });
+      emailSent = true;
+    } catch (mailError) {
+      if (!webhookDelivered) {
+        throw mailError;
+      }
 
-    await triggerWebhook({
-      event: WebhookTriggerEvents.DOCUMENT_REMINDER_SENT,
-      data: ZWebhookDocumentSchema.parse(mapEnvelopeToWebhookDocumentPayload(envelope)),
-      teamId: envelope.teamId,
-    });
+      io.logger.warn(
+        `Envelope ${envelope.id} email reminder failed after webhook delivery succeeded: ${
+          mailError instanceof Error ? mailError.message : String(mailError)
+        }`,
+      );
+    }
+
+    if (emailSent) {
+      await prisma.documentAuditLog.create({
+        data: createDocumentAuditLogData({
+          type: DOCUMENT_AUDIT_LOG_TYPE.EMAIL_SENT,
+          envelopeId: envelope.id,
+          data: {
+            recipientEmail: recipient.email,
+            recipientName: recipient.name,
+            recipientId: recipient.id,
+            recipientRole: recipient.role,
+            emailType: DOCUMENT_EMAIL_TYPE.REMINDER,
+            isResending: false,
+          },
+        }),
+      });
+    }
+
+    if (emailSent || webhookDelivered) {
+      await triggerWebhook({
+        event: WebhookTriggerEvents.DOCUMENT_REMINDER_SENT,
+        data: ZWebhookDocumentSchema.parse(mapEnvelopeToWebhookDocumentPayload(envelope)),
+        teamId: envelope.teamId,
+      });
+    }
   } else if (webhookDelivered) {
     await triggerWebhook({
       event: WebhookTriggerEvents.DOCUMENT_REMINDER_SENT,

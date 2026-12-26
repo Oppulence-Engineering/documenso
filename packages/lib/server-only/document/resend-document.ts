@@ -193,41 +193,35 @@ export const resendDocument = async ({
 
         if (delivery.delivered > 0) {
           webhookDeliveredRecipientIds.add(recipient.id);
+
+          await prisma.recipient.updateMany({
+            where: {
+              id: recipient.id,
+              token: recipient.token,
+              sendStatus: SendStatus.NOT_SENT,
+            },
+            data: {
+              sendStatus: SendStatus.SENT,
+              sentAt: resentAt,
+            },
+          });
+
+          await updateRecipientNextReminder({
+            recipientId: recipient.id,
+            recipientToken: recipient.token,
+            envelopeId: envelope.id,
+            sentAt: resentAt,
+            lastReminderSentAt: null,
+            resetReminderCount: true,
+          });
         }
       }),
     );
   }
 
-  const finalizeWebhookOnlyRecipients = async () => {
-    const deliveredRecipients = recipientsToRemind.filter((recipient) =>
-      webhookDeliveredRecipientIds.has(recipient.id),
-    );
-
-    if (deliveredRecipients.length === 0) {
+  const emitReminderSentWebhookIfDelivered = async () => {
+    if (webhookDeliveredRecipientIds.size === 0) {
       return;
-    }
-
-    for (const recipient of deliveredRecipients) {
-      await prisma.recipient.updateMany({
-        where: {
-          id: recipient.id,
-          token: recipient.token,
-          sendStatus: SendStatus.NOT_SENT,
-        },
-        data: {
-          sendStatus: SendStatus.SENT,
-          sentAt: resentAt,
-        },
-      });
-
-      await updateRecipientNextReminder({
-        recipientId: recipient.id,
-        recipientToken: recipient.token,
-        envelopeId: envelope.id,
-        sentAt: resentAt,
-        lastReminderSentAt: null,
-        resetReminderCount: true,
-      });
     }
 
     await triggerWebhook({
@@ -238,7 +232,7 @@ export const resendDocument = async ({
   };
 
   if (!dispatchEmailChannel) {
-    await finalizeWebhookOnlyRecipients();
+    await emitReminderSentWebhookIfDelivered();
     return envelope;
   }
 
@@ -247,7 +241,7 @@ export const resendDocument = async ({
   ).recipientSigningRequest;
 
   if (!isRecipientSigningRequestEmailEnabled) {
-    await finalizeWebhookOnlyRecipients();
+    await emitReminderSentWebhookIfDelivered();
     return envelope;
   }
 
@@ -274,19 +268,24 @@ export const resendDocument = async ({
   // Don't resend any emails if the organisation has email sending disabled.
   if (user.disabled || emailsDisabled) {
     if (!user.disabled) {
-      await finalizeWebhookOnlyRecipients();
+      await emitReminderSentWebhookIfDelivered();
     }
 
     return envelope;
   }
 
   // Assert that there is enough quota to send the emails.
-  await assertOrganisationRatesAndLimits({
-    organisationId,
-    organisationClaim: claims,
-    count: recipientsToRemind.length,
-    type: 'email',
-  });
+  try {
+    await assertOrganisationRatesAndLimits({
+      organisationId,
+      organisationClaim: claims,
+      count: recipientsToRemind.length,
+      type: 'email',
+    });
+  } catch (error) {
+    await emitReminderSentWebhookIfDelivered();
+    throw error;
+  }
 
   const isNewAccountSender = shouldShowNewAccountWarning({
     userCreatedAt: user.createdAt,
@@ -375,47 +374,57 @@ export const resendDocument = async ({
 
       // Send email outside any transaction to avoid holding a connection
       // open during network I/O.
-      await emailTransport.sendMail({
-        to: {
-          address: email,
-          name,
-        },
-        from: senderEmail,
-        replyTo: replyToEmail,
-        subject: envelope.documentMeta.subject
-          ? renderCustomEmailTemplate(i18n._(msg`Reminder: ${envelope.documentMeta.subject}`), customEmailTemplate)
-          : emailSubject,
-        html,
-        text,
-        headers: buildEnvelopeEmailHeaders({
-          userId: envelope.userId,
+      try {
+        await emailTransport.sendMail({
+          to: {
+            address: email,
+            name,
+          },
+          from: senderEmail,
+          replyTo: replyToEmail,
+          subject: envelope.documentMeta.subject
+            ? renderCustomEmailTemplate(i18n._(msg`Reminder: ${envelope.documentMeta.subject}`), customEmailTemplate)
+            : emailSubject,
+          html,
+          text,
+          headers: buildEnvelopeEmailHeaders({
+            userId: envelope.userId,
+            envelopeId: envelope.id,
+            teamId: envelope.teamId,
+          }),
+        });
+      } catch (error) {
+        if (webhookDeliveredRecipientIds.has(recipient.id)) {
+          return;
+        }
+
+        throw error;
+      }
+
+      if (!webhookDeliveredRecipientIds.has(recipient.id)) {
+        // Mark the recipient as sent if they were not already sent (token-scoped to prevent clobbering a concurrent reassignment).
+        await prisma.recipient.updateMany({
+          where: {
+            id: recipient.id,
+            token: recipient.token,
+            sendStatus: SendStatus.NOT_SENT,
+          },
+          data: {
+            sendStatus: SendStatus.SENT,
+            sentAt: resentAt,
+          },
+        });
+
+        // Restart the reminder cycle for the live recipient token after email delivery succeeds.
+        await updateRecipientNextReminder({
+          recipientId: recipient.id,
+          recipientToken: recipient.token,
           envelopeId: envelope.id,
-          teamId: envelope.teamId,
-        }),
-      });
-
-      // Mark the recipient as sent if they were not already sent (token-scoped to prevent clobbering a concurrent reassignment).
-      await prisma.recipient.updateMany({
-        where: {
-          id: recipient.id,
-          token: recipient.token,
-          sendStatus: SendStatus.NOT_SENT,
-        },
-        data: {
-          sendStatus: SendStatus.SENT,
           sentAt: resentAt,
-        },
-      });
-
-      // Restart the reminder cycle for the live recipient token after email delivery succeeds.
-      await updateRecipientNextReminder({
-        recipientId: recipient.id,
-        recipientToken: recipient.token,
-        envelopeId: envelope.id,
-        sentAt: resentAt,
-        lastReminderSentAt: null,
-        resetReminderCount: true,
-      });
+          lastReminderSentAt: null,
+          resetReminderCount: true,
+        });
+      }
 
       await prisma.documentAuditLog.create({
         data: createDocumentAuditLogData({

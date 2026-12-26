@@ -789,6 +789,10 @@ export const createDocumentFromTemplate = async ({
         accessPinHash: template.accessPinHash,
         requireIdv: template.requireIdv,
         accessPolicyJson: template.accessPolicyJson ?? undefined,
+        reassignmentPolicy: template.reassignmentPolicy,
+        reminderScheduleJson: template.reminderScheduleJson ?? undefined,
+        watermarkConfigJson: template.watermarkConfigJson ?? undefined,
+        distributionChannels: template.distributionChannels,
         recipients: {
           createMany: {
             data: allFinalRecipients.map((recipient) => {

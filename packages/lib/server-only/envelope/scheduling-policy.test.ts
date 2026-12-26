@@ -93,6 +93,16 @@ describe('envelope scheduling, expiration, and revision-aware reminders', () => 
     expect(computeNextReminderAt({ sentAt, reminderCount: 1, schedule })?.toISOString()).toBe(
       '2026-12-29T00:00:00.000Z',
     );
+    // Subsequent reminders after a resend or open-revision unpause anchor to lastReminderSentAt
+    // rather than computing a past timestamp relative to the original sentAt.
+    expect(
+      computeNextReminderAt({
+        sentAt,
+        lastReminderSentAt: new Date('2027-01-05T00:00:00.000Z'),
+        reminderCount: 1,
+        schedule,
+      })?.toISOString(),
+    ).toBe('2027-01-07T00:00:00.000Z');
     expect(computeNextReminderAt({ sentAt, reminderCount: 3, schedule })).toBeNull();
 
     expect(

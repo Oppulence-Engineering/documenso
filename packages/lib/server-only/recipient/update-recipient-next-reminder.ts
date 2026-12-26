@@ -64,6 +64,7 @@ export const updateRecipientNextReminder = async (options: {
   } else if (customSchedule) {
     nextReminderAt = computeNextReminderAt({
       sentAt,
+      lastReminderSentAt: resetReminderCount ? null : lastReminderSentAt,
       reminderCount: effectiveReminderCount,
       schedule: customSchedule,
     });
@@ -105,6 +106,7 @@ export const updateRecipientNextReminder = async (options: {
       ...(resetReminderCount
         ? {
             reminderCount: 0,
+            lastReminderSentAt: null,
           }
         : {}),
     },
@@ -186,6 +188,7 @@ export const recomputeNextReminderForEnvelope = async (envelopeId: string, tx?: 
       customSchedule && (isEmailDistribution || isWebhookDistribution)
         ? computeNextReminderAt({
             sentAt: recipient.sentAt,
+            lastReminderSentAt: recipient.lastReminderSentAt,
             reminderCount: recipient.reminderCount,
             schedule: customSchedule,
           })

@@ -127,8 +127,22 @@ const handleGetEnvelopeItemsByToken = async ({ envelopeId, token }: { envelopeId
     });
   }
 
+  const shouldRedactRawPdfData =
+    envelope.status !== DocumentStatus.COMPLETED &&
+    envelope.watermarkConfigJson !== null &&
+    envelope.watermarkConfigJson !== undefined;
+
   return {
-    envelopeItems: envelope.envelopeItems,
+    envelopeItems: shouldRedactRawPdfData
+      ? envelope.envelopeItems.map((item) => ({
+          ...item,
+          documentData: {
+            ...item.documentData,
+            data: '',
+            initialData: '',
+          },
+        }))
+      : envelope.envelopeItems,
   };
 };
 
