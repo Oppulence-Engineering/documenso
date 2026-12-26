@@ -537,6 +537,12 @@ model Envelope {
   accessPinHash          String?
   requireIdv             Boolean            @default(false)
   accessPolicyJson       Json? /// [AccessPolicy]
+  legalHold              Boolean            @default(false)
+  legalHoldReason        String?
+  legalHoldSetByUserId   Int?
+  legalHoldSetAt         DateTime?
+  retentionExpiresAt     DateTime?
+  shreddedAt             DateTime?
   visibility             DocumentVisibility @default(EVERYONE)
 
   // Template specific fields.
@@ -577,6 +583,7 @@ model Envelope {
   @@index([metadata], map: "Envelope_metadata_gin_idx", type: Gin)
   @@index([supersededByEnvelopeId])
   @@index([validationWebhookId])
+  @@index([legalHold, retentionExpiresAt, shreddedAt])
 }
 
 enum EncryptionKeyStatus {

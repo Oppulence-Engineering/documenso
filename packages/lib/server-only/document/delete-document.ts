@@ -14,6 +14,7 @@ import { type EnvelopeIdOptions, unsafeBuildEnvelopeIdQuery } from '../../utils/
 import { isRecipientEmailValidForSending } from '../../utils/recipients';
 import { getEmailContext } from '../email/get-email-context';
 import { getEnvelopeWhereInput } from '../envelope/get-envelope-by-id';
+import { assertEnvelopeNotUnderLegalHold } from '../envelope/legal-hold';
 import { triggerWebhook } from '../webhooks/trigger/trigger-webhook';
 
 export type DeleteDocumentOptions = {
@@ -83,6 +84,16 @@ export const deleteDocument = async ({ id, userId, teamId, requestMetadata }: De
 
   // Handle hard or soft deleting the actual document if user has permission.
   if (hasDeleteAccess) {
+    await assertEnvelopeNotUnderLegalHold({
+      envelope: {
+        id: envelope.id,
+        legalHold: envelope.legalHold,
+        legalHoldReason: envelope.legalHoldReason,
+      },
+      attemptedAction: 'DELETE',
+      metadata: requestMetadata,
+    });
+
     const updatedEnvelope = await handleDocumentOwnerDelete({
       envelope,
       user,

@@ -14,6 +14,7 @@ import { createDocumentAuditLogData } from '../../utils/document-audit-logs';
 import { isRecipientEmailValidForSending } from '../../utils/recipients';
 import { renderEmailWithI18N } from '../../utils/render-email-with-i18n';
 import { getEmailContext } from '../email/get-email-context';
+import { assertEnvelopeNotUnderLegalHold } from '../envelope/legal-hold';
 
 export type AdminSuperDeleteDocumentOptions = {
   envelopeId: string;
@@ -43,6 +44,17 @@ export const adminSuperDeleteDocument = async ({ envelopeId, requestMetadata }: 
       message: 'Document not found',
     });
   }
+
+  await assertEnvelopeNotUnderLegalHold({
+    envelope: {
+      id: envelope.id,
+      legalHold: envelope.legalHold,
+      legalHoldReason: envelope.legalHoldReason,
+    },
+    attemptedAction: 'ADMIN_DELETE',
+    actorUser: envelope.user,
+    requestMetadata,
+  });
 
   const { branding, settings, senderEmail, replyToEmail, emailTransport } = await getEmailContext({
     emailType: 'RECIPIENT',

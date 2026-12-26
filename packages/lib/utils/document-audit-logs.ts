@@ -858,6 +858,26 @@ export const formatDocumentAuditLogAction = (i18n: I18n, auditLog: TDocumentAudi
       you: msg`Access blocked by network/geographic policy (${data.reason})`,
       user: msg`Access blocked for ${user} by network/geographic policy (${data.reason})`,
     }))
+    .with({ type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_LEGAL_HOLD_ENABLED }, () => ({
+      anonymous: msg`Legal hold was enabled on this document`,
+      you: msg`You enabled legal hold on this document`,
+      user: msg`${user} enabled legal hold on this document`,
+    }))
+    .with({ type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_LEGAL_HOLD_RELEASED }, () => ({
+      anonymous: msg`Legal hold was released on this document`,
+      you: msg`You released legal hold on this document`,
+      user: msg`${user} released legal hold on this document`,
+    }))
+    .with({ type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_LEGAL_HOLD_BLOCKED }, ({ data }) => ({
+      anonymous: msg`Action ${data.attemptedAction} blocked due to active legal hold`,
+      you: msg`Action ${data.attemptedAction} was blocked due to active legal hold`,
+      user: msg`${user}'s action ${data.attemptedAction} was blocked due to active legal hold`,
+    }))
+    .with({ type: DOCUMENT_AUDIT_LOG_TYPE.SHRED_EXECUTED }, ({ data }) => ({
+      anonymous: msg`Envelope PII and encryption keys were crypto-shredded (${data.shredCertificateId})`,
+      you: msg`Envelope PII and encryption keys were crypto-shredded (${data.shredCertificateId})`,
+      user: msg`Envelope PII and encryption keys were crypto-shredded (${data.shredCertificateId})`,
+    }))
     .exhaustive();
 
   let selectedDescription = description.anonymous;

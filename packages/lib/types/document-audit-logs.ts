@@ -70,6 +70,10 @@ export const ZDocumentAuditLogTypeSchema = z.enum([
   'DOCUMENT_IDV_VERIFIED', // When an external biometric IDV provider verifies the recipient.
   'DOCUMENT_IDV_FAILED', // When an external biometric IDV session fails or is canceled.
   'DOCUMENT_ACCESS_POLICY_BLOCKED', // When a request is blocked by CIDR or ISO-3166 country access policy.
+  'DOCUMENT_LEGAL_HOLD_ENABLED', // When legal hold lock is placed on an envelope.
+  'DOCUMENT_LEGAL_HOLD_RELEASED', // When legal hold lock is released on an envelope.
+  'DOCUMENT_LEGAL_HOLD_BLOCKED', // When delete/cancel/shred is rejected with 409 due to active legal hold.
+  'SHRED_EXECUTED', // Tombstone event recorded when non-held expired envelope PII and DEK are crypto-shredded.
 
   // CSC / TSP signing events.
   'DOCUMENT_RECIPIENT_CSC_AUTHENTICATED', // Service-scope OAuth complete; CSC credential persisted.
@@ -1020,6 +1024,42 @@ export const ZDocumentAuditLogEventDocumentAccessPolicyBlockedSchema = z.object(
   }),
 });
 
+export const ZDocumentAuditLogEventDocumentLegalHoldEnabledSchema = z.object({
+  type: z.literal(DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_LEGAL_HOLD_ENABLED),
+  data: z.object({
+    reason: z.string().nullable(),
+    setByUserId: z.number(),
+  }),
+});
+
+export const ZDocumentAuditLogEventDocumentLegalHoldReleasedSchema = z.object({
+  type: z.literal(DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_LEGAL_HOLD_RELEASED),
+  data: z.object({
+    reason: z.string().nullable(),
+    releasedByUserId: z.number(),
+  }),
+});
+
+export const ZDocumentAuditLogEventDocumentLegalHoldBlockedSchema = z.object({
+  type: z.literal(DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_LEGAL_HOLD_BLOCKED),
+  data: z.object({
+    attemptedAction: z.enum(['DELETE', 'ADMIN_DELETE', 'CANCEL', 'SHRED', 'TEMPLATE_DELETE']),
+    legalHoldReason: z.string().nullable(),
+  }),
+});
+
+export const ZDocumentAuditLogEventShredExecutedSchema = z.object({
+  type: z.literal(DOCUMENT_AUDIT_LOG_TYPE.SHRED_EXECUTED),
+  data: z.object({
+    shredCertificateId: z.string(),
+    certificateSha256: z.string(),
+    deletedObjectKeysCount: z.number().int().nonnegative(),
+    dekDestroyed: z.boolean(),
+    recipientCount: z.number().int().nonnegative(),
+    executedBy: z.string(),
+  }),
+});
+
 export const ZDocumentAuditLogBaseSchema = z.object({
   id: z.string(),
   createdAt: z.date(),
@@ -1084,6 +1124,10 @@ export const ZDocumentAuditLogSchema = ZDocumentAuditLogBaseSchema.and(
     ZDocumentAuditLogEventDocumentIdvVerifiedSchema,
     ZDocumentAuditLogEventDocumentIdvFailedSchema,
     ZDocumentAuditLogEventDocumentAccessPolicyBlockedSchema,
+    ZDocumentAuditLogEventDocumentLegalHoldEnabledSchema,
+    ZDocumentAuditLogEventDocumentLegalHoldReleasedSchema,
+    ZDocumentAuditLogEventDocumentLegalHoldBlockedSchema,
+    ZDocumentAuditLogEventShredExecutedSchema,
     ZDocumentAuditLogEventDocumentRecipientCscAuthenticatedSchema,
     ZDocumentAuditLogEventDocumentRecipientCscAuthenticationFailedSchema,
     ZDocumentAuditLogEventDocumentRecipientCscSignRequestedSchema,

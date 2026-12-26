@@ -27,6 +27,7 @@ import type { Logger } from 'pino';
 import { aiRoute } from './api/ai/route';
 import { downloadRoute } from './api/download/download';
 import { filesRoute } from './api/files/files';
+import { siemExportRoute } from './api/siem/audit-logs-export';
 import { verifyRoute } from './api/verify/verify';
 import { idvWebhooksRoute } from './api/webhooks/idv';
 import { webhooksRoute } from './api/webhooks/ses-sns';
@@ -188,6 +189,7 @@ app.use('/api/trpc/*', reactRouterTrpcServer);
 // Unstable API server routes. Order matters for these two.
 app.get(`/api/v2/openapi.json`, (c) => c.json(openApiDocument));
 app.route(`/api/v2`, verifyRoute);
+app.route(`/api/v2`, siemExportRoute);
 // Shadows the download routes that tRPC defines since tRPC-to-openapi doesn't support their return types.
 app.route(`/api/v2`, downloadRoute);
 app.use(`/api/v2/*`, async (c) =>
@@ -199,6 +201,7 @@ app.use(`/api/v2/*`, async (c) =>
 // Unstable API server routes. Order matters for these two.
 app.get(`/api/v2-beta/openapi.json`, (c) => c.json(openApiDocument));
 app.route(`/api/v2-beta`, verifyRoute);
+app.route(`/api/v2-beta`, siemExportRoute);
 // Shadows the download routes that tRPC defines since tRPC-to-openapi doesn't support their return types.
 app.route(`/api/v2-beta`, downloadRoute);
 app.use(`/api/v2-beta/*`, async (c) =>

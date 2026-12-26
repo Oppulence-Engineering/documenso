@@ -4,6 +4,7 @@ import { EnvelopeType, WebhookTriggerEvents } from '@prisma/client';
 import { mapEnvelopeToWebhookDocumentPayload, ZWebhookDocumentSchema } from '../../types/webhook-payload';
 import type { EnvelopeIdOptions } from '../../utils/envelope';
 import { getEnvelopeWhereInput } from '../envelope/get-envelope-by-id';
+import { assertEnvelopeNotUnderLegalHold } from '../envelope/legal-hold';
 import { triggerWebhook } from '../webhooks/trigger/trigger-webhook';
 
 export type DeleteTemplateOptions = {
@@ -23,6 +24,16 @@ export const deleteTemplate = async ({ id, userId, teamId }: DeleteTemplateOptio
   const templateToDelete = await prisma.envelope.findUniqueOrThrow({
     where: envelopeWhereInput,
     include: { documentMeta: true, recipients: true },
+  });
+
+  await assertEnvelopeNotUnderLegalHold({
+    envelope: {
+      id: templateToDelete.id,
+      legalHold: templateToDelete.legalHold,
+      legalHoldReason: templateToDelete.legalHoldReason,
+    },
+    attemptedAction: 'TEMPLATE_DELETE',
+    actorUser: { id: userId },
   });
 
   const deletedTemplate = await prisma.envelope.delete({
