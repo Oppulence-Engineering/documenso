@@ -61,6 +61,7 @@ export const WEBHOOK_V2_EVENT_TYPE = {
   ENVELOPE_BATCH_COMPLETED: 'envelope.batch.completed',
   FIELD_VALIDATE: 'field.validate',
   OTP_DISPATCH: 'otp.dispatch',
+  SIEM_AUDIT_EVENT: 'siem.audit_event',
 } as const;
 
 export type TWebhookV2EventType = (typeof WEBHOOK_V2_EVENT_TYPE)[keyof typeof WEBHOOK_V2_EVENT_TYPE];
@@ -184,6 +185,19 @@ export type TWebhookV2EventData = {
     expiresAt: string;
     locale: string;
   };
+  [WEBHOOK_V2_EVENT_TYPE.SIEM_AUDIT_EVENT]: {
+    schemaVersion: '1.0';
+    eventId: string;
+    organisationId: string | null;
+    teamId: number | null;
+    envelopeId: string | null;
+    category: 'auth' | 'signing' | 'admin' | 'security';
+    eventType: string;
+    actorType: 'USER' | 'RECIPIENT' | 'SYSTEM';
+    actorIdHash: string | null;
+    occurredAt: string;
+    sanitizedMetadata: Record<string, Prisma.InputJsonValue>;
+  };
 };
 
 /**
@@ -210,6 +224,7 @@ export const WEBHOOK_V2_REDACTED_FIELDS: Record<TWebhookV2EventType, string[]> =
   [WEBHOOK_V2_EVENT_TYPE.ENVELOPE_BATCH_COMPLETED]: [],
   [WEBHOOK_V2_EVENT_TYPE.FIELD_VALIDATE]: ['fields'],
   [WEBHOOK_V2_EVENT_TYPE.OTP_DISPATCH]: ['code', 'destinationMaskedOrRef'],
+  [WEBHOOK_V2_EVENT_TYPE.SIEM_AUDIT_EVENT]: [],
 };
 
 export const isWebhookV2ReplayableEventType = (eventType: string | null | undefined): boolean => {

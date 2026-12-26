@@ -598,7 +598,8 @@ export const recipientRouter = router({
     .output(ZCompleteDocumentWithTokenResponseSchema)
     .mutation(async ({ input, ctx }) => {
       try {
-        const { token, documentId, accessAuthOptions, nextSigner, recipientOverride, esignConsent } = input;
+        const { token, documentId, accessAuthOptions, nextSigner, recipientOverride, esignConsent, stepUpAssertion } =
+          input;
 
         ctx.logger.info({
           input: {
@@ -659,9 +660,12 @@ export const recipientRouter = router({
           },
           accessAuthOptions,
           hasVerifiedAccess2FASession,
+          cookieHeader: ctx.req.headers.get('cookie'),
+          getHeader: (headerName) => ctx.req.headers.get(headerName),
           nextSigner,
           recipientOverride,
           esignConsent,
+          stepUpAssertion,
           userId: ctx.user?.id,
           requestMetadata: ctx.metadata.requestMetadata,
         });
@@ -720,6 +724,8 @@ export const recipientRouter = router({
       token,
       cookieHeader: ctx.req.headers.get('cookie'),
       userId: ctx.user?.id,
+      getHeader: (headerName) => ctx.req.headers.get(headerName),
+      socketRemoteAddress: ctx.metadata.requestMetadata.socketRemoteAddress,
     });
 
     return await rejectDocumentWithToken({

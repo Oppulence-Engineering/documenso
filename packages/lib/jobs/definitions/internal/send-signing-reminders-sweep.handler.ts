@@ -22,6 +22,7 @@ export const run = async ({ io }: { payload: TSendSigningRemindersSweepJobDefini
       envelope: {
         status: DocumentStatus.PENDING,
         deletedAt: null,
+        shreddedAt: null,
       },
     },
     select: { id: true },

@@ -1,6 +1,6 @@
 import { getOptionalNonEmbedSession } from '@documenso/auth/server/lib/session/embed-session-restrictions';
 import { getOptionalSession } from '@documenso/auth/server/lib/utils/get-session';
-import { APP_DOCUMENT_UPLOAD_SIZE_LIMIT } from '@documenso/lib/constants/app';
+import { APP_DOCUMENT_UPLOAD_SIZE_LIMIT, NEXT_PUBLIC_WEBAPP_URL } from '@documenso/lib/constants/app';
 import { shouldUseSecureCookies } from '@documenso/lib/constants/auth';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { validateTwoFactorTokenFromEmail } from '@documenso/lib/server-only/2fa/email/validate-2fa-token-from-email';
@@ -12,6 +12,14 @@ import {
   SIGNER_ATTACHMENT_MAX_TOTAL_BYTES_PER_ENVELOPE,
   validateSignerAttachment,
 } from '@documenso/lib/server-only/attachment/validate-signer-attachment';
+import {
+  buildRecipientPinSetCookieHeader,
+  createRecipientPinSessionCookieValue,
+  resolveEffectiveAccessPinHash,
+  verifyAccessPin,
+  verifyRecipientPinSessionCookie,
+} from '@documenso/lib/server-only/auth/access-pin';
+import { assertEnvelopeAccessPolicy } from '@documenso/lib/server-only/auth/enforce-access-policy';
 import { assertRecipientAccess2FA } from '@documenso/lib/server-only/document/assert-recipient-access-2fa';
 import {
   buildRecipientOtpSetCookieHeader,
@@ -19,8 +27,14 @@ import {
 } from '@documenso/lib/server-only/document/recipient-access-otp-session';
 import { verifyEmbeddingPresignToken } from '@documenso/lib/server-only/embedding-presign/verify-embedding-presign-token';
 import { lockEnvelope } from '@documenso/lib/server-only/envelope/lock-envelope';
+import { isRecipientIdvRequired } from '@documenso/lib/server-only/idv/identity-verification-provider';
+import { createStripeIdentityProvider } from '@documenso/lib/server-only/idv/stripe-identity-adapter';
 import { assertRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limit-middleware';
-import { verifyAccess2FACodeRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limits';
+import {
+  startRecipientIdvRateLimit,
+  verifyAccess2FACodeRateLimit,
+  verifyAccessPinRateLimit,
+} from '@documenso/lib/server-only/rate-limit/rate-limits';
 import { getIsRecipientsTurnToSign } from '@documenso/lib/server-only/recipient/get-is-recipient-turn';
 import { findSmsOtpWebhook, maskSmsDestination, verifySmsOtpCode } from '@documenso/lib/server-only/sms-otp/sms-otp';
 import { assertSenderNotDisabled } from '@documenso/lib/server-only/user/assert-user-not-disabled';
@@ -38,6 +52,7 @@ import {
   DocumentSigningOrder,
   DocumentStatus,
   EnvelopeType,
+  IdvVerificationStatus,
   type Prisma,
   RecipientRole,
   SigningStatus,
@@ -184,6 +199,10 @@ export const filesRoute = new Hono<HonoEnv>()
         version: 'signed',
         isDownload: false,
         context: c,
+        cmekContext: {
+          teamId: envelope.teamId,
+          envelopeId: envelope.id,
+        },
       });
     },
   )
@@ -259,6 +278,10 @@ export const filesRoute = new Hono<HonoEnv>()
           documentData: envelopeItem.documentData,
           isDownload: true,
           context: c,
+          cmekContext: {
+            teamId: envelope.teamId,
+            envelopeId: envelope.id,
+          },
         } as const;
 
         if (version === 'pending') {
@@ -327,6 +350,20 @@ export const filesRoute = new Hono<HonoEnv>()
               teamId: true,
               status: true,
               authOptions: true,
+              accessPolicyJson: true,
+              team: {
+                select: {
+                  organisation: {
+                    select: {
+                      organisationGlobalSettings: {
+                        select: {
+                          accessPolicyJson: true,
+                        },
+                      },
+                    },
+                  },
+                },
+              },
             },
           },
         },
@@ -334,6 +371,31 @@ export const filesRoute = new Hono<HonoEnv>()
 
       if (!recipient) {
         return c.json({ error: 'Not found' }, 404);
+      }
+
+      try {
+        await assertEnvelopeAccessPolicy({
+          envelopeId: recipient.envelope.id,
+          orgAccessPolicy: recipient.envelope.team.organisation.organisationGlobalSettings.accessPolicyJson,
+          envelopeAccessPolicy: recipient.envelope.accessPolicyJson,
+          getHeader: (headerName) => c.req.header(headerName),
+          remoteAddress: requestMetadata?.socketRemoteAddress ?? null,
+          recipient: {
+            id: recipient.id,
+            email: recipient.email,
+            name: recipient.name,
+          },
+        });
+      } catch (error) {
+        if (error instanceof AppError && error.code === AppErrorCode.FORBIDDEN) {
+          c.header('Cache-Control', 'private, no-store');
+          return c.json(
+            { error: 'Access denied by network or geographic access policy', code: 'ACCESS_POLICY_BLOCKED' },
+            403,
+          );
+        }
+
+        throw error;
       }
 
       const session = await getOptionalSession(c);
@@ -526,6 +588,470 @@ export const filesRoute = new Hono<HonoEnv>()
     },
   )
   .post(
+    '/token/:token/verify-pin',
+    sValidator(
+      'param',
+      z.object({
+        token: z.string().min(1),
+      }),
+    ),
+    sValidator(
+      'json',
+      z.object({
+        pin: z.string().min(1).max(64),
+      }),
+    ),
+    async (c) => {
+      const { token } = c.req.valid('param');
+      const { pin } = c.req.valid('json');
+
+      if (token.startsWith('qr_')) {
+        return c.json({ error: 'PIN verification is not valid for QR tokens' }, 403);
+      }
+
+      const recipient = await prisma.recipient.findFirst({
+        where: {
+          token,
+        },
+        select: {
+          id: true,
+          email: true,
+          name: true,
+          envelopeId: true,
+          accessPinHash: true,
+          envelope: {
+            select: {
+              id: true,
+              type: true,
+              status: true,
+              deletedAt: true,
+              shreddedAt: true,
+              accessPinHash: true,
+              accessPolicyJson: true,
+              team: {
+                select: {
+                  organisation: {
+                    select: {
+                      organisationGlobalSettings: {
+                        select: {
+                          accessPolicyJson: true,
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      });
+
+      if (
+        !recipient ||
+        recipient.envelope.type !== EnvelopeType.DOCUMENT ||
+        recipient.envelope.status === DocumentStatus.DRAFT ||
+        recipient.envelope.deletedAt !== null ||
+        recipient.envelope.shreddedAt !== null
+      ) {
+        return c.json({ error: 'Invalid signing token' }, 404);
+      }
+
+      const requestMetadata = c.get('context').requestMetadata;
+
+      try {
+        await assertEnvelopeAccessPolicy({
+          envelopeId: recipient.envelope.id,
+          orgAccessPolicy: recipient.envelope.team.organisation.organisationGlobalSettings.accessPolicyJson,
+          envelopeAccessPolicy: recipient.envelope.accessPolicyJson,
+          getHeader: (headerName) => c.req.header(headerName),
+          remoteAddress: requestMetadata.socketRemoteAddress ?? null,
+          recipient: {
+            id: recipient.id,
+            email: recipient.email,
+            name: recipient.name,
+          },
+        });
+      } catch (error) {
+        if (error instanceof AppError && error.code === AppErrorCode.FORBIDDEN) {
+          c.header('Cache-Control', 'private, no-store');
+          return c.json(
+            { error: 'Access denied by network or geographic access policy', code: 'ACCESS_POLICY_BLOCKED' },
+            403,
+          );
+        }
+
+        throw error;
+      }
+
+      const effectivePinHash = resolveEffectiveAccessPinHash({
+        envelopeAccessPinHash: recipient.envelope.accessPinHash,
+        recipientAccessPinHash: recipient.accessPinHash,
+      });
+
+      if (!effectivePinHash) {
+        return c.json({ verified: true }, 200);
+      }
+
+      // Enforce 5 attempts / 15 min per recipient + IP; return 403 ACCESS_PIN_LOCKED when exhausted.
+      try {
+        const rateResult = await verifyAccessPinRateLimit.check({
+          ip: requestMetadata.ipAddress ?? 'unknown',
+          identifier: `${recipient.envelopeId}:${recipient.id}`,
+        });
+
+        assertRateLimit(rateResult);
+      } catch (error) {
+        if (error instanceof AppError && error.code === AppErrorCode.TOO_MANY_REQUESTS) {
+          c.header('Cache-Control', 'private, no-store');
+          return c.json(
+            { error: 'Too many invalid PIN attempts. Please try again later.', code: 'ACCESS_PIN_LOCKED' },
+            403,
+          );
+        }
+
+        return c.json({ error: 'Service temporarily unavailable' }, 503);
+      }
+
+      if (!verifyAccessPin(pin, effectivePinHash)) {
+        await prisma.documentAuditLog.create({
+          data: createDocumentAuditLogData({
+            type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_ACCESS_PIN_FAILED,
+            envelopeId: recipient.envelope.id,
+            user: {
+              email: recipient.email,
+              name: recipient.name,
+            },
+            requestMetadata,
+            data: {
+              recipientId: recipient.id,
+              recipientEmail: recipient.email,
+              recipientName: recipient.name,
+              lockedOut: false,
+            },
+          }),
+        });
+
+        c.header('Cache-Control', 'private, no-store');
+        return c.json({ error: 'Invalid access PIN', code: 'INVALID_ACCESS_PIN' }, 403);
+      }
+
+      await prisma.documentAuditLog.create({
+        data: createDocumentAuditLogData({
+          type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_ACCESS_PIN_VERIFIED,
+          envelopeId: recipient.envelope.id,
+          user: {
+            email: recipient.email,
+            name: recipient.name,
+          },
+          requestMetadata,
+          data: {
+            recipientId: recipient.id,
+            recipientEmail: recipient.email,
+            recipientName: recipient.name,
+          },
+        }),
+      });
+
+      const cookieValue = createRecipientPinSessionCookieValue({
+        envelopeId: recipient.envelopeId,
+        recipientId: recipient.id,
+        pinHash: effectivePinHash,
+        existingCookieHeader: c.req.header('cookie'),
+      });
+
+      c.header('Set-Cookie', buildRecipientPinSetCookieHeader(cookieValue, { isSecure: shouldUseSecureCookies() }));
+      c.header('Cache-Control', 'private, no-store');
+
+      return c.json({ verified: true }, 200);
+    },
+  )
+  .post(
+    '/token/:token/idv/start',
+    sValidator(
+      'param',
+      z.object({
+        token: z.string().min(1),
+      }),
+    ),
+    async (c) => {
+      const { token } = c.req.valid('param');
+
+      if (token.startsWith('qr_')) {
+        return c.json({ error: 'IDV is not valid for QR tokens' }, 403);
+      }
+
+      const recipient = await prisma.recipient.findFirst({
+        where: {
+          token,
+        },
+        select: {
+          id: true,
+          email: true,
+          name: true,
+          envelopeId: true,
+          signingStatus: true,
+          expiresAt: true,
+          accessPinHash: true,
+          requireIdv: true,
+          idvStatus: true,
+          idvSessionId: true,
+          envelope: {
+            select: {
+              id: true,
+              type: true,
+              status: true,
+              deletedAt: true,
+              shreddedAt: true,
+              accessPinHash: true,
+              requireIdv: true,
+              accessPolicyJson: true,
+              team: {
+                select: {
+                  organisation: {
+                    select: {
+                      organisationGlobalSettings: {
+                        select: {
+                          accessPolicyJson: true,
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      });
+
+      if (
+        !recipient ||
+        recipient.envelope.type !== EnvelopeType.DOCUMENT ||
+        recipient.envelope.status === DocumentStatus.DRAFT ||
+        recipient.envelope.deletedAt !== null ||
+        recipient.envelope.shreddedAt !== null
+      ) {
+        return c.json({ error: 'Invalid signing token' }, 404);
+      }
+
+      const requestMetadata = c.get('context').requestMetadata;
+
+      try {
+        await assertEnvelopeAccessPolicy({
+          envelopeId: recipient.envelope.id,
+          orgAccessPolicy: recipient.envelope.team.organisation.organisationGlobalSettings.accessPolicyJson,
+          envelopeAccessPolicy: recipient.envelope.accessPolicyJson,
+          getHeader: (headerName) => c.req.header(headerName),
+          remoteAddress: requestMetadata.socketRemoteAddress ?? null,
+          recipient: {
+            id: recipient.id,
+            email: recipient.email,
+            name: recipient.name,
+          },
+        });
+      } catch (error) {
+        if (error instanceof AppError && error.code === AppErrorCode.FORBIDDEN) {
+          c.header('Cache-Control', 'private, no-store');
+          return c.json(
+            { error: 'Access denied by network or geographic access policy', code: 'ACCESS_POLICY_BLOCKED' },
+            403,
+          );
+        }
+
+        throw error;
+      }
+
+      const effectivePinHash = resolveEffectiveAccessPinHash({
+        envelopeAccessPinHash: recipient.envelope.accessPinHash,
+        recipientAccessPinHash: recipient.accessPinHash,
+      });
+
+      if (
+        effectivePinHash &&
+        !verifyRecipientPinSessionCookie({
+          cookieHeader: c.req.header('cookie'),
+          envelopeId: recipient.envelope.id,
+          recipientId: recipient.id,
+          pinHash: effectivePinHash,
+        })
+      ) {
+        c.header('Cache-Control', 'private, no-store');
+        return c.json(
+          {
+            error: 'Document access PIN verification is required before starting IDV',
+            code: 'RECIPIENT_ACCESS_PIN_REQUIRED',
+          },
+          403,
+        );
+      }
+
+      if (
+        !isRecipientIdvRequired({
+          envelopeRequireIdv: recipient.envelope.requireIdv,
+          recipientRequireIdv: recipient.requireIdv,
+        })
+      ) {
+        return c.json({ required: false, status: recipient.idvStatus }, 200);
+      }
+
+      if (recipient.idvStatus === IdvVerificationStatus.VERIFIED) {
+        return c.json({ required: true, status: IdvVerificationStatus.VERIFIED, alreadyVerified: true }, 200);
+      }
+
+      if (
+        recipient.envelope.status !== DocumentStatus.PENDING ||
+        recipient.signingStatus !== SigningStatus.NOT_SIGNED ||
+        isRecipientExpired(recipient)
+      ) {
+        return c.json({ error: 'Envelope is no longer eligible for identity verification' }, 403);
+      }
+
+      try {
+        assertRateLimit(
+          await startRecipientIdvRateLimit.check({
+            ip: requestMetadata.ipAddress ?? 'unknown',
+            identifier: `${recipient.envelopeId}:${recipient.id}`,
+          }),
+        );
+      } catch (error) {
+        if (error instanceof AppError) {
+          const { status, body } = AppError.toRestAPIError(error);
+          return c.json({ error: body.message, code: error.code }, status);
+        }
+
+        return c.json({ error: 'Service temporarily unavailable' }, 503);
+      }
+
+      try {
+        const provider = createStripeIdentityProvider();
+        const returnUrl = `${NEXT_PUBLIC_WEBAPP_URL()}/sign/${encodeURIComponent(token)}`;
+        const session = await provider.createVerificationSession({
+          envelopeId: recipient.envelope.id,
+          recipientId: recipient.id,
+          recipientEmail: recipient.email,
+          returnUrl,
+        });
+
+        const idvOutcome = await prisma.$transaction(async (tx) => {
+          const lockedEnvelope = await lockEnvelope(tx, recipient.envelope.id);
+
+          if (
+            lockedEnvelope.shreddedAt !== null ||
+            lockedEnvelope.deletedAt !== null ||
+            lockedEnvelope.status !== DocumentStatus.PENDING
+          ) {
+            return {
+              outcome: 'INELIGIBLE' as const,
+            };
+          }
+
+          // Optimistic CAS on idvSessionId prevents concurrent double-clicks from overwriting an active session.
+          const updated = await tx.recipient.updateMany({
+            where: {
+              id: recipient.id,
+              signingStatus: SigningStatus.NOT_SIGNED,
+              idvStatus: {
+                not: IdvVerificationStatus.VERIFIED,
+              },
+              idvSessionId: recipient.idvSessionId,
+            },
+            data: {
+              idvProvider: session.provider,
+              idvSessionId: session.sessionId,
+              idvStatus: session.status,
+            },
+          });
+
+          if (updated.count === 1) {
+            await tx.documentAuditLog.create({
+              data: createDocumentAuditLogData({
+                type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_IDV_SESSION_CREATED,
+                envelopeId: recipient.envelope.id,
+                user: {
+                  email: recipient.email,
+                  name: recipient.name,
+                },
+                requestMetadata,
+                data: {
+                  recipientId: recipient.id,
+                  recipientEmail: recipient.email,
+                  recipientName: recipient.name,
+                  provider: session.provider,
+                  sessionId: session.sessionId,
+                },
+              }),
+            });
+
+            return {
+              outcome: 'CREATED' as const,
+            };
+          }
+
+          const currentRecipient = await tx.recipient.findUnique({
+            where: {
+              id: recipient.id,
+            },
+            select: {
+              signingStatus: true,
+              idvStatus: true,
+              idvSessionId: true,
+            },
+          });
+
+          if (currentRecipient?.idvStatus === IdvVerificationStatus.VERIFIED) {
+            return {
+              outcome: 'ALREADY_VERIFIED' as const,
+            };
+          }
+
+          if (
+            currentRecipient &&
+            currentRecipient.signingStatus === SigningStatus.NOT_SIGNED &&
+            currentRecipient.idvSessionId !== recipient.idvSessionId
+          ) {
+            return {
+              outcome: 'CONFLICT' as const,
+            };
+          }
+
+          return {
+            outcome: 'INELIGIBLE' as const,
+          };
+        });
+
+        c.header('Cache-Control', 'private, no-store');
+
+        if (idvOutcome.outcome === 'ALREADY_VERIFIED') {
+          return c.json({ required: true, status: IdvVerificationStatus.VERIFIED, alreadyVerified: true }, 200);
+        }
+
+        if (idvOutcome.outcome === 'CONFLICT') {
+          return c.json({ error: 'An identity verification session is already being initialized' }, 409);
+        }
+
+        if (idvOutcome.outcome === 'INELIGIBLE') {
+          return c.json({ error: 'Envelope is no longer eligible for identity verification' }, 403);
+        }
+
+        return c.json(
+          {
+            provider: session.provider,
+            sessionId: session.sessionId,
+            redirectUrl: session.redirectUrl,
+            status: session.status,
+          },
+          201,
+        );
+      } catch (error) {
+        if (error instanceof AppError) {
+          const { status, body } = AppError.toRestAPIError(error);
+          return c.json({ error: body.message, code: error.code }, status);
+        }
+
+        return c.json({ error: 'Failed to start identity verification' }, 502);
+      }
+    },
+  )
+  .post(
     '/token/:token/signer-attachments',
     sValidator(
       'param',
@@ -563,6 +1089,7 @@ export const filesRoute = new Hono<HonoEnv>()
               type: true,
               status: true,
               deletedAt: true,
+              shreddedAt: true,
               teamId: true,
               documentMeta: {
                 select: {
@@ -579,7 +1106,12 @@ export const filesRoute = new Hono<HonoEnv>()
         },
       });
 
-      if (!recipient || recipient.envelope.type !== EnvelopeType.DOCUMENT || recipient.envelope.deletedAt !== null) {
+      if (
+        !recipient ||
+        recipient.envelope.type !== EnvelopeType.DOCUMENT ||
+        recipient.envelope.deletedAt !== null ||
+        recipient.envelope.shreddedAt !== null
+      ) {
         return c.json({ error: 'Envelope not found' }, 404);
       }
 
@@ -695,6 +1227,10 @@ export const filesRoute = new Hono<HonoEnv>()
               teamId: recipient.envelope.teamId,
             },
             tenantPrefixOverride,
+            cmekContext: {
+              organisationId: recipient.envelope.team.organisationId,
+              envelopeId: recipient.envelope.id,
+            },
           },
         );
 
@@ -718,6 +1254,7 @@ export const filesRoute = new Hono<HonoEnv>()
             if (
               !lockedRecipient ||
               lockedEnvelope.deletedAt !== null ||
+              lockedEnvelope.shreddedAt !== null ||
               lockedEnvelope.status !== DocumentStatus.PENDING ||
               lockedRecipient.signingStatus !== SigningStatus.NOT_SIGNED ||
               isRecipientExpired(lockedRecipient)
@@ -866,6 +1403,10 @@ export const filesRoute = new Hono<HonoEnv>()
         version: 'signed',
         isDownload: false,
         context: c,
+        cmekContext: {
+          teamId: envelopeItem.envelope.teamId,
+          envelopeId: envelopeItem.envelope.id,
+        },
       });
 
       if (accessCheck.requiresAuth) {
@@ -930,6 +1471,10 @@ export const filesRoute = new Hono<HonoEnv>()
         version,
         isDownload: true,
         context: c,
+        cmekContext: {
+          teamId: envelopeItem.envelope.teamId,
+          envelopeId: envelopeItem.envelope.id,
+        },
       });
 
       if (accessCheck.requiresAuth) {

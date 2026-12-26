@@ -68,6 +68,12 @@ route.get(
       where: envelopeItemWhereQuery,
       include: {
         documentData: true,
+        envelope: {
+          select: {
+            id: true,
+            teamId: true,
+          },
+        },
       },
     });
 
@@ -80,6 +86,10 @@ route.get(
       envelopeItem,
       version,
       cacheStrategy: 'private',
+      cmekContext: {
+        teamId: envelopeItem.envelope.teamId,
+        envelopeId: envelopeItem.envelope.id,
+      },
     });
 
     if (accessCheck.requiresAuth && response) {

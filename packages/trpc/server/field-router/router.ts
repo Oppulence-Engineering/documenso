@@ -628,6 +628,8 @@ export const fieldRouter = router({
         token,
         cookieHeader: ctx.req.headers.get('cookie'),
         userId: ctx.user?.id,
+        getHeader: (headerName) => ctx.req.headers.get(headerName),
+        socketRemoteAddress: ctx.metadata.requestMetadata.socketRemoteAddress,
       });
 
       return await signFieldWithToken({
@@ -673,6 +675,8 @@ export const fieldRouter = router({
           token,
           cookieHeader: ctx.req.headers.get('cookie'),
           userId: ctx.user?.id,
+          getHeader: (headerName) => ctx.req.headers.get(headerName),
+          socketRemoteAddress: ctx.metadata.requestMetadata.socketRemoteAddress,
         });
 
         return await removeSignedFieldWithToken({

@@ -8,7 +8,7 @@ import { z } from 'zod';
 
 import { adminProcedure, authenticatedProcedure } from '../trpc';
 
-const ZV2SubscribableEventSchema = z.enum([
+const ZV2TeamSubscribableEventSchema = z.enum([
   WEBHOOK_V2_EVENT_TYPE.OTP_DISPATCH,
   WEBHOOK_V2_EVENT_TYPE.ENVELOPE_EMAIL_BOUNCED,
   WEBHOOK_V2_EVENT_TYPE.RECIPIENT_EXTERNAL_2FA_REQUESTED,
@@ -17,7 +17,22 @@ const ZV2SubscribableEventSchema = z.enum([
   WEBHOOK_V2_EVENT_TYPE.FIELD_VALIDATE,
 ]);
 
+const ZV2SubscribableEventSchema = z.enum([
+  WEBHOOK_V2_EVENT_TYPE.OTP_DISPATCH,
+  WEBHOOK_V2_EVENT_TYPE.ENVELOPE_EMAIL_BOUNCED,
+  WEBHOOK_V2_EVENT_TYPE.RECIPIENT_EXTERNAL_2FA_REQUESTED,
+  WEBHOOK_V2_EVENT_TYPE.ENVELOPE_REVISION_REQUESTED,
+  WEBHOOK_V2_EVENT_TYPE.ENVELOPE_BATCH_COMPLETED,
+  WEBHOOK_V2_EVENT_TYPE.FIELD_VALIDATE,
+  WEBHOOK_V2_EVENT_TYPE.SIEM_AUDIT_EVENT,
+]);
+
 export const ZCreateV2WebhookSubscriptionRequestSchema = z.object({
+  webhookUrl: z.string().url(),
+  events: z.array(ZV2TeamSubscribableEventSchema).min(1),
+});
+
+export const ZCreateInstanceV2WebhookSubscriptionRequestSchema = z.object({
   webhookUrl: z.string().url(),
   events: z.array(ZV2SubscribableEventSchema).min(1),
 });
@@ -343,7 +358,7 @@ export const findInstanceV2WebhookSubscriptionsRoute = adminProcedure.query(asyn
 });
 
 export const createInstanceV2WebhookSubscriptionRoute = adminProcedure
-  .input(ZCreateV2WebhookSubscriptionRequestSchema)
+  .input(ZCreateInstanceV2WebhookSubscriptionRequestSchema)
   .output(ZCreateV2WebhookSubscriptionResponseSchema)
   .mutation(async ({ input, ctx }) => {
     const { webhookUrl, events } = input;

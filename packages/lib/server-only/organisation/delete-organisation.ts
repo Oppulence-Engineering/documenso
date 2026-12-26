@@ -1,6 +1,7 @@
 import { prisma } from '@documenso/prisma';
 
 import { ORGANISATION_USER_ACCOUNT_TYPE } from '../../constants/organisations';
+import { assertNoLegalHoldInScope } from '../envelope/legal-hold';
 import { orphanEnvelopes } from '../envelope/orphan-envelopes';
 
 export type DeleteOrganisationOptions = {
@@ -18,6 +19,15 @@ export type DeleteOrganisationOptions = {
  * 2. Removes the organisation's account rows and the organisation itself in a transaction.
  */
 export const deleteOrganisation = async ({ organisation }: DeleteOrganisationOptions) => {
+  await assertNoLegalHoldInScope({
+    where: {
+      team: {
+        organisationId: organisation.id,
+      },
+    },
+    attemptedAction: 'ORG_DELETE',
+  });
+
   // Orphan all envelopes to get rid of foreign key constraints.
   await Promise.all(organisation.teams.map(async (team) => orphanEnvelopes({ teamId: team.id })));
 

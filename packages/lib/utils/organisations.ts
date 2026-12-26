@@ -155,5 +155,6 @@ export const generateDefaultOrganisationSettings = (): Omit<OrganisationGlobalSe
     aiFeaturesEnabled: false,
 
     embedAllowedOrigins: [],
+    accessPolicyJson: null,
   };
 };

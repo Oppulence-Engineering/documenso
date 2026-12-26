@@ -15,6 +15,7 @@ import { Trans } from '@lingui/react/macro';
 import { DocumentStatus, FieldType, SigningStatus } from '@prisma/client';
 import { XCircle } from 'lucide-react';
 import { Link } from 'react-router';
+import { enforceRecipientTokenPageAccess } from 'server/utils/assert-recipient-page-access';
 
 import { DocumentSigningAuthPageView } from '~/components/general/document-signing/document-signing-auth-page';
 import { DocumentSigningOtpGate } from '~/components/general/document-signing/document-signing-otp-gate';
@@ -32,6 +33,8 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   if (!token) {
     throw new Response('Not Found', { status: 404 });
   }
+
+  await enforceRecipientTokenPageAccess({ token, request });
 
   const document = await getDocumentAndSenderByToken({
     token,

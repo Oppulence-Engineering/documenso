@@ -12,6 +12,7 @@ import {
   apiV2RateLimit,
   fileUploadRateLimit,
 } from '@documenso/lib/server-only/rate-limit/rate-limits';
+import { registerSiemAuditLogBridge } from '@documenso/lib/server-only/siem/siem-event-stream';
 import { migrateDeletedAccountServiceAccount } from '@documenso/lib/server-only/user/service-accounts/deleted-account';
 import { migrateLegacyServiceAccount } from '@documenso/lib/server-only/user/service-accounts/legacy-service-account';
 import { env } from '@documenso/lib/utils/env';
@@ -27,7 +28,9 @@ import type { Logger } from 'pino';
 import { aiRoute } from './api/ai/route';
 import { downloadRoute } from './api/download/download';
 import { filesRoute } from './api/files/files';
+import { siemExportRoute } from './api/siem/audit-logs-export';
 import { verifyRoute } from './api/verify/verify';
+import { idvWebhooksRoute } from './api/webhooks/idv';
 import { webhooksRoute } from './api/webhooks/ses-sns';
 import { bodyLimitMiddleware } from './body-limit-middleware';
 import { type AppContext, appContext } from './context';
@@ -164,8 +167,9 @@ app.use('/api/v2-beta/*', idempotencyMiddleware);
 // Auth server.
 app.route('/api/auth', auth);
 
-// Inbound provider webhooks (authenticated via cryptographic provider signatures, e.g. AWS SNS X.509).
+// Inbound provider webhooks (authenticated via cryptographic provider signatures, e.g. AWS SNS X.509, Stripe Identity).
 app.route('/api/webhooks', webhooksRoute);
+app.route('/api/webhooks/idv', idvWebhooksRoute);
 
 // Files route.
 app.use('/api/files/upload-pdf', fileRateLimitMiddleware);
@@ -186,6 +190,7 @@ app.use('/api/trpc/*', reactRouterTrpcServer);
 // Unstable API server routes. Order matters for these two.
 app.get(`/api/v2/openapi.json`, (c) => c.json(openApiDocument));
 app.route(`/api/v2`, verifyRoute);
+app.route(`/api/v2`, siemExportRoute);
 // Shadows the download routes that tRPC defines since tRPC-to-openapi doesn't support their return types.
 app.route(`/api/v2`, downloadRoute);
 app.use(`/api/v2/*`, async (c) =>
@@ -197,6 +202,7 @@ app.use(`/api/v2/*`, async (c) =>
 // Unstable API server routes. Order matters for these two.
 app.get(`/api/v2-beta/openapi.json`, (c) => c.json(openApiDocument));
 app.route(`/api/v2-beta`, verifyRoute);
+app.route(`/api/v2-beta`, siemExportRoute);
 // Shadows the download routes that tRPC defines since tRPC-to-openapi doesn't support their return types.
 app.route(`/api/v2-beta`, downloadRoute);
 app.use(`/api/v2-beta/*`, async (c) =>
@@ -208,6 +214,7 @@ app.use(`/api/v2-beta/*`, async (c) =>
 // Start cron scheduler for background jobs (e.g. envelope expiration sweep).
 // No-op for Inngest provider which handles cron externally.
 jobsClient.startCron();
+registerSiemAuditLogBridge();
 
 void migrateDeletedAccountServiceAccount();
 void migrateLegacyServiceAccount();

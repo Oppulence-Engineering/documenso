@@ -818,6 +818,66 @@ export const formatDocumentAuditLogAction = (i18n: I18n, auditLog: TDocumentAudi
       you: msg`Recipient ${data.recipientName || data.recipientEmail} was skipped (condition not met)`,
       user: msg`Recipient ${data.recipientName || data.recipientEmail} was skipped (condition not met)`,
     }))
+    .with({ type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_STEP_UP_VERIFIED }, ({ data }) => ({
+      anonymous: msg`Recipient completed step-up authentication (${data.stepUpMethod})`,
+      you: msg`You completed step-up authentication (${data.stepUpMethod})`,
+      user: msg`${user} completed step-up authentication (${data.stepUpMethod})`,
+    }))
+    .with({ type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_STEP_UP_FAILED }, ({ data }) => ({
+      anonymous: msg`Recipient step-up authentication failed (${data.reason})`,
+      you: msg`Your step-up authentication failed (${data.reason})`,
+      user: msg`${user}'s step-up authentication failed (${data.reason})`,
+    }))
+    .with({ type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_ACCESS_PIN_VERIFIED }, () => ({
+      anonymous: msg`Recipient verified the document access PIN`,
+      you: msg`You verified the document access PIN`,
+      user: msg`${user} verified the document access PIN`,
+    }))
+    .with({ type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_ACCESS_PIN_FAILED }, () => ({
+      anonymous: msg`Recipient failed document access PIN verification`,
+      you: msg`You failed document access PIN verification`,
+      user: msg`${user} failed document access PIN verification`,
+    }))
+    .with({ type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_IDV_SESSION_CREATED }, ({ data }) => ({
+      anonymous: msg`Identity verification session started (${data.provider})`,
+      you: msg`Identity verification session started (${data.provider})`,
+      user: msg`${user} started identity verification (${data.provider})`,
+    }))
+    .with({ type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_IDV_VERIFIED }, ({ data }) => ({
+      anonymous: msg`Recipient identity verified (${data.provider}: ${data.sessionId})`,
+      you: msg`Your identity was verified (${data.provider}: ${data.sessionId})`,
+      user: msg`${user}'s identity was verified (${data.provider}: ${data.sessionId})`,
+    }))
+    .with({ type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_IDV_FAILED }, ({ data }) => ({
+      anonymous: msg`Recipient identity verification failed (${data.provider})`,
+      you: msg`Your identity verification failed (${data.provider})`,
+      user: msg`${user}'s identity verification failed (${data.provider})`,
+    }))
+    .with({ type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_ACCESS_POLICY_BLOCKED }, ({ data }) => ({
+      anonymous: msg`Access blocked by network/geographic policy (${data.reason})`,
+      you: msg`Access blocked by network/geographic policy (${data.reason})`,
+      user: msg`Access blocked for ${user} by network/geographic policy (${data.reason})`,
+    }))
+    .with({ type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_LEGAL_HOLD_ENABLED }, () => ({
+      anonymous: msg`Legal hold was enabled on this document`,
+      you: msg`You enabled legal hold on this document`,
+      user: msg`${user} enabled legal hold on this document`,
+    }))
+    .with({ type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_LEGAL_HOLD_RELEASED }, () => ({
+      anonymous: msg`Legal hold was released on this document`,
+      you: msg`You released legal hold on this document`,
+      user: msg`${user} released legal hold on this document`,
+    }))
+    .with({ type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_LEGAL_HOLD_BLOCKED }, ({ data }) => ({
+      anonymous: msg`Action ${data.attemptedAction} blocked due to active legal hold`,
+      you: msg`Action ${data.attemptedAction} was blocked due to active legal hold`,
+      user: msg`${user}'s action ${data.attemptedAction} was blocked due to active legal hold`,
+    }))
+    .with({ type: DOCUMENT_AUDIT_LOG_TYPE.SHRED_EXECUTED }, ({ data }) => ({
+      anonymous: msg`Envelope PII and encryption keys were crypto-shredded (${data.shredCertificateId})`,
+      you: msg`Envelope PII and encryption keys were crypto-shredded (${data.shredCertificateId})`,
+      user: msg`Envelope PII and encryption keys were crypto-shredded (${data.shredCertificateId})`,
+    }))
     .exhaustive();
 
   let selectedDescription = description.anonymous;

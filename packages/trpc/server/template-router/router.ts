@@ -664,6 +664,7 @@ export const templateRouter = router({
         nextSigner,
         esignConsent,
         requestMetadata: ctx.metadata,
+        getHeader: (headerName) => ctx.req.headers.get(headerName),
       });
     }),
 

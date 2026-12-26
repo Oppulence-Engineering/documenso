@@ -68,7 +68,13 @@ export const detectFieldsFromEnvelope = async ({
       },
     });
 
-    const pdfBytes = await getFileServerSide(item.documentData);
+    const pdfBytes = await getFileServerSide({
+      ...item.documentData,
+      cmekContext: {
+        teamId: envelope.teamId,
+        envelopeId: envelope.id,
+      },
+    });
     const fields = await detectFieldsFromPdf({
       pdfBytes,
       existingFields,

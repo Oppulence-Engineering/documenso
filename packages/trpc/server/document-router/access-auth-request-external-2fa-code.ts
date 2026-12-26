@@ -1,3 +1,4 @@
+import { assertRecipientTokenAccessPolicy } from '@documenso/lib/server-only/document/assert-recipient-token-access';
 import { External2FA } from '@documenso/lib/server-only/external-2fa/external-2fa';
 
 import { procedure } from '../trpc';
@@ -11,6 +12,12 @@ export const accessAuthRequestExternal2FACodeRoute = procedure
   .output(ZAccessAuthRequestExternal2FACodeResponseSchema)
   .mutation(async ({ input, ctx }) => {
     const { token } = input;
+
+    await assertRecipientTokenAccessPolicy({
+      token,
+      getHeader: (headerName) => ctx.req.headers.get(headerName),
+      socketRemoteAddress: ctx.metadata.requestMetadata.socketRemoteAddress,
+    });
 
     return await External2FA.requestCode({
       token,

@@ -28,6 +28,8 @@ export const ZCreateEnvelopeRecipientSchema = z.object({
   accessAuth: z.array(ZRecipientAccessAuthTypesSchema).default([]).optional(),
   actionAuth: z.array(ZRecipientActionAuthTypesSchema).default([]).optional(),
   routingConditionJson: ZRecipientRoutingConditionSchema.nullish(),
+  accessPin: z.string().min(4).max(64).nullish(),
+  requireIdv: z.boolean().optional(),
 });
 
 export const ZCreateEnvelopeRecipientsRequestSchema = z.object({

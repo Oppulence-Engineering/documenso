@@ -11,6 +11,7 @@ import {
   DocumentSigningOrder,
   EnvelopeType,
   FieldType,
+  Prisma,
   RecipientRole,
   SigningStatus,
   WebhookTriggerEvents,
@@ -28,7 +29,17 @@ import { mapSecondaryIdToDocumentId, unsafeBuildEnvelopeIdQuery } from '../../ut
 import { getRecipientsInActiveSigningStep, isRecipientTurnBySigningOrder } from '../../utils/recipient-groups';
 import { isRecipientBefore } from '../../utils/recipients';
 import { evaluateRecipientRoutingCondition } from '../../utils/routing-condition';
+import { resolveEffectiveAccessPinHash, verifyRecipientPinSessionCookie } from '../auth/access-pin';
+import { assertEnvelopeAccessPolicy } from '../auth/enforce-access-policy';
+import {
+  assertStepUpAuthCounselCleared,
+  STEP_UP_MAX_AGE_SECONDS,
+  type StepUpAssertionInput,
+  type VerifiedStepUpAssertion,
+  verifyStepUpAssertion,
+} from '../auth/step-up-assertion';
 import { lockEnvelope } from '../envelope/lock-envelope';
+import { isRecipientIdvSatisfied } from '../idv/identity-verification-provider';
 import { getIsRecipientsTurnToSign } from '../recipient/get-is-recipient-turn';
 import { assertSenderNotDisabled } from '../user/assert-user-not-disabled';
 import { triggerWebhook } from '../webhooks/trigger/trigger-webhook';
@@ -43,6 +54,8 @@ export type CompleteDocumentWithTokenOptions = {
   userId?: number;
   accessAuthOptions?: TRecipientAccessAuth;
   hasVerifiedAccess2FASession?: boolean;
+  cookieHeader?: string | null;
+  getHeader?: (headerName: string) => string | undefined | null;
   requestMetadata?: RequestMetadata;
   nextSigner?: {
     email: string;
@@ -61,6 +74,7 @@ export type CompleteDocumentWithTokenOptions = {
     consentedAtIso?: string;
     disclosureVersion?: string;
   };
+  stepUpAssertion?: StepUpAssertionInput;
 };
 
 const computeFieldValidationSnapshotHash = (
@@ -93,10 +107,13 @@ export const completeDocumentWithToken = async ({
   userId,
   accessAuthOptions,
   hasVerifiedAccess2FASession,
+  cookieHeader,
+  getHeader,
   requestMetadata,
   nextSigner: dictatedNextSigner,
   recipientOverride,
   esignConsent,
+  stepUpAssertion,
 }: CompleteDocumentWithTokenOptions) => {
   const envelope = await prisma.envelope.findFirst({
     where: {
@@ -109,6 +126,19 @@ export const completeDocumentWithToken = async ({
     },
     include: {
       documentMeta: true,
+      team: {
+        select: {
+          organisation: {
+            select: {
+              organisationGlobalSettings: {
+                select: {
+                  accessPolicyJson: true,
+                },
+              },
+            },
+          },
+        },
+      },
       recipients: {
         where: {
           token,
@@ -139,6 +169,19 @@ export const completeDocumentWithToken = async ({
   }
 
   const [recipient] = envelope.recipients;
+
+  await assertEnvelopeAccessPolicy({
+    envelopeId: envelope.id,
+    orgAccessPolicy: envelope.team.organisation.organisationGlobalSettings.accessPolicyJson,
+    envelopeAccessPolicy: envelope.accessPolicyJson,
+    getHeader: getHeader ?? (() => undefined),
+    remoteAddress: requestMetadata?.socketRemoteAddress ?? null,
+    recipient: {
+      id: recipient.id,
+      email: recipient.email,
+      name: recipient.name,
+    },
+  });
 
   assertRecipientCanComplete(envelope, recipient);
 
@@ -185,6 +228,98 @@ export const completeDocumentWithToken = async ({
     userId,
     requestMetadata,
   });
+
+  const effectivePinHash = resolveEffectiveAccessPinHash({
+    envelopeAccessPinHash: envelope.accessPinHash,
+    recipientAccessPinHash: recipient.accessPinHash,
+  });
+
+  if (effectivePinHash) {
+    const hasVerifiedPin = verifyRecipientPinSessionCookie({
+      cookieHeader,
+      envelopeId: envelope.id,
+      recipientId: recipient.id,
+      pinHash: effectivePinHash,
+    });
+
+    if (!hasVerifiedPin) {
+      throw new AppError(AppErrorCode.FORBIDDEN, {
+        message: 'Document access PIN verification is required',
+        statusCode: 403,
+      });
+    }
+  }
+
+  if (
+    !isRecipientIdvSatisfied({
+      envelopeRequireIdv: envelope.requireIdv,
+      recipientRequireIdv: recipient.requireIdv,
+      idvStatus: recipient.idvStatus,
+    })
+  ) {
+    throw new AppError(AppErrorCode.FORBIDDEN, {
+      message: 'Identity verification is required before signing this document',
+      statusCode: 403,
+    });
+  }
+
+  let verifiedStepUp: VerifiedStepUpAssertion | null = null;
+
+  if (stepUpAssertion !== undefined || envelope.requireFreshStepUp) {
+    assertStepUpAuthCounselCleared();
+  }
+
+  if (envelope.requireFreshStepUp) {
+    let expectedStepUpEmail = recipient.email || recipientOverride?.email || '';
+
+    if (!expectedStepUpEmail) {
+      const emailField = await prisma.field.findFirst({
+        where: {
+          envelopeId: envelope.id,
+          recipientId: recipient.id,
+          type: FieldType.EMAIL,
+        },
+        select: {
+          customText: true,
+        },
+      });
+
+      expectedStepUpEmail = emailField?.customText?.trim() ?? '';
+    }
+
+    try {
+      verifiedStepUp = await verifyStepUpAssertion({
+        assertionInput: stepUpAssertion,
+        expectedEmail: expectedStepUpEmail,
+        expectedEnvelopeId: envelope.id,
+        expectedRecipientId: recipient.id,
+      });
+    } catch (err) {
+      const failureReason = err instanceof Error ? err.message : 'Step-up authentication failed';
+
+      await prisma.documentAuditLog.create({
+        data: createDocumentAuditLogData({
+          type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_STEP_UP_FAILED,
+          envelopeId: envelope.id,
+          user: {
+            id: userId ?? null,
+            email: recipient.email,
+            name: recipient.name,
+          },
+          requestMetadata,
+          data: {
+            recipientId: recipient.id,
+            recipientEmail: recipient.email,
+            recipientName: recipient.name,
+            stepUpMethod: stepUpAssertion?.method ?? null,
+            reason: failureReason.slice(0, 200),
+          },
+        }),
+      });
+
+      throw err;
+    }
+  }
 
   // Synchronous pre-seal `field.validate` hook (F092/F093 / #19): executed BEFORE
   // acquiring the envelope row lock, marking the recipient signed, or enqueueing sealing.
@@ -242,6 +377,90 @@ export const completeDocumentWithToken = async ({
         throw new AppError(AppErrorCode.NOT_FOUND, {
           message: `Document ${envelope.id} has no recipient with the provided token`,
           statusCode: 404,
+        });
+      }
+
+      const lockedEffectivePinHash = resolveEffectiveAccessPinHash({
+        envelopeAccessPinHash: lockedEnvelope.accessPinHash,
+        recipientAccessPinHash: lockedRecipient.accessPinHash,
+      });
+
+      if (
+        lockedEffectivePinHash &&
+        !verifyRecipientPinSessionCookie({
+          cookieHeader,
+          envelopeId: lockedEnvelope.id,
+          recipientId: lockedRecipient.id,
+          pinHash: lockedEffectivePinHash,
+        })
+      ) {
+        throw new AppError(AppErrorCode.FORBIDDEN, {
+          message: 'Document access PIN verification is required',
+          statusCode: 403,
+        });
+      }
+
+      if (
+        !isRecipientIdvSatisfied({
+          envelopeRequireIdv: lockedEnvelope.requireIdv,
+          recipientRequireIdv: lockedRecipient.requireIdv,
+          idvStatus: lockedRecipient.idvStatus,
+        })
+      ) {
+        throw new AppError(AppErrorCode.FORBIDDEN, {
+          message: 'Identity verification is required before signing this document',
+          statusCode: 403,
+        });
+      }
+
+      if (lockedEnvelope.requireFreshStepUp && !verifiedStepUp) {
+        throw new AppError(AppErrorCode.UNAUTHORIZED, {
+          message: 'Fresh step-up authentication is required before signing',
+          statusCode: 401,
+        });
+      }
+
+      if (verifiedStepUp) {
+        // Single-use replay protection across all envelopes: consume the step-up assertion hash atomically.
+        const replayHash = createHash('sha256').update(`stepup:${verifiedStepUp.assertionHash}`, 'utf8').digest('hex');
+
+        try {
+          await tx.consumedRecipientOtp.create({
+            data: {
+              digest: replayHash,
+              expiresAt: new Date(Date.now() + STEP_UP_MAX_AGE_SECONDS * 2 * 1000),
+            },
+          });
+        } catch (error) {
+          if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+            throw new AppError(AppErrorCode.UNAUTHORIZED, {
+              message: 'Step-up assertion has already been used',
+              statusCode: 401,
+            });
+          }
+
+          throw error;
+        }
+
+        await tx.documentAuditLog.create({
+          data: createDocumentAuditLogData({
+            type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_STEP_UP_VERIFIED,
+            envelopeId: envelope.id,
+            user: {
+              id: userId ?? null,
+              email: lockedRecipient.email,
+              name: lockedRecipient.name,
+            },
+            requestMetadata,
+            data: {
+              recipientId: lockedRecipient.id,
+              recipientEmail: lockedRecipient.email,
+              recipientName: lockedRecipient.name,
+              stepUpMethod: verifiedStepUp.stepUpMethod,
+              assertionHash: verifiedStepUp.assertionHash,
+              authTime: verifiedStepUp.authTime,
+            },
+          }),
         });
       }
 

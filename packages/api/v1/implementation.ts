@@ -339,6 +339,15 @@ export const ApiContractV1Implementation = tsr.router(ApiContractV1, {
         },
       };
     } catch (err) {
+      if (err instanceof AppError && err.code === AppErrorCode.ENVELOPE_LEGAL_HOLD_ACTIVE) {
+        return {
+          status: 409,
+          body: {
+            message: err.message,
+          },
+        };
+      }
+
       return {
         status: 404,
         body: {
@@ -639,6 +648,15 @@ export const ApiContractV1Implementation = tsr.router(ApiContractV1, {
         },
       };
     } catch (err) {
+      if (err instanceof AppError && err.code === AppErrorCode.ENVELOPE_LEGAL_HOLD_ACTIVE) {
+        return {
+          status: 409,
+          body: {
+            message: err.message,
+          },
+        };
+      }
+
       return {
         status: 404,
         body: {
@@ -832,7 +850,13 @@ export const ApiContractV1Implementation = tsr.router(ApiContractV1, {
     }
 
     if (body.formValues) {
-      const pdf = await getFileServerSide(firstEnvelopeItemData);
+      const pdf = await getFileServerSide({
+        ...firstEnvelopeItemData,
+        cmekContext: {
+          organisationId: team.organisationId,
+          envelopeId: createdEnvelope.id,
+        },
+      });
 
       const prefilled = await insertFormValuesInPdf({
         pdf: Buffer.from(pdf),
@@ -849,6 +873,10 @@ export const ApiContractV1Implementation = tsr.router(ApiContractV1, {
           tenant: {
             teamId: team.id,
             organisationId: team.organisationId,
+          },
+          cmekContext: {
+            organisationId: team.organisationId,
+            envelopeId: createdEnvelope.id,
           },
         },
       );

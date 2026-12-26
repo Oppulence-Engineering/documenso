@@ -6,12 +6,23 @@ export type TransferTeamEnvelopesOptions = {
 };
 
 export const transferTeamEnvelopes = async ({ sourceTeamId, targetTeamId }: TransferTeamEnvelopesOptions) => {
-  await prisma.envelope.updateMany({
-    where: {
-      teamId: sourceTeamId,
-    },
-    data: {
-      teamId: targetTeamId,
-    },
+  await prisma.$transaction(async (tx) => {
+    await tx.envelope.updateMany({
+      where: {
+        teamId: sourceTeamId,
+      },
+      data: {
+        teamId: targetTeamId,
+      },
+    });
+
+    await tx.shredCertificate.updateMany({
+      where: {
+        teamId: sourceTeamId,
+      },
+      data: {
+        teamId: targetTeamId,
+      },
+    });
   });
 };

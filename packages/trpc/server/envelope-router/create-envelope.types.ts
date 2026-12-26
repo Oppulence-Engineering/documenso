@@ -14,6 +14,7 @@ import {
   ZFieldPageNumberSchema,
 } from '@documenso/lib/types/field';
 import { ZEnvelopeFieldAndMetaSchema } from '@documenso/lib/types/field-meta';
+import { ZEnvelopeAccessPolicySchema } from '@documenso/lib/utils/access-policy';
 import { zEmail } from '@documenso/lib/utils/zod';
 import { EnvelopeType, ValidationFailMode } from '@prisma/client';
 import { z } from 'zod';
@@ -53,6 +54,11 @@ export const ZCreateEnvelopePayloadSchema = z.object({
   supersededByEnvelopeId: z.string().min(1).nullish(),
   validationWebhookId: z.string().min(1).nullish(),
   validationFailMode: z.nativeEnum(ValidationFailMode).optional(),
+  requireFreshStepUp: z.boolean().optional(),
+  accessPin: z.string().min(4).max(64).nullish(),
+  requireIdv: z.boolean().optional(),
+  accessPolicyJson: ZEnvelopeAccessPolicySchema.nullish(),
+  retentionExpiresAt: z.string().datetime().nullish(),
   folderId: z
     .string()
     .describe(

@@ -34,6 +34,7 @@ import { EnvelopeSigningProvider } from '~/components/general/document-signing/e
 import { superLoaderJson, useSuperLoaderData } from '~/utils/super-json-loader';
 
 import { getEmbedAllowedOriginsForTeamId } from '../../../../server/embed-csp';
+import { enforceRecipientTokenPageAccess } from '../../../../server/utils/assert-recipient-page-access';
 import { getOptionalLoaderContext } from '../../../../server/utils/get-loader-session';
 import type { Route } from './+types/sign.$token';
 
@@ -533,6 +534,8 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
     throw new Response('Not Found', { status: 404 });
   }
 
+  await enforceRecipientTokenPageAccess({ token, request: loaderArgs.request });
+
   // Only active (non-draft) document recipients may enter embedded signing;
   // template and unsent draft tokens must 404 before any sequential turn check.
   const foundRecipient = await prisma.recipient.findFirst({
@@ -540,6 +543,7 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
       token,
       envelope: {
         type: EnvelopeType.DOCUMENT,
+        shreddedAt: null,
         status: {
           not: DocumentStatus.DRAFT,
         },

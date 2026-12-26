@@ -40,6 +40,9 @@ export type CertificateRecipient = {
   authLevel: string;
   authMode: CertificateAuthMode;
   esignConsent: EsignConsentSummary;
+  idvStatus?: string | null;
+  idvProvider?: string | null;
+  idvSessionId?: string | null;
   logs: {
     emailed: BaseAuditLog | null;
     sent: BaseAuditLog | null;
@@ -481,6 +484,13 @@ const renderColumnThree = (options: RenderColumnOptions) => {
       ? `${recipient.esignConsent.consentedAtIso} (${recipient.esignConsent.ipAddress ?? i18n._(msg`Unknown`)})`
       : i18n._(msg`Not recorded`),
   });
+
+  if (recipient.idvStatus === 'VERIFIED' && recipient.idvSessionId) {
+    itemsToRender.push({
+      label: i18n._(msg`ID Verification`),
+      value: `${recipient.idvProvider ?? 'idv'} (${recipient.idvSessionId})`,
+    });
+  }
 
   itemsToRender.push({
     label: i18n._(msg`Reason`),

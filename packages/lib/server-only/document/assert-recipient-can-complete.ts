@@ -8,9 +8,16 @@ import { assertRecipientNotExpired } from '../../utils/recipients';
  * Throws unless the recipient can complete the document right now.
  */
 export const assertRecipientCanComplete = (
-  envelope: Pick<Envelope, 'id' | 'status'>,
+  envelope: Pick<Envelope, 'id' | 'status'> & { shreddedAt?: Date | null },
   recipient: Pick<Recipient, 'id' | 'signingStatus' | 'expiresAt'>,
 ) => {
+  if (envelope.shreddedAt) {
+    throw new AppError(AppErrorCode.INVALID_REQUEST, {
+      message: `Document ${envelope.id} has been shredded`,
+      statusCode: 400,
+    });
+  }
+
   // A retried or duplicate completion request for an already signed
   // recipient throws a code the router resolves idempotently. This must be
   // checked before the envelope status guard since the envelope may have

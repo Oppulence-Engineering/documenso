@@ -13,6 +13,7 @@ import { prisma } from '@documenso/prisma';
 import { Plural } from '@lingui/react/macro';
 import { UsersIcon } from 'lucide-react';
 import { redirect } from 'react-router';
+import { enforceDirectTemplateAccessPolicy } from 'server/utils/assert-recipient-page-access';
 import { match } from 'ts-pattern';
 
 import { Header as AuthenticatedHeader } from '~/components/general/app-header';
@@ -152,6 +153,8 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
   if (!token) {
     throw redirect('/');
   }
+
+  await enforceDirectTemplateAccessPolicy({ directToken: token, request: loaderArgs.request });
 
   const directEnvelope = await prisma.envelope.findFirst({
     where: {

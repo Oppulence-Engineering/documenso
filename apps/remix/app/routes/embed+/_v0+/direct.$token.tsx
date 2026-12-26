@@ -25,6 +25,7 @@ import { EnvelopeSigningProvider } from '~/components/general/document-signing/e
 import { superLoaderJson, useSuperLoaderData } from '~/utils/super-json-loader';
 
 import { getEmbedAllowedOriginsForTeamId } from '../../../../server/embed-csp';
+import { enforceDirectTemplateAccessPolicy } from '../../../../server/utils/assert-recipient-page-access';
 import type { Route } from './+types/direct.$token';
 
 async function handleV1Loader({ params, request }: Route.LoaderArgs) {
@@ -294,6 +295,8 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
   if (!token) {
     throw new Response('Not Found', { status: 404 });
   }
+
+  await enforceDirectTemplateAccessPolicy({ directToken: token, request: loaderArgs.request });
 
   // Not efficient but works for now until we remove v1.
   const foundDirectLink = await prisma.templateDirectLink.findFirst({

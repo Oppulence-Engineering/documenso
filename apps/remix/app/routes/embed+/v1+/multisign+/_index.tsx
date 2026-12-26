@@ -20,6 +20,7 @@ import { useEffect, useLayoutEffect, useState } from 'react';
 import { useRevalidator } from 'react-router';
 
 import { getEmbedAllowedOriginsForTeamId, intersectEmbedAllowedOrigins } from '~/../server/embed-csp';
+import { enforceRecipientTokenPageAccess } from '~/../server/utils/assert-recipient-page-access';
 import { AppFooter } from '~/components/general/app-footer';
 import { DocumentSigningAuthProvider } from '~/components/general/document-signing/document-signing-auth-provider';
 import { DocumentSigningOtpGate } from '~/components/general/document-signing/document-signing-otp-gate';
@@ -50,6 +51,8 @@ export async function loader({ request }: Route.LoaderArgs) {
 
   const envelopes = await Promise.all(
     tokens.map(async (token) => {
+      await enforceRecipientTokenPageAccess({ token, request });
+
       const recipient = await getRecipientByToken({ token });
       const hasVerifiedAccess2FASession = verifyRecipientOtpSessionCookie({
         cookieHeader,

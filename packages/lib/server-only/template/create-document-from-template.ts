@@ -47,7 +47,7 @@ import { ZSignatureLevelSchema } from '../../types/signature-level';
 import { mapEnvelopeToWebhookDocumentPayload, ZWebhookDocumentSchema } from '../../types/webhook-payload';
 import type { ApiRequestMetadata } from '../../universal/extract-request-metadata';
 import { getFileServerSide } from '../../universal/upload/get-file.server';
-import { putNormalizedPdfFileServerSide } from '../../universal/upload/put-file.server';
+import { putFileServerSide, putNormalizedPdfFileServerSide } from '../../universal/upload/put-file.server';
 import { extractDerivedDocumentMeta } from '../../utils/document';
 import { createDocumentAuditLogData } from '../../utils/document-audit-logs';
 import {
@@ -60,6 +60,8 @@ import { getCopiedEnvelopeItemTitle, mapSecondaryIdToTemplateId } from '../../ut
 import { buildEnvelopeContentCopyData } from '../../utils/envelope-content';
 import { assertFieldGroupsValid } from '../../utils/field-groups';
 import { buildTeamWhereQuery } from '../../utils/teams';
+import { assertOrgEncryptionKeyNotRevoked } from '../crypto/cmek-envelope';
+import { encryptExistingEnvelopeDocumentDataIfCmekEnabled } from '../crypto/encrypt-existing-envelope-data';
 import { getEnvelopeWhereInput } from '../envelope/get-envelope-by-id';
 import { incrementDocumentId } from '../envelope/increment-id';
 import { insertFormValuesInPdf } from '../pdf/insert-form-values-in-pdf';
@@ -78,6 +80,8 @@ type FinalRecipient = Pick<
 > & {
   templateRecipientId: number;
   fields: Field[];
+  accessPinHash?: string | null;
+  requireIdv?: boolean;
 };
 
 export type CreateDocumentFromTemplateOptions = {
@@ -389,6 +393,8 @@ export const createDocumentFromTemplate = async ({
     });
   }
 
+  await assertOrgEncryptionKeyNotRevoked(callerTeam.organisationId);
+
   if (folderId) {
     const folder = await prisma.folder.findUnique({
       where: {
@@ -513,7 +519,15 @@ export const createDocumentFromTemplate = async ({
         });
       }
 
-      let buffer = await getFileServerSide(documentDataToDuplicate);
+      const originalBuffer = await getFileServerSide({
+        ...documentDataToDuplicate,
+        cmekContext: {
+          organisationId: callerTeam.organisationId,
+          envelopeId: template.id,
+        },
+      });
+
+      let buffer = originalBuffer;
 
       const titleToUse = getCopiedEnvelopeItemTitle({
         customTitle: foundCustomDocumentData?.title,
@@ -521,12 +535,30 @@ export const createDocumentFromTemplate = async ({
         envelopeTitle: finalEnvelopeTitle,
       });
 
+      let unsharedInitialData: string | undefined;
+
       if (formValues) {
         // eslint-disable-next-line require-atomic-updates
         buffer = await insertFormValuesInPdf({
-          pdf: Buffer.from(buffer),
+          pdf: Buffer.from(originalBuffer),
           formValues,
         });
+
+        // Upload an unshared copy of the pre-prefill PDF so shredding one document never affects the template.
+        const storedInitial = await putFileServerSide(
+          {
+            name: `${titleToUse}_initial.pdf`,
+            type: 'application/pdf',
+            arrayBuffer: async () => Promise.resolve(originalBuffer),
+          },
+          {
+            tenant: {
+              organisationId: callerTeam.organisationId,
+              teamId,
+            },
+          },
+        );
+        unsharedInitialData = storedInitial.data;
       }
 
       const { documentData: newDocumentData, filePageCount } = await putNormalizedPdfFileServerSide(
@@ -536,8 +568,9 @@ export const createDocumentFromTemplate = async ({
           arrayBuffer: async () => Promise.resolve(buffer),
         },
         {
-          initialData: documentDataToDuplicate.data,
+          initialData: unsharedInitialData,
           tenant: {
+            organisationId: callerTeam.organisationId,
             teamId,
           },
         },
@@ -672,6 +705,10 @@ export const createDocumentFromTemplate = async ({
         allowNegotiation: template.allowNegotiation,
         validationWebhookId: template.validationWebhookId,
         validationFailMode: template.validationFailMode,
+        requireFreshStepUp: template.requireFreshStepUp,
+        accessPinHash: template.accessPinHash,
+        requireIdv: template.requireIdv,
+        accessPolicyJson: template.accessPolicyJson ?? undefined,
         recipients: {
           createMany: {
             data: allFinalRecipients.map((recipient) => {
@@ -690,6 +727,8 @@ export const createDocumentFromTemplate = async ({
                 signingOrder: recipient.signingOrder,
                 token: recipient.token,
                 routingConditionJson: recipient.routingConditionJson ?? undefined,
+                accessPinHash: recipient.accessPinHash,
+                requireIdv: recipient.requireIdv,
               };
             }),
           },
@@ -940,6 +979,12 @@ export const createDocumentFromTemplate = async ({
     }
 
     return { envelope, createdEnvelope };
+  });
+
+  await encryptExistingEnvelopeDocumentDataIfCmekEnabled({
+    organisationId: callerTeam.organisationId,
+    teamId,
+    envelopeId: envelope.id,
   });
 
   // Trigger webhook outside the transaction to avoid holding the connection

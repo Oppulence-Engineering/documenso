@@ -1,5 +1,7 @@
+import { AppError } from '@documenso/lib/errors/app-error';
 import { TWO_FACTOR_EMAIL_EXPIRATION_MINUTES } from '@documenso/lib/server-only/2fa/email/constants';
 import { send2FATokenEmail } from '@documenso/lib/server-only/2fa/email/send-2fa-token-email';
+import { assertRecipientTokenAccessPolicy } from '@documenso/lib/server-only/document/assert-recipient-token-access';
 import { assertRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limit-middleware';
 import { request2FAEmailRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limits';
 import { DocumentAuth } from '@documenso/lib/types/document-auth';
@@ -22,6 +24,12 @@ export const accessAuthRequest2FAEmailRoute = procedure
   .mutation(async ({ input, ctx }) => {
     try {
       const { token } = input;
+
+      await assertRecipientTokenAccessPolicy({
+        token,
+        getHeader: (headerName) => ctx.req.headers.get(headerName),
+        socketRemoteAddress: ctx.metadata.requestMetadata.socketRemoteAddress,
+      });
 
       const rateLimitResult = await request2FAEmailRateLimit.check({
         ip: ctx.metadata.requestMetadata.ipAddress ?? 'unknown',
@@ -99,7 +107,7 @@ export const accessAuthRequest2FAEmailRoute = procedure
     } catch (error) {
       console.error('Error sending access auth 2FA email:', error);
 
-      if (error instanceof TRPCError) {
+      if (error instanceof TRPCError || error instanceof AppError) {
         throw error;
       }
 

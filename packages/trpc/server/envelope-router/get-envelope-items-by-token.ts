@@ -54,6 +54,8 @@ export const getEnvelopeItemsByTokenRoute = maybeAuthenticatedProcedure
       token: access.token,
       cookieHeader: ctx.req.headers.get('cookie'),
       userId: user?.id,
+      getHeader: (headerName) => ctx.req.headers.get(headerName),
+      socketRemoteAddress: ctx.metadata.requestMetadata.socketRemoteAddress,
     });
 
     const { envelopeItems: data } = await handleGetEnvelopeItemsByToken({

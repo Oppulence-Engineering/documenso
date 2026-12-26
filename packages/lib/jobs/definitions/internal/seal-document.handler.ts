@@ -26,6 +26,7 @@ import {
 } from '../../../server-only/attachment/merge-signer-exhibits';
 import type { SignerAttachmentMimeType } from '../../../server-only/attachment/validate-signer-attachment';
 import { loadContentImages } from '../../../server-only/data-content/load-content-images';
+import { lockEnvelope } from '../../../server-only/envelope/lock-envelope';
 import { getAuditLogsPdf } from '../../../server-only/htmltopdf/get-audit-logs-pdf';
 import { getCertificatePdf } from '../../../server-only/htmltopdf/get-certificate-pdf';
 import { insertFieldInPDFV1 } from '../../../server-only/pdf/insert-field-in-pdf-v1';
@@ -39,6 +40,7 @@ import { isTspEnvelope } from '../../../types/signature-level';
 import { mapEnvelopeToWebhookDocumentPayload, ZWebhookDocumentSchema } from '../../../types/webhook-payload';
 import { prefixedId } from '../../../universal/id';
 import { getFileServerSide } from '../../../universal/upload/get-file.server';
+import { getStorageProvider } from '../../../universal/upload/providers';
 import { isArchiveStorageConfigured } from '../../../universal/upload/providers/s3-archive';
 import { putPdfFileServerSide } from '../../../universal/upload/put-file.server';
 import { isDocumentCompleted } from '../../../utils/document';
@@ -52,7 +54,7 @@ import type { TSealDocumentJobDefinition } from './seal-document';
 export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition; io: JobRunIO }) => {
   const { documentId, sendEmail = true, isResealing = false, requestMetadata } = payload;
 
-  const { envelopeId, envelopeStatus, isRejected, signerAttachmentsPayload } = await io.runTask(
+  const { envelopeId, envelopeStatus, isRejected, skippedBecauseShredded, signerAttachmentsPayload } = await io.runTask(
     'seal-document',
     async () => {
       const envelope = await prisma.envelope.findFirstOrThrow({
@@ -65,6 +67,11 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
             select: {
               name: true,
               email: true,
+            },
+          },
+          team: {
+            select: {
+              organisationId: true,
             },
           },
           documentMeta: true,
@@ -105,6 +112,16 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
           },
         },
       });
+
+      if (envelope.shreddedAt !== null || envelope.deletedAt !== null) {
+        return {
+          envelopeId: envelope.id,
+          envelopeStatus: envelope.status,
+          isRejected: false,
+          skippedBecauseShredded: true,
+          signerAttachmentsPayload: [],
+        };
+      }
 
       if (envelope.envelopeItems.length === 0) {
         throw new Error('At least one envelope item required');
@@ -220,16 +237,25 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
         });
       }
 
+      const cmekContext = {
+        organisationId: envelope.team.organisationId,
+        envelopeId: envelope.id,
+      };
+
       // Pre-fetch all PDF data (plus immutable initialData bytes for deterministic pre-seal hashing across reseals).
       const prefetchedItems = await Promise.all(
         envelopeItems.map(async (envelopeItem) => {
-          const pdfData = await getFileServerSide(envelopeItem.documentData);
+          const pdfData = await getFileServerSide({
+            ...envelopeItem.documentData,
+            cmekContext,
+          });
           const initialPdfData =
             envelopeItem.documentData.data === envelopeItem.documentData.initialData
               ? pdfData
               : await getFileServerSide({
                   ...envelopeItem.documentData,
                   data: envelopeItem.documentData.initialData,
+                  cmekContext,
                 });
           const preSealDocumentSha256 = sha256Hex(initialPdfData);
 
@@ -255,6 +281,8 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
       const newDocumentData: Array<{
         oldDocumentDataId: string;
         newDocumentDataId: string;
+        newStorageType: DocumentDataType;
+        newStorageData: string;
         envelopeItemId: string;
         title: string;
         preSealSha256: string;
@@ -288,6 +316,7 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
           const exhibitBytes = await getFileServerSide({
             type: attachment.storageType,
             data: attachment.storageKey,
+            cmekContext,
           });
 
           mergeableExhibits.push({
@@ -380,6 +409,7 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
 
         const result = await decorateAndSignPdf({
           envelope,
+          organisationId: envelope.team.organisationId,
           envelopeItem,
           envelopeItemFields,
           envelopeItemContents,
@@ -395,6 +425,43 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
         newDocumentData.push(result);
       }
 
+      const stepUpAuditLogs = await prisma.documentAuditLog.findMany({
+        where: {
+          envelopeId: envelope.id,
+          type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_STEP_UP_VERIFIED,
+        },
+        orderBy: {
+          createdAt: 'asc',
+        },
+        select: {
+          data: true,
+        },
+      });
+
+      const stepUpAssertions = stepUpAuditLogs
+        .map((row) => {
+          const data = row.data as Record<string, unknown> | null;
+
+          if (
+            !data ||
+            typeof data.recipientId !== 'number' ||
+            typeof data.stepUpMethod !== 'string' ||
+            typeof data.assertionHash !== 'string' ||
+            !/^[a-f0-9]{64}$/.test(data.assertionHash) ||
+            typeof data.authTime !== 'number'
+          ) {
+            return null;
+          }
+
+          return {
+            recipientId: data.recipientId,
+            stepUpMethod: data.stepUpMethod,
+            assertionHash: data.assertionHash,
+            authTime: data.authTime,
+          };
+        })
+        .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+
       const sealProof = buildDetachedSealProof({
         envelopeId: envelope.id,
         externalId: envelope.externalId,
@@ -403,6 +470,7 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
         aatlCertThumbprint: newDocumentData[0]?.certThumbprintSha256 ?? null,
         certSubject: newDocumentData[0]?.certSubject ?? null,
         tsaUrl: newDocumentData[0]?.tsaUrl ?? null,
+        stepUpAssertions,
         items: newDocumentData.map((item) => ({
           envelopeItemId: item.envelopeItemId,
           title: item.title,
@@ -412,7 +480,13 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
         })),
       });
 
-      await prisma.$transaction(async (tx) => {
+      const sealCommitted = await prisma.$transaction(async (tx) => {
+        const lockedEnvelope = await lockEnvelope(tx, envelope.id);
+
+        if (lockedEnvelope.shreddedAt !== null || lockedEnvelope.deletedAt !== null) {
+          return false;
+        }
+
         for (const { oldDocumentDataId, newDocumentDataId } of newDocumentData) {
           await tx.envelopeItem.update({
             where: {
@@ -467,7 +541,35 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
             proof: finalSealProof as unknown as Prisma.InputJsonValue,
           },
         });
+
+        return true;
       });
+
+      if (!sealCommitted) {
+        const storageProvider = getStorageProvider();
+
+        await Promise.allSettled(
+          newDocumentData.map(async (item) => {
+            if (item.newStorageType === DocumentDataType.S3_PATH && item.newStorageData) {
+              await storageProvider.deleteFile(item.newStorageData);
+            }
+
+            await prisma.documentData.deleteMany({
+              where: {
+                id: item.newDocumentDataId,
+              },
+            });
+          }),
+        );
+
+        return {
+          envelopeId: envelope.id,
+          envelopeStatus: envelope.status,
+          isRejected,
+          skippedBecauseShredded: true,
+          signerAttachmentsPayload: [],
+        };
+      }
 
       const signerAttachmentsPayload = activeSignerAttachments.map((item) => ({
         id: item.id,
@@ -487,10 +589,15 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
         envelopeId: envelope.id,
         envelopeStatus: envelope.status,
         isRejected,
+        skippedBecauseShredded: false,
         signerAttachmentsPayload,
       };
     },
   );
+
+  if (skippedBecauseShredded) {
+    return;
+  }
 
   const updatedEnvelope = await prisma.envelope.findFirstOrThrow({
     where: {
@@ -541,6 +648,7 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
 
 type DecorateAndSignPdfOptions = {
   envelope: Pick<Envelope, 'id' | 'title' | 'teamId' | 'useLegacyFieldInsertion' | 'internalVersion'>;
+  organisationId: string;
   envelopeItem: EnvelopeItem & { documentData: DocumentData };
   envelopeItemFields: Field[];
   envelopeItemContents: EnvelopeContent[];
@@ -558,6 +666,7 @@ type DecorateAndSignPdfOptions = {
  */
 const decorateAndSignPdf = async ({
   envelope,
+  organisationId,
   envelopeItem,
   envelopeItemFields,
   envelopeItemContents,
@@ -663,12 +772,18 @@ const decorateAndSignPdf = async ({
       tenant: {
         teamId: envelope.teamId,
       },
+      cmekContext: {
+        organisationId,
+        envelopeId: envelope.id,
+      },
     },
   );
 
   return {
     oldDocumentDataId: envelopeItem.documentData.id,
     newDocumentDataId: newDocumentData.id,
+    newStorageType: newDocumentData.type,
+    newStorageData: newDocumentData.data,
     envelopeItemId: envelopeItem.id,
     title: envelopeItem.title,
     preSealSha256,

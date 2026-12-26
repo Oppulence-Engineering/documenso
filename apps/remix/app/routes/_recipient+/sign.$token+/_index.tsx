@@ -29,6 +29,7 @@ import { Trans } from '@lingui/react/macro';
 import { DocumentSigningOrder, DocumentStatus, EnvelopeType, RecipientRole, SigningStatus } from '@prisma/client';
 import { Clock8 } from 'lucide-react';
 import { Link, redirect } from 'react-router';
+import { enforceRecipientTokenPageAccess } from 'server/utils/assert-recipient-page-access';
 import { getOptionalLoaderContext } from 'server/utils/get-loader-session';
 import { match } from 'ts-pattern';
 
@@ -38,6 +39,7 @@ import { DocumentSigningAuthProvider } from '~/components/general/document-signi
 import { DocumentSigningOtpGate } from '~/components/general/document-signing/document-signing-otp-gate';
 import { DocumentSigningPageViewV1 } from '~/components/general/document-signing/document-signing-page-view-v1';
 import { DocumentSigningPageViewV2 } from '~/components/general/document-signing/document-signing-page-view-v2';
+import { DocumentSigningPinIdvGate } from '~/components/general/document-signing/document-signing-pin-idv-gate';
 import { DocumentSigningProvider } from '~/components/general/document-signing/document-signing-provider';
 import { DocumentSigningSenderDisabledPage } from '~/components/general/document-signing/document-signing-sender-disabled-page';
 import { EnvelopeSigningProvider } from '~/components/general/document-signing/envelope-signing-provider';
@@ -355,6 +357,27 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
     throw new Response('Not Found', { status: 404 });
   }
 
+  const accessChallenge = await enforceRecipientTokenPageAccess({
+    token,
+    request: loaderArgs.request,
+    returnChallenge: true,
+  });
+
+  if (accessChallenge.status !== 'ALLOWED') {
+    return superLoaderJson(
+      {
+        isSenderDisabled: false,
+        accessChallenge,
+      } as const,
+      {
+        status: 403,
+        headers: {
+          'Cache-Control': 'private, no-store',
+        },
+      },
+    );
+  }
+
   // Only active (non-draft) document recipients may enter the signing flow;
   // template and unsent draft tokens must 404 before any sequential turn or branding lookup.
   const foundRecipient = await prisma.recipient.findFirst({
@@ -362,6 +385,7 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
       token,
       envelope: {
         type: EnvelopeType.DOCUMENT,
+        shreddedAt: null,
         status: {
           not: DocumentStatus.DRAFT,
         },
@@ -479,20 +503,42 @@ export default function SigningPage() {
   const data = useSuperLoaderData<typeof loader>();
   const cspNonce = useCspNonce();
 
-  const recipientLanguage = !data.isSenderDisabled
-    ? data.version === 2
-      ? data.payload.isDocumentAccessValid
-        ? data.payload.envelopeForSigning.envelope.documentMeta?.language
-        : undefined
-      : data.payload.isDocumentAccessValid
-        ? data.payload.document.documentMeta?.language
-        : undefined
-    : undefined;
+  const recipientLanguage =
+    !data.isSenderDisabled && !('accessChallenge' in data)
+      ? data.version === 2
+        ? data.payload.isDocumentAccessValid
+          ? data.payload.envelopeForSigning.envelope.documentMeta?.language
+          : undefined
+        : data.payload.isDocumentAccessValid
+          ? data.payload.document.documentMeta?.language
+          : undefined
+      : undefined;
 
   useActivateRecipientLocale(recipientLanguage);
 
   if (data.isSenderDisabled) {
     return <DocumentSigningSenderDisabledPage />;
+  }
+
+  if ('accessChallenge' in data) {
+    if (data.accessChallenge.status === 'PIN_REQUIRED') {
+      return (
+        <DocumentSigningPinIdvGate
+          mode="PIN"
+          token={data.accessChallenge.token}
+          email={data.accessChallenge.recipientEmail}
+        />
+      );
+    }
+
+    return (
+      <DocumentSigningPinIdvGate
+        mode="IDV"
+        token={data.accessChallenge.token}
+        email={data.accessChallenge.recipientEmail}
+        idvStatus={data.accessChallenge.idvStatus}
+      />
+    );
   }
 
   return (

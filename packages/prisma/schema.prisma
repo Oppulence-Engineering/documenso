@@ -120,6 +120,8 @@ model UserSecurityAuditLog {
   ipAddress String?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([createdAt, id])
 }
 
 model PasswordResetToken {
@@ -200,6 +202,8 @@ model Webhook {
   eventTriggers  WebhookTriggerEvents[]
   /// Version 2 subscriptions, as dot-delimited event types such as `recipient.external_2fa_requested`.
   events         String[]               @default([])
+  /// Optional SIEM category filter (`auth`, `signing`, `admin`, `security`) for `siem.audit_event`.
+  siemCategories String[]               @default([])
   secret         String?
   enabled        Boolean                @default(true)
   scope          WebhookScope           @default(TEAM)
@@ -533,6 +537,16 @@ model Envelope {
   supersededByEnvelopeId String?
   validationWebhookId    String?
   validationFailMode     ValidationFailMode @default(FAIL_CLOSED)
+  requireFreshStepUp     Boolean            @default(false)
+  accessPinHash          String?
+  requireIdv             Boolean            @default(false)
+  accessPolicyJson       Json? /// [AccessPolicy]
+  legalHold              Boolean            @default(false)
+  legalHoldReason        String?
+  legalHoldSetByUserId   Int?
+  legalHoldSetAt         DateTime?
+  retentionExpiresAt     DateTime?
+  shreddedAt             DateTime?
   visibility             DocumentVisibility @default(EVERYONE)
 
   // Template specific fields.
@@ -558,6 +572,8 @@ model Envelope {
   envelopeAttachments EnvelopeAttachment[]
   signerAttachments   EnvelopeSignerAttachment[]
   revisionComments    EnvelopeRevisionComment[]
+  dek                 EnvelopeDek?
+  shredCertificate    ShredCertificate?
   outgoingRelations   EnvelopeRelation[]   @relation("EnvelopeRelationSource")
   incomingRelations   EnvelopeRelation[]   @relation("EnvelopeRelationTarget")
 
@@ -572,6 +588,80 @@ model Envelope {
   @@index([metadata], map: "Envelope_metadata_gin_idx", type: Gin)
   @@index([supersededByEnvelopeId])
   @@index([validationWebhookId])
+  @@index([legalHold, retentionExpiresAt, shreddedAt])
+}
+
+enum EncryptionKeyStatus {
+  ACTIVE
+  REVOKED
+}
+
+model OrganisationEncryptionKey {
+  id             String              @id @default(cuid())
+  organisationId String              @unique
+  kmsKeyArn      String
+  kmsRegion      String
+  status         EncryptionKeyStatus @default(ACTIVE)
+  revokedAt      DateTime?
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @default(now()) @updatedAt
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+}
+
+model EnvelopeDek {
+  id               String    @id @default(cuid())
+  envelopeId       String    @unique
+  organisationId   String
+  kmsKeyArn        String
+  kmsRegion        String    @default("us-east-1")
+  wrappedDekBase64 String
+  algorithm        String    @default("AES-256-GCM")
+  keyVersion       Int       @default(1)
+  destroyedAt      DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @default(now()) @updatedAt
+
+  envelope Envelope @relation(fields: [envelopeId], references: [id], onDelete: Cascade)
+
+  @@index([organisationId])
+}
+
+model RetentionPolicy {
+  id             String   @id @default(cuid())
+  organisationId String   @unique
+  retentionDays  Int
+  enabled        Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @default(now()) @updatedAt
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+}
+
+model ShredCertificate {
+  id                     String   @id @default(cuid())
+  organisationId         String
+  teamId                 Int
+  envelopeId             String?  @unique
+  envelopeSecondaryId    String
+  shreddedAt             DateTime @default(now())
+  deletedObjectKeysCount Int      @default(0)
+  dekDestroyed           Boolean  @default(false)
+  recipientCount         Int      @default(0)
+  certificateSha256      String
+  executedBy             String
+  createdAt              DateTime @default(now())
+
+  envelope Envelope? @relation(fields: [envelopeId], references: [id], onDelete: SetNull)
+
+  @@index([organisationId, shreddedAt])
+}
+
+enum IdvVerificationStatus {
+  NOT_REQUIRED
+  PENDING
+  VERIFIED
+  FAILED
 }
 
 enum EnvelopeRelationType {
@@ -700,6 +790,7 @@ model DocumentAuditLog {
 
   @@unique([envelopeId, sequenceNumber])
   @@index([envelopeId])
+  @@index([createdAt, id])
 }
 
 enum DocumentDataType {
@@ -859,6 +950,12 @@ model Recipient {
   reminderCount        Int           @default(0)
   authOptions          Json? /// [RecipientAuthOptions] @zod.custom.use(ZRecipientAuthOptionsSchema)
   routingConditionJson Json? /// [RecipientRoutingCondition]
+  accessPinHash        String?
+  requireIdv           Boolean               @default(false)
+  idvProvider          String?
+  idvSessionId         String?               @unique
+  idvStatus            IdvVerificationStatus @default(NOT_REQUIRED)
+  idvVerifiedAt        DateTime?
   signingOrder         Int? /// @zod.number.describe("The order in which the recipient should sign the document. Only works if the document is set to sequential signing.")
   rejectionReason      String?
   role                 RecipientRole @default(SIGNER)
@@ -1105,6 +1202,9 @@ model Organisation {
   organisationAuthenticationPortalId String                           @unique
   organisationAuthenticationPortal   OrganisationAuthenticationPortal @relation(fields: [organisationAuthenticationPortalId], references: [id])
 
+  encryptionKey   OrganisationEncryptionKey?
+  retentionPolicy RetentionPolicy?
+
   @@index([name])
   @@index([ownerUserId])
 }
@@ -1211,7 +1311,7 @@ enum OrganisationMemberInviteStatus {
   DECLINED
 }
 
-/// @zod.import(["import { ZDocumentEmailSettingsSchema } from '@documenso/lib/types/document-email';", "import { ZDefaultRecipientsSchema } from '@documenso/lib/types/default-recipients';", "import { ZEnvelopeExpirationPeriod as ZEnvelopeExpirationPeriodSchema } from '@documenso/lib/constants/envelope-expiration';", "import { ZEnvelopeReminderSettings as ZEnvelopeReminderSettingsSchema } from '@documenso/lib/constants/envelope-reminder';", "import { ZCssVarsSchema } from '@documenso/lib/types/css-vars';"])
+/// @zod.import(["import { ZDocumentEmailSettingsSchema } from '@documenso/lib/types/document-email';", "import { ZDefaultRecipientsSchema } from '@documenso/lib/types/default-recipients';", "import { ZEnvelopeExpirationPeriod as ZEnvelopeExpirationPeriodSchema } from '@documenso/lib/constants/envelope-expiration';", "import { ZEnvelopeReminderSettings as ZEnvelopeReminderSettingsSchema } from '@documenso/lib/constants/envelope-reminder';", "import { ZCssVarsSchema } from '@documenso/lib/types/css-vars';", "import { ZAccessPolicySchema } from '@documenso/lib/utils/access-policy';"])
 model OrganisationGlobalSettings {
   id           String        @id
   organisation Organisation?
@@ -1256,6 +1356,9 @@ model OrganisationGlobalSettings {
 
   // Embedded signing security allowlist (strict origins for frame-ancestors CSP & postMessage targetOrigin).
   embedAllowedOrigins String[] @default([])
+
+  // Optional organisation-wide CIDR / ISO-3166 country access policy.
+  accessPolicyJson Json? /// [AccessPolicy] @zod.custom.use(ZAccessPolicySchema)
 }
 
 /// @zod.import(["import { ZDocumentEmailSettingsSchema } from '@documenso/lib/types/document-email';", "import { ZDefaultRecipientsSchema } from '@documenso/lib/types/default-recipients';", "import { ZEnvelopeExpirationPeriod as ZEnvelopeExpirationPeriodSchema } from '@documenso/lib/constants/envelope-expiration';", "import { ZEnvelopeReminderSettings as ZEnvelopeReminderSettingsSchema } from '@documenso/lib/constants/envelope-reminder';", "import { ZCssVarsSchema } from '@documenso/lib/types/css-vars';"])

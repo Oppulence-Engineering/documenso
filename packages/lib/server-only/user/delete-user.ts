@@ -1,6 +1,7 @@
 import { prisma } from '@documenso/prisma';
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
+import { assertNoLegalHoldInScope } from '../envelope/legal-hold';
 import { deleteOrganisation } from '../organisation/delete-organisation';
 
 export type DeleteUserOptions = {
@@ -48,6 +49,31 @@ export const deleteUser = async ({ id }: DeleteUserOptions) => {
       message: `User with ID ${id} not found`,
     });
   }
+
+  const ownedOrgIds = user.ownedOrganisations.map((org) => org.id);
+
+  await assertNoLegalHoldInScope({
+    where: {
+      OR: [
+        {
+          userId: user.id,
+        },
+        ...(ownedOrgIds.length > 0
+          ? [
+              {
+                team: {
+                  organisationId: {
+                    in: ownedOrgIds,
+                  },
+                },
+              },
+            ]
+          : []),
+      ],
+    },
+    attemptedAction: 'USER_DELETE',
+    actorUser: { id: user.id },
+  });
 
   // Get team IDs from organisations the user is a member of (but not owner).
   const memberTeams = user.organisationMember

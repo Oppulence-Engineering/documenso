@@ -27,6 +27,8 @@ export const ZUpdateEnvelopeRecipientSchema = z.object({
   signingOrder: ZRecipientSigningOrderSchema.optional(),
   accessAuth: z.array(ZRecipientAccessAuthTypesSchema).default([]).optional(),
   actionAuth: z.array(ZRecipientActionAuthTypesSchema).default([]).optional(),
+  accessPin: z.string().min(4).max(64).nullish(),
+  requireIdv: z.boolean().optional(),
 });
 
 export const ZUpdateEnvelopeRecipientsRequestSchema = z.object({

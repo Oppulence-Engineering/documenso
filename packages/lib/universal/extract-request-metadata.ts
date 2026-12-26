@@ -6,6 +6,7 @@ const ZIpSchema = z.string().ip();
 
 export const ZRequestMetadataSchema = z.object({
   ipAddress: ZIpSchema.optional(),
+  socketRemoteAddress: z.string().optional(),
   userAgent: z.string().optional(),
 });
 
@@ -41,7 +42,7 @@ export type ApiRequestMetadata = {
   };
 };
 
-export const extractRequestMetadata = (req: Request): RequestMetadata => {
+export const extractRequestMetadata = (req: Request, socketRemoteAddress?: string | null): RequestMetadata => {
   let ip: string | undefined;
 
   try {
@@ -51,12 +52,14 @@ export const extractRequestMetadata = (req: Request): RequestMetadata => {
   }
 
   const parsedIp = ZIpSchema.safeParse(ip);
+  const parsedSocketIp = socketRemoteAddress ? ZIpSchema.safeParse(socketRemoteAddress.trim()) : null;
 
   const ipAddress = parsedIp.success ? parsedIp.data : undefined;
   const userAgent = req.headers.get('user-agent');
 
   return {
     ipAddress,
+    socketRemoteAddress: parsedSocketIp?.success ? parsedSocketIp.data : undefined,
     userAgent: userAgent ?? undefined,
   };
 };

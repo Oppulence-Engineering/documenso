@@ -1,8 +1,9 @@
 import { getOptionalNonEmbedSession } from '@documenso/auth/server/lib/session/embed-session-restrictions';
+import { AppError } from '@documenso/lib/errors/app-error';
 import { verifyEmbeddingPresignToken } from '@documenso/lib/server-only/embedding-presign/verify-embedding-presign-token';
 import type { DocumentDataVersion } from '@documenso/lib/types/document';
 import { sha256 } from '@documenso/lib/universal/crypto';
-import { getFileServerSide } from '@documenso/lib/universal/upload/get-file.server';
+import { type CmekContext, getFileServerSide } from '@documenso/lib/universal/upload/get-file.server';
 import { prisma } from '@documenso/prisma';
 import { sValidator } from '@hono/standard-validator';
 import type { DocumentData, EnvelopeItem } from '@prisma/client';
@@ -98,6 +99,10 @@ route.get(
       envelopeItem,
       version,
       cacheStrategy: 'private',
+      cmekContext: {
+        teamId: envelopeItem.envelope.teamId,
+        envelopeId: envelopeItem.envelope.id,
+      },
     });
   },
 );
@@ -108,6 +113,7 @@ type HandleEnvelopeItemPdfRequestOptions = {
     documentData: DocumentData;
   };
   version: DocumentDataVersion;
+  cmekContext?: CmekContext;
 
   /**
    * The type of cache strategy to use.
@@ -124,34 +130,59 @@ export const handleEnvelopeItemPdfRequest = async ({
   envelopeItem,
   version,
   cacheStrategy,
+  cmekContext,
 }: HandleEnvelopeItemPdfRequestOptions) => {
   // Determine which PDF data to use based on version requested.
   const documentDataToUse =
     version === 'current' ? envelopeItem.documentData.data : envelopeItem.documentData.initialData;
 
+  const isCmekProtected = cmekContext
+    ? Boolean(
+        await prisma.envelopeDek.findUnique({
+          where: {
+            envelopeId: cmekContext.envelopeId,
+          },
+          select: {
+            id: true,
+          },
+        }),
+      )
+    : false;
+
   const etag = Buffer.from(sha256(documentDataToUse)).toString('hex');
 
-  if (c.req.header('If-None-Match') === etag) {
+  if (!isCmekProtected && c.req.header('If-None-Match') === etag) {
     return c.status(304);
   }
 
-  const file = await getFileServerSide({
-    type: envelopeItem.documentData.type,
-    data: documentDataToUse,
-  }).catch((error) => {
+  let file: Uint8Array;
+
+  try {
+    file = await getFileServerSide({
+      type: envelopeItem.documentData.type,
+      data: documentDataToUse,
+      cmekContext,
+    });
+  } catch (error) {
+    if (error instanceof AppError) {
+      const { status, body } = AppError.toRestAPIError(error);
+      c.header('Cache-Control', 'private, no-store');
+      return c.json({ error: body.message, code: error.code }, status);
+    }
+
     console.error(error);
-
-    return null;
-  });
-
-  if (!file) {
     return c.json({ error: 'Not found' }, 404);
   }
 
   // Note: Only set these headers on success.
   c.header('Content-Type', 'application/pdf');
-  c.header('ETag', etag);
-  c.header('Cache-Control', `${cacheStrategy}, max-age=31536000, immutable`);
+
+  if (isCmekProtected) {
+    c.header('Cache-Control', 'private, no-store');
+  } else {
+    c.header('ETag', etag);
+    c.header('Cache-Control', `${cacheStrategy}, max-age=31536000, immutable`);
+  }
 
   return c.body(file);
 };

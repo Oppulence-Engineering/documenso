@@ -278,7 +278,7 @@ export const extractSecondaryReferences = (rawInput: unknown, openapiPath = ''):
 
   const isOrganisationRoute = openapiPath.startsWith('/organisation');
   const isTeamGroupRoute = openapiPath.startsWith('/team') && openapiPath.includes('/group');
-  const isWebhookRoute = openapiPath.includes('/webhook');
+  const isWebhookRoute = openapiPath.includes('/webhook') || openapiPath.includes('/siem-subscription');
   const isAttachmentRoute = openapiPath.includes('/attachment');
   const isTemplateFilterListRoute = TEMPLATE_FILTER_LIST_PATHS.has(openapiPath);
   const isBatchGetManyRoute = BATCH_GET_MANY_PATHS.has(openapiPath);

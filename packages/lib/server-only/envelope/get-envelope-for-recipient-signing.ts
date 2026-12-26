@@ -178,6 +178,7 @@ export const getEnvelopeForRecipientSigning = async ({
   const envelope = await prisma.envelope.findFirst({
     where: {
       type: EnvelopeType.DOCUMENT,
+      shreddedAt: null,
       status: {
         not: DocumentStatus.DRAFT,
       },

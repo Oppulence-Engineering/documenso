@@ -4,7 +4,7 @@ import { verifyEmbeddingPresignToken } from '@documenso/lib/server-only/embeddin
 import { generatePartialSignedPdf } from '@documenso/lib/server-only/pdf/generate-partial-signed-pdf';
 import { getTeamById } from '@documenso/lib/server-only/team/get-team';
 import { sha256 } from '@documenso/lib/universal/crypto';
-import { getFileServerSide } from '@documenso/lib/universal/upload/get-file.server';
+import { type CmekContext, getFileServerSide } from '@documenso/lib/universal/upload/get-file.server';
 import { removePdfExtension } from '@documenso/lib/utils/envelope';
 import { prisma } from '@documenso/prisma';
 import {
@@ -104,6 +104,7 @@ type HandleEnvelopeItemFileRequestOptions = {
   documentData: DocumentDataInput;
   isDownload: boolean;
   context: Context<HonoEnv>;
+  cmekContext?: CmekContext;
 } & (
   | {
       version: 'signed' | 'original';
@@ -133,6 +134,23 @@ export const handleEnvelopeItemFileRequest = async (options: HandleEnvelopeItemF
 
 type StaticFileRequestOptions = Extract<HandleEnvelopeItemFileRequestOptions, { version: 'signed' | 'original' }>;
 
+const hasEnvelopeCmekKey = async (cmekContext?: CmekContext): Promise<boolean> => {
+  if (!cmekContext) {
+    return false;
+  }
+
+  const dek = await prisma.envelopeDek.findUnique({
+    where: {
+      envelopeId: cmekContext.envelopeId,
+    },
+    select: {
+      id: true,
+    },
+  });
+
+  return dek !== null;
+};
+
 const handleStaticFileRequest = async ({
   title,
   status,
@@ -140,33 +158,46 @@ const handleStaticFileRequest = async ({
   version,
   isDownload,
   context: c,
+  cmekContext,
 }: StaticFileRequestOptions) => {
   const documentDataToUse = version === 'signed' ? documentData.data : documentData.initialData;
+  const isCmekProtected = await hasEnvelopeCmekKey(cmekContext);
 
   const etag = Buffer.from(sha256(documentDataToUse)).toString('hex');
 
-  if (c.req.header('If-None-Match') === etag && !isDownload) {
+  if (!isCmekProtected && c.req.header('If-None-Match') === etag && !isDownload) {
     return c.body(null, 304);
   }
 
-  const file = await getFileServerSide({
-    type: documentData.type,
-    data: documentDataToUse,
-  }).catch((error) => {
+  let file: Uint8Array;
+
+  try {
+    file = await getFileServerSide({
+      type: documentData.type,
+      data: documentDataToUse,
+      cmekContext,
+    });
+  } catch (error) {
+    if (error instanceof AppError) {
+      const { status: errorStatus, body } = AppError.toRestAPIError(error);
+      c.header('Cache-Control', 'private, no-store');
+      return c.json({ error: body.message, code: error.code }, errorStatus);
+    }
+
     console.error(error);
-
-    return null;
-  });
-
-  if (!file) {
     return c.json({ error: 'File not found' }, 404);
   }
 
   c.header('Content-Type', 'application/pdf');
-  c.header('ETag', etag);
+
+  if (!isCmekProtected) {
+    c.header('ETag', etag);
+  }
 
   if (!isDownload) {
-    if (status === DocumentStatus.COMPLETED) {
+    if (isCmekProtected) {
+      c.header('Cache-Control', 'private, no-store');
+    } else if (status === DocumentStatus.COMPLETED) {
       c.header('Cache-Control', 'public, max-age=31536000, immutable');
     } else {
       c.header('Cache-Control', 'public, max-age=0, must-revalidate');
@@ -198,6 +229,7 @@ const handlePendingFileRequest = async ({
   envelope,
   documentData,
   context: c,
+  cmekContext,
 }: PendingFileRequestOptions) => {
   if (envelope.status !== DocumentStatus.PENDING) {
     const errorCode = match(envelope.status)
@@ -246,23 +278,31 @@ const handlePendingFileRequest = async ({
     ),
   ).toString('hex');
 
-  if (c.req.header('If-None-Match') === etag) {
+  const isCmekProtected = await hasEnvelopeCmekKey(cmekContext);
+
+  if (!isCmekProtected && c.req.header('If-None-Match') === etag) {
     c.header('ETag', etag);
     c.header('Cache-Control', 'no-store, private');
 
     return c.body(null, 304);
   }
 
-  const file = await getFileServerSide({
-    type: documentData.type,
-    data: documentData.initialData,
-  }).catch((error) => {
+  let file: Uint8Array;
+
+  try {
+    file = await getFileServerSide({
+      type: documentData.type,
+      data: documentData.initialData,
+      cmekContext,
+    });
+  } catch (error) {
+    if (error instanceof AppError) {
+      const { status: errorStatus, body } = AppError.toRestAPIError(error);
+      c.header('Cache-Control', 'private, no-store');
+      return c.json({ error: body.message, code: error.code }, errorStatus);
+    }
+
     console.error(error);
-
-    return null;
-  });
-
-  if (!file) {
     return c.json({ error: 'File not found' }, 404);
   }
 

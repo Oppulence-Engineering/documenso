@@ -737,7 +737,15 @@ const injectFormValuesIntoDocument = async (
   envelope: Envelope,
   envelopeItem: Pick<EnvelopeItem, 'id'> & { documentData: DocumentData },
 ) => {
-  const file = await getFileServerSide(envelopeItem.documentData);
+  const cmekContext = {
+    teamId: envelope.teamId,
+    envelopeId: envelope.id,
+  };
+
+  const file = await getFileServerSide({
+    ...envelopeItem.documentData,
+    cmekContext,
+  });
 
   const prefilled = await insertFormValuesInPdf({
     pdf: Buffer.from(file),
@@ -761,6 +769,7 @@ const injectFormValuesIntoDocument = async (
       tenant: {
         teamId: envelope.teamId,
       },
+      cmekContext,
     },
   );
 

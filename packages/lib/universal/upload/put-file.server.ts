@@ -5,8 +5,10 @@ import { base64 } from '@scure/base';
 import { match } from 'ts-pattern';
 
 import { AppError } from '../../errors/app-error';
+import { encryptEnvelopeBytesForOrg } from '../../server-only/crypto/cmek-envelope';
 import { createDocumentData } from '../../server-only/document-data/create-document-data';
 import { normalizePdf } from '../../server-only/pdf/normalize-pdf';
+import { type CmekContext, resolveCmekOrganisationId } from './get-file.server';
 import { resolveTenantKeyPrefix, uploadS3File } from './server-actions';
 import type { TenantKeyScope } from './tenant-key';
 
@@ -19,6 +21,7 @@ type File = {
 export type PutPdfFileOptions = {
   initialData?: string;
   tenant?: TenantKeyScope;
+  cmekContext?: CmekContext;
 };
 
 /**
@@ -49,6 +52,7 @@ export const putPdfFileServerSide = async (file: File, initialDataOrOptions?: st
 
   const { type, data } = await putFileServerSide(file, {
     tenant: options.tenant,
+    cmekContext: options.cmekContext,
   });
 
   const createdData = await createDocumentData({ type, data, initialData: options.initialData });
@@ -63,6 +67,7 @@ type PutNormalizedPdfFileOptions = {
   flattenForm?: boolean;
   initialData?: string;
   tenant?: TenantKeyScope;
+  cmekContext?: CmekContext;
 };
 
 /**
@@ -70,7 +75,7 @@ type PutNormalizedPdfFileOptions = {
  */
 export const putNormalizedPdfFileServerSide = async (
   file: File,
-  { initialData, tenant, ...normalizePdfOptions }: PutNormalizedPdfFileOptions = {},
+  { initialData, tenant, cmekContext, ...normalizePdfOptions }: PutNormalizedPdfFileOptions = {},
 ) => {
   const buffer = Buffer.from(await file.arrayBuffer());
 
@@ -84,7 +89,7 @@ export const putNormalizedPdfFileServerSide = async (
       type: 'application/pdf',
       arrayBuffer: async () => Promise.resolve(normalized),
     },
-    { tenant },
+    { tenant, cmekContext },
   );
 
   const documentData = await createDocumentData({
@@ -102,18 +107,51 @@ export const putNormalizedPdfFileServerSide = async (
 export type PutFileServerSideOptions = {
   tenant?: TenantKeyScope;
   tenantPrefixOverride?: string;
+  cmekContext?: CmekContext;
+};
+
+const maybeEncryptFileForCmek = async (file: File, cmekContext?: CmekContext): Promise<File> => {
+  if (!cmekContext) {
+    return file;
+  }
+
+  const organisationId = await resolveCmekOrganisationId(cmekContext);
+
+  if (!organisationId) {
+    return file;
+  }
+
+  const rawBytes = Buffer.from(await file.arrayBuffer());
+  const { bytes, encrypted } = await encryptEnvelopeBytesForOrg({
+    organisationId,
+    envelopeId: cmekContext.envelopeId,
+    plaintext: rawBytes,
+  });
+
+  if (!encrypted) {
+    return {
+      ...file,
+      arrayBuffer: async () => Promise.resolve(rawBytes),
+    };
+  }
+
+  return {
+    ...file,
+    arrayBuffer: async () => Promise.resolve(bytes),
+  };
 };
 
 /**
  * Uploads a file to the appropriate storage location.
  */
 export const putFileServerSide = async (file: File, options?: PutFileServerSideOptions) => {
+  const fileToStore = await maybeEncryptFileForCmek(file, options?.cmekContext);
   const NEXT_PUBLIC_UPLOAD_TRANSPORT = env('NEXT_PUBLIC_UPLOAD_TRANSPORT');
 
   return await match(NEXT_PUBLIC_UPLOAD_TRANSPORT)
-    .with('s3', async () => putFileInObjectStorage(file, options))
-    .with('azure-blob', async () => putFileInObjectStorage(file, options))
-    .otherwise(async () => putFileInDatabase(file));
+    .with('s3', async () => putFileInObjectStorage(fileToStore, options))
+    .with('azure-blob', async () => putFileInObjectStorage(fileToStore, options))
+    .otherwise(async () => putFileInDatabase(fileToStore));
 };
 
 const putFileInDatabase = async (file: File) => {

@@ -14,6 +14,8 @@ import { createDocumentAuditLogData } from '../../utils/document-audit-logs';
 import { isRecipientEmailValidForSending } from '../../utils/recipients';
 import { renderEmailWithI18N } from '../../utils/render-email-with-i18n';
 import { getEmailContext } from '../email/get-email-context';
+import { assertEnvelopeNotUnderLegalHold } from '../envelope/legal-hold';
+import { lockEnvelope } from '../envelope/lock-envelope';
 
 export type AdminSuperDeleteDocumentOptions = {
   envelopeId: string;
@@ -44,13 +46,15 @@ export const adminSuperDeleteDocument = async ({ envelopeId, requestMetadata }: 
     });
   }
 
-  const { branding, settings, senderEmail, replyToEmail, emailTransport } = await getEmailContext({
-    emailType: 'RECIPIENT',
-    source: {
-      type: 'team',
-      teamId: envelope.teamId,
+  await assertEnvelopeNotUnderLegalHold({
+    envelope: {
+      id: envelope.id,
+      legalHold: envelope.legalHold,
+      legalHoldReason: envelope.legalHoldReason,
     },
-    meta: envelope.documentMeta,
+    attemptedAction: 'ADMIN_DELETE',
+    actorUser: envelope.user,
+    requestMetadata,
   });
 
   const { status, user } = envelope;
@@ -59,8 +63,69 @@ export const adminSuperDeleteDocument = async ({ envelopeId, requestMetadata }: 
 
   const recipientsToNotify = envelope.recipients.filter((recipient) => isRecipientEmailValidForSending(recipient));
 
-  // if the document is pending, send cancellation emails to all recipients
+  const deleteOutcome = await prisma.$transaction(async (tx) => {
+    const locked = await lockEnvelope(tx, envelopeId);
+
+    if (locked.legalHold) {
+      return {
+        legalHoldBlocked: true as const,
+        legalHoldReason: locked.legalHoldReason,
+      };
+    }
+
+    await tx.documentAuditLog.create({
+      data: createDocumentAuditLogData({
+        envelopeId,
+        type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_DELETED,
+        user,
+        requestMetadata,
+        data: {
+          type: 'HARD',
+        },
+      }),
+    });
+
+    const deleted = await tx.envelope.delete({
+      where: {
+        id: envelopeId,
+      },
+    });
+
+    return {
+      legalHoldBlocked: false as const,
+      envelope: deleted,
+    };
+  });
+
+  if (deleteOutcome.legalHoldBlocked) {
+    await assertEnvelopeNotUnderLegalHold({
+      envelope: {
+        id: envelope.id,
+        legalHold: true,
+        legalHoldReason: deleteOutcome.legalHoldReason,
+      },
+      attemptedAction: 'ADMIN_DELETE',
+      actorUser: envelope.user,
+      requestMetadata,
+    });
+
+    throw new AppError(AppErrorCode.ENVELOPE_LEGAL_HOLD_ACTIVE, {
+      message: 'Envelope is under legal hold and cannot be deleted, cancelled, or shredded',
+      statusCode: 409,
+    });
+  }
+
+  // Only send cancellation emails AFTER hard-delete commits so blocked legal-hold attempts never notify signers.
   if (status === DocumentStatus.PENDING && recipientsToNotify.length > 0 && isDocumentDeletedEmailEnabled) {
+    const { branding, settings, senderEmail, replyToEmail, emailTransport } = await getEmailContext({
+      emailType: 'RECIPIENT',
+      source: {
+        type: 'team',
+        teamId: envelope.teamId,
+      },
+      meta: envelope.documentMeta,
+    });
+
     await Promise.all(
       recipientsToNotify.map(async (recipient) => {
         if (recipient.sendStatus !== SendStatus.SENT) {
@@ -103,20 +168,5 @@ export const adminSuperDeleteDocument = async ({ envelopeId, requestMetadata }: 
     );
   }
 
-  // always hard delete if deleted from admin
-  return await prisma.$transaction(async (tx) => {
-    await tx.documentAuditLog.create({
-      data: createDocumentAuditLogData({
-        envelopeId,
-        type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_DELETED,
-        user,
-        requestMetadata,
-        data: {
-          type: 'HARD',
-        },
-      }),
-    });
-
-    return await tx.envelope.delete({ where: { id: envelopeId } });
-  });
+  return deleteOutcome.envelope;
 };

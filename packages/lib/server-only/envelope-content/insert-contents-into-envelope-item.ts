@@ -89,7 +89,15 @@ export const renderContentsIntoEnvelopeItem = async ({
     });
   }
 
-  const currentPdf = await getFileServerSide(envelopeItem.documentData);
+  const cmekContext = {
+    teamId: envelopeItem.envelope.teamId,
+    envelopeId: envelopeItem.envelopeId,
+  };
+
+  const currentPdf = await getFileServerSide({
+    ...envelopeItem.documentData,
+    cmekContext,
+  });
 
   const renderedPdf = await renderContentsOntoPdf({
     pdfData: currentPdf,
@@ -108,6 +116,7 @@ export const renderContentsIntoEnvelopeItem = async ({
       tenant: {
         teamId: envelopeItem.envelope.teamId,
       },
+      cmekContext,
     },
   );
 

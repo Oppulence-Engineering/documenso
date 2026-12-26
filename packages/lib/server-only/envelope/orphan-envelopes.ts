@@ -2,12 +2,20 @@ import { prisma } from '@documenso/prisma';
 import { DocumentStatus, EnvelopeType } from '@prisma/client';
 
 import { deletedAccountServiceAccount } from '../user/service-accounts/deleted-account';
+import { assertNoLegalHoldInScope } from './legal-hold';
 
 export type OrphanEnvelopesOptions = {
   teamId: number;
 };
 
 export const orphanEnvelopes = async ({ teamId }: OrphanEnvelopesOptions) => {
+  await assertNoLegalHoldInScope({
+    where: {
+      teamId,
+    },
+    attemptedAction: 'TEAM_DELETE',
+  });
+
   const serviceAccount = await deletedAccountServiceAccount();
 
   // Transfer all inflight and completed envelopes to the service account.

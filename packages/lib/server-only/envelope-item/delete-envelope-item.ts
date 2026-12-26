@@ -3,6 +3,8 @@ import type { ApiRequestMetadata } from '@documenso/lib/universal/extract-reques
 import { createDocumentAuditLogData } from '@documenso/lib/utils/document-audit-logs';
 import { prisma } from '@documenso/prisma';
 
+import { assertEnvelopeNotUnderLegalHold } from '../envelope/legal-hold';
+import { lockEnvelope } from '../envelope/lock-envelope';
 import { reconcileEnvelopeFieldGroups } from '../field/reconcile-envelope-field-groups';
 
 type UnsafeDeleteEnvelopeItemOptions = {
@@ -23,6 +25,15 @@ export const UNSAFE_deleteEnvelopeItem = async ({
   apiRequestMetadata,
 }: UnsafeDeleteEnvelopeItemOptions) => {
   const result = await prisma.$transaction(async (tx) => {
+    const lockedEnvelope = await lockEnvelope(tx, envelopeId);
+
+    if (lockedEnvelope.legalHold) {
+      return {
+        legalHoldBlocked: true as const,
+        legalHoldReason: lockedEnvelope.legalHoldReason,
+      };
+    }
+
     const deletedEnvelopeItem = await tx.envelopeItem.delete({
       where: {
         id: envelopeItemId,
@@ -59,12 +70,29 @@ export const UNSAFE_deleteEnvelopeItem = async ({
       }),
     });
 
-    return deletedEnvelopeItem;
+    return {
+      legalHoldBlocked: false as const,
+      deletedEnvelopeItem,
+    };
   });
+
+  if (result.legalHoldBlocked) {
+    await assertEnvelopeNotUnderLegalHold({
+      envelope: {
+        id: envelopeId,
+        legalHold: true,
+        legalHoldReason: result.legalHoldReason,
+      },
+      attemptedAction: 'ITEM_DELETE',
+      actorUser: user,
+      metadata: apiRequestMetadata,
+    });
+    return;
+  }
 
   await prisma.documentData.delete({
     where: {
-      id: result.documentData.id,
+      id: result.deletedEnvelopeItem.documentData.id,
       envelopeItem: {
         is: null,
       },

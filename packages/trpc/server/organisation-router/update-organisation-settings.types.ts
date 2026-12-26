@@ -7,6 +7,7 @@ import { ZDefaultRecipientsSchema } from '@documenso/lib/types/default-recipient
 import { ZDocumentEmailSettingsSchema } from '@documenso/lib/types/document-email';
 import { ZDocumentMetaDateFormatSchema, ZDocumentMetaTimezoneSchema } from '@documenso/lib/types/document-meta';
 import { DocumentVisibility } from '@documenso/lib/types/document-visibility';
+import { ZEnvelopeAccessPolicySchema } from '@documenso/lib/utils/access-policy';
 import { ZEmbedAllowedOriginsSchema } from '@documenso/lib/utils/embed-origins';
 import { ZSanitizeBrandingCssWarningSchema } from '@documenso/lib/utils/sanitize-branding-css';
 import { zEmail } from '@documenso/lib/utils/zod';
@@ -50,6 +51,9 @@ export const ZUpdateOrganisationSettingsRequestSchema = z.object({
 
     // Embedded signing allowed parent origins.
     embedAllowedOrigins: ZEmbedAllowedOriginsSchema.optional(),
+
+    // Organisation-wide CIDR / ISO-3166 country access policy.
+    accessPolicyJson: ZEnvelopeAccessPolicySchema.nullish(),
   }),
 });
 

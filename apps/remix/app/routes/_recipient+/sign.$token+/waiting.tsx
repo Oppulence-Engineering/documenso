@@ -11,6 +11,7 @@ import { Trans } from '@lingui/react/macro';
 import type { Team } from '@prisma/client';
 import { DocumentStatus, EnvelopeType, SigningStatus } from '@prisma/client';
 import { Link, redirect } from 'react-router';
+import { enforceRecipientTokenPageAccess } from 'server/utils/assert-recipient-page-access';
 
 import { RecipientBranding } from '~/components/general/recipient-branding';
 import { useCspNonce } from '~/utils/nonce';
@@ -25,6 +26,8 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   if (!token) {
     throw new Response('Not Found', { status: 404 });
   }
+
+  await enforceRecipientTokenPageAccess({ token, request });
 
   const recipient = await getRecipientByToken({ token }).catch(() => null);
 

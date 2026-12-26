@@ -5,7 +5,7 @@ export interface GetRecipientByTokenOptions {
 }
 
 export const getRecipientByToken = async ({ token }: GetRecipientByTokenOptions) => {
-  return await prisma.recipient.findFirstOrThrow({
+  const recipient = await prisma.recipient.findFirstOrThrow({
     where: {
       token,
     },
@@ -13,4 +13,9 @@ export const getRecipientByToken = async ({ token }: GetRecipientByTokenOptions)
       fields: true,
     },
   });
+
+  return {
+    ...recipient,
+    accessPinHash: null,
+  };
 };

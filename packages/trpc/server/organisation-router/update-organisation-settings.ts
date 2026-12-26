@@ -61,6 +61,9 @@ export const updateOrganisationSettingsRoute = authenticatedProcedure
 
       // Embedded signing allowed parent origins.
       embedAllowedOrigins,
+
+      // Organisation-wide CIDR / ISO-3166 country access policy.
+      accessPolicyJson,
     } = data;
 
     if (Object.values(data).length === 0) {
@@ -193,6 +196,9 @@ export const updateOrganisationSettingsRoute = authenticatedProcedure
 
             // Embedded signing allowed parent origins.
             embedAllowedOrigins,
+
+            // Organisation-wide CIDR / ISO-3166 country access policy.
+            accessPolicyJson: accessPolicyJson === null ? Prisma.DbNull : accessPolicyJson,
           },
         },
       },

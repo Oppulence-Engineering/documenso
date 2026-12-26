@@ -1,0 +1,3 @@
+-- AlterTable
+ALTER TABLE "Webhook"
+  ADD COLUMN IF NOT EXISTS "siemCategories" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[];

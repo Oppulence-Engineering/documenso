@@ -59,7 +59,13 @@ export const detectRecipientsFromEnvelope = async ({
   let allRecipients: TDetectedRecipientSchema[] = [];
 
   for (const item of envelope.envelopeItems) {
-    const pdfBytes = await getFileServerSide(item.documentData);
+    const pdfBytes = await getFileServerSide({
+      ...item.documentData,
+      cmekContext: {
+        teamId: envelope.teamId,
+        envelopeId: envelope.id,
+      },
+    });
     const recipients = await detectRecipientsFromPdf({ pdfBytes, onProgress });
 
     allRecipients = mergeRecipients(allRecipients, recipients);

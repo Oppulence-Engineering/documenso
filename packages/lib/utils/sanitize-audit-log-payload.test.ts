@@ -106,6 +106,23 @@ describe('sanitizeAuditLogPayload & centralized audit log writers', () => {
     expect(sanitized.secret).toBe(AUDIT_LOG_REDACTED_PLACEHOLDER);
   });
 
+  it('preserves CSC sadExpiresAt metadata while redacting exact sad credential values', () => {
+    const sanitized = sanitizeAuditLogPayload(DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_RECIPIENT_CSC_AUTHORIZED, {
+      recipientId: 1,
+      recipientEmail: 'signer@example.com',
+      recipientName: 'Jane Signer',
+      provider: 'csc-tsp',
+      credentialId: 'cred_123',
+      sadExpiresAt: '2026-12-26T12:00:00.000Z',
+      ...({
+        sad: 'raw-signature-activation-data-secret',
+      } as Record<string, unknown>),
+    } as never) as Record<string, unknown>;
+
+    expect(sanitized.sadExpiresAt).toBe('2026-12-26T12:00:00.000Z');
+    expect(sanitized.sad).toBe(AUDIT_LOG_REDACTED_PLACEHOLDER);
+  });
+
   it('sanitizes UserSecurityAuditLog userAgent strings against leaked bearer/API tokens', () => {
     const entry = createUserSecurityAuditLogData({
       userId: 42,

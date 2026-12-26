@@ -9,10 +9,14 @@ import { ZSignatureLevelSchema } from '../../types/signature-level';
 import { mapEnvelopeToWebhookDocumentPayload, ZWebhookDocumentSchema } from '../../types/webhook-payload';
 import type { ApiRequestMetadata } from '../../universal/extract-request-metadata';
 import { nanoid, prefixedId } from '../../universal/id';
+import { getFileServerSide } from '../../universal/upload/get-file.server';
+import { putFileServerSide } from '../../universal/upload/put-file.server';
 import type { CreateDocumentAuditLogDataResponse } from '../../utils/document-audit-logs';
 import { createDocumentAuditLogData } from '../../utils/document-audit-logs';
 import type { EnvelopeIdOptions } from '../../utils/envelope';
 import { buildEnvelopeContentCopyData } from '../../utils/envelope-content';
+import { assertOrgEncryptionKeyNotRevoked } from '../crypto/cmek-envelope';
+import { encryptExistingEnvelopeDocumentDataIfCmekEnabled } from '../crypto/encrypt-existing-envelope-data';
 import { getEnvelopeWhereInput } from '../envelope/get-envelope-by-id';
 import { incrementDocumentId, incrementTemplateId } from '../envelope/increment-id';
 import { assertOrganisationRatesAndLimits } from '../rate-limit/assert-organisation-rates-and-limits';
@@ -78,6 +82,10 @@ export const duplicateEnvelope = async ({
       },
       authOptions: true,
       visibility: true,
+      requireFreshStepUp: true,
+      accessPinHash: true,
+      requireIdv: true,
+      accessPolicyJson: true,
       documentMeta: true,
       contents: true,
       recipients: {
@@ -86,6 +94,8 @@ export const duplicateEnvelope = async ({
           name: true,
           role: true,
           signingOrder: true,
+          accessPinHash: true,
+          requireIdv: true,
           fields: true,
         },
       },
@@ -104,6 +114,8 @@ export const duplicateEnvelope = async ({
       message: 'Only documents can be saved as templates',
     });
   }
+
+  await assertOrgEncryptionKeyNotRevoked(team.organisationId);
 
   const targetType = duplicateAsTemplate ? EnvelopeType.TEMPLATE : envelope.type;
 
@@ -160,6 +172,10 @@ export const duplicateEnvelope = async ({
       documentMetaId: createdDocumentMeta.id,
       authOptions: envelope.authOptions || undefined,
       visibility: envelope.visibility,
+      requireFreshStepUp: envelope.requireFreshStepUp,
+      accessPinHash: envelope.accessPinHash,
+      requireIdv: envelope.requireIdv,
+      accessPolicyJson: envelope.accessPolicyJson ?? undefined,
       templateType: duplicatedTemplateType,
       publicTitle: envelope.publicTitle ?? undefined,
       publicDescription: envelope.publicDescription ?? undefined,
@@ -175,14 +191,41 @@ export const duplicateEnvelope = async ({
   // Value = duplicated envelope item ID.
   const oldEnvelopeItemToNewEnvelopeItemIdMap: Record<string, string> = {};
 
-  // Duplicate the envelope items.
+  // Duplicate the envelope items with fresh unshared storage objects decrypted from the source envelope.
   await Promise.all(
     envelope.envelopeItems.map(async (envelopeItem) => {
+      const sourceBytes = await getFileServerSide({
+        type: envelopeItem.documentData.type,
+        data: envelopeItem.documentData.initialData,
+        cmekContext: {
+          organisationId: team.organisationId,
+          envelopeId: envelope.id,
+        },
+      });
+
+      const stored = await putFileServerSide(
+        {
+          name: envelopeItem.title.endsWith('.pdf') ? envelopeItem.title : `${envelopeItem.title}.pdf`,
+          type: 'application/pdf',
+          arrayBuffer: async () => Promise.resolve(sourceBytes),
+        },
+        {
+          tenant: {
+            organisationId: team.organisationId,
+            teamId,
+          },
+          cmekContext: {
+            organisationId: team.organisationId,
+            envelopeId: duplicatedEnvelope.id,
+          },
+        },
+      );
+
       const duplicatedDocumentData = await prisma.documentData.create({
         data: {
-          type: envelopeItem.documentData.type,
-          data: envelopeItem.documentData.initialData,
-          initialData: envelopeItem.documentData.initialData,
+          type: stored.type,
+          data: stored.data,
+          initialData: stored.data,
         },
       });
 
@@ -199,6 +242,12 @@ export const duplicateEnvelope = async ({
       oldEnvelopeItemToNewEnvelopeItemIdMap[envelopeItem.id] = duplicatedEnvelopeItem.id;
     }),
   );
+
+  await encryptExistingEnvelopeDocumentDataIfCmekEnabled({
+    organisationId: team.organisationId,
+    teamId,
+    envelopeId: duplicatedEnvelope.id,
+  });
 
   const auditLogs: CreateDocumentAuditLogDataResponse[] = [];
 
@@ -234,6 +283,8 @@ export const duplicateEnvelope = async ({
             name: recipient.name,
             role: recipient.role,
             signingOrder: recipient.signingOrder,
+            accessPinHash: recipient.accessPinHash,
+            requireIdv: recipient.requireIdv,
             token: nanoid(),
             fields: includeFields
               ? {

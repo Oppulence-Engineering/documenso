@@ -43,12 +43,15 @@ import { getEnvelopeSealProofRoute } from './get-envelope-seal-proof';
 import { getEnvelopeSignerAttachmentsRoute } from './get-envelope-signer-attachments';
 import { getEnvelopeStructuredValuesRoute } from './get-envelope-structured-values';
 import { getEnvelopesByIdsRoute } from './get-envelopes-by-ids';
+import { issueStepUpReceiptRoute } from './issue-step-up-receipt';
 import { redistributeEnvelopeRoute } from './redistribute-envelope';
 import { replaceEnvelopeItemPdfRoute } from './replace-envelope-item-pdf';
 import { saveAsTemplateRoute } from './save-as-template';
 import { setEnvelopeContentsRoute } from './set-envelope-contents';
 import { setEnvelopeFieldsRoute } from './set-envelope-fields';
+import { setEnvelopeLegalHoldRoute } from './set-envelope-legal-hold';
 import { setEnvelopeRecipientsRoute } from './set-envelope-recipients';
+import { getEnvelopeShredCertificateRoute, shredEnvelopeRoute } from './shred-envelope';
 import { signEnvelopeFieldRoute } from './sign-envelope-field';
 import { signingStatusEnvelopeRoute } from './signing-status-envelope';
 import { submitEnvelopeRevisionCommentsRoute } from './submit-envelope-revision-comments';
@@ -129,6 +132,16 @@ export const envelopeRouter = router({
   revisionComment: {
     submit: submitEnvelopeRevisionCommentsRoute,
     find: getEnvelopeRevisionCommentsRoute,
+  },
+  legalHold: {
+    set: setEnvelopeLegalHoldRoute,
+  },
+  shred: {
+    execute: shredEnvelopeRoute,
+    getCertificate: getEnvelopeShredCertificateRoute,
+  },
+  stepUp: {
+    issueReceipt: issueStepUpReceiptRoute,
   },
   bulk: {
     move: bulkMoveEnvelopesRoute,
