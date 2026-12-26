@@ -1,0 +1,67 @@
+# Generic Helm-style deployment values template (no environment-specific secrets).
+image:
+  repository: ghcr.io/oppulence-engineering/documenso
+  tag: latest
+  pullPolicy: IfNotPresent
+
+replicaCount: 2
+
+serviceAccount:
+  create: true
+  name: documenso
+  # Annotate with Workload Identity (GKE/EKS) to avoid static GCP service account JSON keys.
+  annotations: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1001
+  runAsGroup: 1001
+  fsGroup: 1001
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+terminationGracePeriodSeconds: 60
+
+app:
+  webappUrl: https://sign.example.com
+  jobsProvider: bullmq
+  bullmqConcurrency: 10
+  uploadTransport: s3
+  uploadRegion: auto
+  signingTransport: gcloud-hsm
+  smtpTransport: smtp-auth
+  smtpFromName: Oppulence Sign
+  smtpFromAddress: noreply@example.com
+  existingSecret: documenso-secrets
+
+gotenberg:
+  enabled: true
+  image: gotenberg/gotenberg:8-libreoffice
+  port: 3001
+  args:
+    - --api-enable-basic-auth
+    - --libreoffice-deny-private-ips
+    - --libreoffice-auto-start
+    - --libreoffice-start-timeout=120s
+    - --api-timeout=60s
+    - --pdfengines-disable-routes
+    - --webhook-disable
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: '1'
+      memory: 1536Mi
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70
+  targetMemoryUtilizationPercentage: 80

@@ -1,0 +1,49 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: documenso-isolation
+  labels:
+    app.kubernetes.io/name: documenso
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: documenso
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - protocol: TCP
+          port: 3000
+  egress:
+    # DNS resolution
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Public internet (Cloudflare R2, Google Cloud KMS/HSM, RFC 3161 TSA, SMTP/SESv2, customer webhooks).
+    # Explicitly blocks link-local / cloud metadata (169.254.0.0/16) and RFC 1918 private ranges.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 587
+    # Add targeted CIDR/namespace rules below for your external PostgreSQL (5432) and Valkey/Redis (6379).

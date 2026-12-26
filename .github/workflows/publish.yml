@@ -72,7 +72,8 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Push each platform under an arch-suffixed tag; the manifest job joins them.
+      # Push each platform under an arch-suffixed tag; the smoke-test job verifies
+      # the image before the manifest job publishes release / latest tags.
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
@@ -80,14 +81,115 @@ jobs:
           file: ./docker/Dockerfile
           platforms: ${{ matrix.platform }}
           push: true
+          build-args: |
+            APP_COMMIT_SHA=${{ github.sha }}
           tags: ${{ env.IMAGE }}:${{ steps.meta.outputs.version }}-${{ matrix.arch }}
           cache-from: type=gha,scope=${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
 
+  smoke-test:
+    name: Container live smoke test (amd64)
+    runs-on: ubuntu-latest
+    needs: build
+    timeout-minutes: 15
+    steps:
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Boot built image with Postgres, Valkey, and Gotenberg and verify endpoints
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          IMAGE="${IMAGE_REGISTRY}/$(printf '%s' "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]'):${VERSION}-amd64"
+          NET="documenso-smoke-$$"
+
+          cleanup() {
+            docker rm -f smoke-app smoke-gotenberg smoke-valkey smoke-postgres >/dev/null 2>&1 || true
+            docker network rm "$NET" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          docker network create "$NET"
+
+          docker run -d --name smoke-postgres --network "$NET" \
+            -e POSTGRES_USER=documenso \
+            -e POSTGRES_PASSWORD=password \
+            -e POSTGRES_DB=documenso \
+            postgres:15
+
+          docker run -d --name smoke-valkey --network "$NET" \
+            valkey/valkey:8-alpine valkey-server --appendonly yes --maxmemory-policy noeviction
+
+          docker run -d --name smoke-gotenberg --network "$NET" \
+            -e GOTENBERG_API_BASIC_AUTH_USERNAME=documenso \
+            -e GOTENBERG_API_BASIC_AUTH_PASSWORD=smoke-gotenberg-password \
+            gotenberg/gotenberg:8-libreoffice \
+            gotenberg --api-enable-basic-auth --libreoffice-deny-private-ips --pdfengines-disable-routes --webhook-disable --api-timeout=60s
+
+          for i in $(seq 1 30); do
+            if docker exec smoke-postgres pg_isready -U documenso -d documenso >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+
+          docker run -d --name smoke-app --network "$NET" -p 127.0.0.1:3000:3000 \
+            -e PORT=3000 \
+            -e NEXTAUTH_SECRET="smoke-test-nextauth-secret-32-chars-minimum" \
+            -e NEXT_PRIVATE_ENCRYPTION_KEY="smoke-test-encryption-key-32-chars-min" \
+            -e NEXT_PRIVATE_ENCRYPTION_SECONDARY_KEY="smoke-test-secondary-key-32-chars-min" \
+            -e NEXT_PUBLIC_WEBAPP_URL="http://127.0.0.1:3000" \
+            -e NEXT_PRIVATE_INTERNAL_WEBAPP_URL="http://127.0.0.1:3000" \
+            -e NEXT_PRIVATE_DATABASE_URL="postgres://documenso:password@smoke-postgres:5432/documenso" \
+            -e NEXT_PRIVATE_DIRECT_DATABASE_URL="postgres://documenso:password@smoke-postgres:5432/documenso" \
+            -e NEXT_PRIVATE_JOBS_PROVIDER="bullmq" \
+            -e NEXT_PRIVATE_REDIS_URL="redis://smoke-valkey:6379" \
+            -e NEXT_PRIVATE_DOCUMENT_CONVERSION_URL="http://smoke-gotenberg:3000" \
+            -e NEXT_PRIVATE_DOCUMENT_CONVERSION_USERNAME="documenso" \
+            -e NEXT_PRIVATE_DOCUMENT_CONVERSION_PASSWORD="smoke-gotenberg-password" \
+            -e NEXT_PRIVATE_SMTP_TRANSPORT="smtp-auth" \
+            -e NEXT_PRIVATE_SMTP_HOST="127.0.0.1" \
+            -e NEXT_PRIVATE_SMTP_PORT="2500" \
+            -e NEXT_PRIVATE_SMTP_FROM_NAME="Oppulence Sign" \
+            -e NEXT_PRIVATE_SMTP_FROM_ADDRESS="noreply@example.com" \
+            -e NEXT_PRIVATE_SIGNING_TRANSPORT="local" \
+            -e NEXT_PRIVATE_SIGNING_ALLOW_NO_TSA="true" \
+            "$IMAGE"
+
+          READY=0
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:3000/api/health >/dev/null 2>&1; then
+              READY=1
+              break
+            fi
+            sleep 2
+          done
+
+          if [ "$READY" -ne 1 ]; then
+            docker logs smoke-app || true
+            echo "Container failed to become healthy on /api/health"
+            exit 1
+          fi
+
+          echo "Verifying /api/health/signing-cert..."
+          CERT_BODY="$(curl -sS http://127.0.0.1:3000/api/health/signing-cert)"
+          printf '%s\n' "$CERT_BODY" | grep -q '"transport"'
+
+          echo "Verifying AGPL Section 13 Link header on /api/v2/openapi.json..."
+          HEADERS="$(curl -sSI http://127.0.0.1:3000/api/v2/openapi.json)"
+          printf '%s\n' "$HEADERS" | grep -iq 'link: <https://github.com/Oppulence-Engineering/documenso/tree/.*>; rel="source"'
+
+          echo "Container live smoke test passed."
+
   manifest:
     name: Publish multi-arch manifest
     runs-on: ubuntu-latest
-    needs: build
+    needs: [build, smoke-test]
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
