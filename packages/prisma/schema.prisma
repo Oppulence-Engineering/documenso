@@ -547,6 +547,12 @@ model Envelope {
   legalHoldSetAt         DateTime?
   retentionExpiresAt     DateTime?
   shreddedAt             DateTime?
+  reassignmentPolicy     ReassignmentPolicy @default(DISABLED)
+  scheduledSendAt        DateTime?
+  expiresAt              DateTime?
+  reminderScheduleJson   Json?
+  watermarkConfigJson    Json?
+  distributionChannels   String[]           @default(["email"])
   visibility             DocumentVisibility @default(EVERYONE)
 
   // Template specific fields.
@@ -574,8 +580,11 @@ model Envelope {
   revisionComments    EnvelopeRevisionComment[]
   dek                 EnvelopeDek?
   shredCertificate    ShredCertificate?
-  outgoingRelations   EnvelopeRelation[]   @relation("EnvelopeRelationSource")
-  incomingRelations   EnvelopeRelation[]   @relation("EnvelopeRelationTarget")
+  outgoingRelations   EnvelopeRelation[]        @relation("EnvelopeRelationSource")
+  incomingRelations   EnvelopeRelation[]        @relation("EnvelopeRelationTarget")
+  engagementEvents    EnvelopeEngagementEvent[]
+  itemVersions        EnvelopeItemVersion[]
+  attestations        RecipientAttestation[]
 
   @@index([type])
   @@index([status])
@@ -589,6 +598,8 @@ model Envelope {
   @@index([supersededByEnvelopeId])
   @@index([validationWebhookId])
   @@index([legalHold, retentionExpiresAt, shreddedAt])
+  @@index([status, scheduledSendAt])
+  @@index([status, expiresAt])
 }
 
 enum EncryptionKeyStatus {
@@ -887,24 +898,109 @@ model EnvelopeSignerAttachment {
   @@index([envelopeId, createdAt])
 }
 
+enum ReassignmentPolicy {
+  DISABLED
+  SAME_EMAIL_DOMAIN
+  ANY_EMAIL
+}
+
+enum RevisionCommentStatus {
+  OPEN
+  RESOLVED
+  REJECTED
+}
+
+enum EnvelopeEngagementEventType {
+  OPENED
+  PAGE_VIEWED
+  DOWNLOADED
+  PRINTED
+}
+
+enum RecipientAttestationType {
+  BIOMETRIC_IDV
+  STEP_UP_AUTH
+  VERIFIED_EXHIBIT
+}
+
 model EnvelopeRevisionComment {
-  id             String   @id @default(cuid())
-  envelopeId     String
-  recipientId    Int
-  envelopeItemId String?
-  page           Int
-  x              Float
-  y              Float
-  w              Float
-  h              Float
-  text           String
-  createdAt      DateTime @default(now())
+  id                String                @id @default(cuid())
+  envelopeId        String
+  recipientId       Int
+  envelopeItemId    String?
+  parentCommentId   String?
+  status            RevisionCommentStatus @default(OPEN)
+  resolvedInVersion Int?
+  resolvedByUserId  Int?
+  resolvedAt        DateTime?
+  page              Int
+  x                 Float
+  y                 Float
+  w                 Float
+  h                 Float
+  text              String
+  createdAt         DateTime              @default(now())
 
   envelope  Envelope  @relation(fields: [envelopeId], references: [id], onDelete: Cascade)
   recipient Recipient @relation(fields: [recipientId], references: [id], onDelete: Cascade)
 
   @@index([envelopeId, createdAt])
   @@index([envelopeId, recipientId])
+  @@index([envelopeId, status])
+}
+
+model EnvelopeEngagementEvent {
+  id             String                      @id @default(cuid())
+  envelopeId     String
+  recipientId    Int?
+  eventType      EnvelopeEngagementEventType
+  page           Int?
+  dwellMs        Int?
+  deviceCategory String?
+  sessionHash    String?
+  createdAt      DateTime                    @default(now())
+
+  envelope Envelope @relation(fields: [envelopeId], references: [id], onDelete: Cascade)
+
+  @@index([envelopeId, createdAt])
+  @@index([envelopeId, recipientId, page])
+}
+
+model EnvelopeItemVersion {
+  id              String   @id @default(cuid())
+  envelopeId      String
+  envelopeItemId  String
+  versionNumber   Int
+  documentDataId  String
+  sha256          String
+  pageCount       Int      @default(1)
+  changeSummary   String?
+  createdByUserId Int?
+  createdAt       DateTime @default(now())
+
+  envelope Envelope @relation(fields: [envelopeId], references: [id], onDelete: Cascade)
+
+  @@unique([envelopeItemId, versionNumber])
+  @@index([envelopeId, createdAt])
+}
+
+model RecipientAttestation {
+  id                 String                   @id @default(cuid())
+  organisationId     String
+  envelopeId         String?
+  recipientEmailHash String
+  attestationType    RecipientAttestationType
+  provider           String
+  providerSessionRef String?
+  artifactSha256     String?
+  verifiedAt         DateTime                 @default(now())
+  expiresAt          DateTime?
+  createdAt          DateTime                 @default(now())
+
+  envelope Envelope? @relation(fields: [envelopeId], references: [id], onDelete: SetNull)
+
+  @@index([organisationId, recipientEmailHash, attestationType])
+  @@index([envelopeId])
 }
 
 enum ReadStatus {
