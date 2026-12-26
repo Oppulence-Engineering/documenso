@@ -65,6 +65,7 @@ export const WEBHOOK_V2_EVENT_TYPE = {
   ENVELOPE_ACTIVITY: 'envelope.activity',
   RECIPIENT_REASSIGNED: 'recipient.reassigned',
   ENVELOPE_EXPIRED: 'envelope.expired',
+  DELIVERY_DISPATCH: 'delivery.dispatch',
 } as const;
 
 export type TWebhookV2EventType = (typeof WEBHOOK_V2_EVENT_TYPE)[keyof typeof WEBHOOK_V2_EVENT_TYPE];
@@ -230,6 +231,21 @@ export type TWebhookV2EventData = {
     expiresAt: string;
     expiredAt: string;
   };
+  [WEBHOOK_V2_EVENT_TYPE.DELIVERY_DISPATCH]: {
+    envelopeId: string;
+    externalId: string | null;
+    title: string;
+    recipientId: number;
+    recipientEmail: string;
+    recipientName: string;
+    recipientRole: string;
+    deliveryKind: 'INVITE' | 'REMINDER' | 'REASSIGNED';
+    signingUrl: string;
+    token: string;
+    expiresAt: string | null;
+    locale: string;
+    metadata: Record<string, Prisma.InputJsonValue> | null;
+  };
 };
 
 /**
@@ -260,6 +276,7 @@ export const WEBHOOK_V2_REDACTED_FIELDS: Record<TWebhookV2EventType, string[]> =
   [WEBHOOK_V2_EVENT_TYPE.ENVELOPE_ACTIVITY]: [],
   [WEBHOOK_V2_EVENT_TYPE.RECIPIENT_REASSIGNED]: [],
   [WEBHOOK_V2_EVENT_TYPE.ENVELOPE_EXPIRED]: [],
+  [WEBHOOK_V2_EVENT_TYPE.DELIVERY_DISPATCH]: ['signingUrl', 'token'],
 };
 
 export const isWebhookV2ReplayableEventType = (eventType: string | null | undefined): boolean => {

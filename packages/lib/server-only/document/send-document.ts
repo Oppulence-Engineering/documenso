@@ -59,6 +59,11 @@ import { External2FA } from '../external-2fa/external-2fa';
 import { insertFormValuesInPdf } from '../pdf/insert-form-values-in-pdf';
 import { assertUserNotDisabled } from '../user/assert-user-not-disabled';
 import { triggerWebhook } from '../webhooks/trigger/trigger-webhook';
+import {
+  dispatchMultiChannelDelivery,
+  shouldDispatchViaEmail,
+  shouldDispatchViaWebhook,
+} from '../webhooks/v2/dispatch-multi-channel-delivery';
 
 export type SendDocumentOptions = {
   id: EnvelopeIdOptions;
@@ -562,19 +567,49 @@ export const sendDocument = async ({ id, userId, teamId, sendEmail, requestMetad
     sendEmail,
   });
 
-  await Promise.all(
-    recipientsToNotify.map(async (recipient) => {
-      await jobs.triggerJob({
-        name: 'send.signing.requested.email',
-        payload: {
-          userId,
-          documentId: legacyDocumentId,
-          recipientId: recipient.id,
-          requestMetadata: requestMetadata?.requestMetadata,
-        },
-      });
-    }),
-  );
+  if (shouldDispatchViaEmail(updatedEnvelope.distributionChannels)) {
+    await Promise.all(
+      recipientsToNotify.map(async (recipient) => {
+        await jobs.triggerJob({
+          name: 'send.signing.requested.email',
+          payload: {
+            userId,
+            documentId: legacyDocumentId,
+            recipientId: recipient.id,
+            requestMetadata: requestMetadata?.requestMetadata,
+          },
+        });
+      }),
+    );
+  }
+
+  if (shouldDispatchViaWebhook(updatedEnvelope.distributionChannels)) {
+    const webhookRecipients = getSigningRequestRecipients({
+      envelope: {
+        ...envelope,
+        documentMeta: updatedEnvelope.documentMeta,
+        recipients: updatedEnvelope.recipients,
+      },
+      sendEmail: true,
+    });
+
+    await Promise.allSettled(
+      webhookRecipients.map((recipient) =>
+        dispatchMultiChannelDelivery({
+          envelope: {
+            id: updatedEnvelope.id,
+            externalId: updatedEnvelope.externalId,
+            title: updatedEnvelope.title,
+            metadata: updatedEnvelope.metadata,
+          },
+          teamId,
+          recipient,
+          deliveryKind: 'INVITE',
+          locale: updatedEnvelope.documentMeta?.language ?? 'en',
+        }),
+      ),
+    );
+  }
 
   await triggerWebhook({
     event: WebhookTriggerEvents.DOCUMENT_SENT,

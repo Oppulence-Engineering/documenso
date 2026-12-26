@@ -112,6 +112,7 @@ export const createEnvelopeRouteCaller = async ({
     expiresAt,
     reminderScheduleJson,
     watermarkConfigJson,
+    distributionChannels,
   } = payload;
 
   const { remaining, maximumEnvelopeItemCount, maximumEnvelopeContentCount, maximumEnvelopeContentImageCount } =
@@ -283,6 +284,7 @@ export const createEnvelopeRouteCaller = async ({
       expiresAt: expiresAt ? new Date(expiresAt) : null,
       reminderScheduleJson,
       watermarkConfigJson,
+      distributionChannels,
     },
     attachments,
     meta,

@@ -1,5 +1,6 @@
 import { ZReminderScheduleSchema } from '@documenso/lib/server-only/envelope/scheduling-policy';
 import { ZWatermarkConfigSchema } from '@documenso/lib/server-only/pdf/apply-presign-watermark';
+import { ZDistributionChannelsSchema } from '@documenso/lib/server-only/webhooks/v2/dispatch-multi-channel-delivery';
 import { ZDocumentAccessAuthTypesSchema, ZDocumentActionAuthTypesSchema } from '@documenso/lib/types/document-auth';
 import { ZDocumentFormValuesSchema } from '@documenso/lib/types/document-form-values';
 import { ZDocumentMetaCreateSchema } from '@documenso/lib/types/document-meta';
@@ -66,6 +67,7 @@ export const ZCreateEnvelopePayloadSchema = z.object({
   expiresAt: z.string().datetime().nullish(),
   reminderScheduleJson: ZReminderScheduleSchema.nullish(),
   watermarkConfigJson: ZWatermarkConfigSchema.nullish(),
+  distributionChannels: ZDistributionChannelsSchema.optional(),
   folderId: z
     .string()
     .describe(

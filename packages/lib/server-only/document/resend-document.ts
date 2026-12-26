@@ -35,6 +35,7 @@ import { assertOrganisationRatesAndLimits } from '../rate-limit/assert-organisat
 import { updateRecipientNextReminder } from '../recipient/update-recipient-next-reminder';
 import { assertUserNotDisabled } from '../user/assert-user-not-disabled';
 import { triggerWebhook } from '../webhooks/trigger/trigger-webhook';
+import { dispatchMultiChannelDelivery, shouldDispatchViaWebhook } from '../webhooks/v2/dispatch-multi-channel-delivery';
 
 export type ResendDocumentOptions = {
   id: EnvelopeIdOptions;
@@ -334,6 +335,21 @@ export const resendDocument = async ({ id, userId, recipients, teamId, requestMe
           },
         }),
       });
+
+      if (shouldDispatchViaWebhook(envelope.distributionChannels)) {
+        await dispatchMultiChannelDelivery({
+          envelope: {
+            id: envelope.id,
+            externalId: envelope.externalId,
+            title: envelope.title,
+            metadata: envelope.metadata,
+          },
+          teamId: envelope.teamId,
+          recipient,
+          deliveryKind: 'REMINDER',
+          locale: envelope.documentMeta?.language ?? 'en',
+        });
+      }
     }),
   );
 

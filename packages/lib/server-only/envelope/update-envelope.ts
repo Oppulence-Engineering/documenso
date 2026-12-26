@@ -29,6 +29,7 @@ import { recomputeNextReminderForEnvelope } from '../recipient/update-recipient-
 import { assertCompatibleDictateNextSigner } from '../signature-level/assert-compatible-dictate-next-signer';
 import { assertCompatibleSigningOrder } from '../signature-level/assert-compatible-signing-order';
 import { triggerWebhook } from '../webhooks/trigger/trigger-webhook';
+import { type DistributionChannel, ZDistributionChannelsSchema } from '../webhooks/v2/dispatch-multi-channel-delivery';
 import { assertValidationWebhookAccessible } from '../webhooks/v2/run-field-validation-hook';
 import { assertEnvelopeMutable } from './assert-envelope-mutable';
 import { getEnvelopeWhereInput } from './get-envelope-by-id';
@@ -65,6 +66,7 @@ export type UpdateEnvelopeOptions = {
     expiresAt?: string | Date | null;
     reminderScheduleJson?: ReminderSchedule | null;
     watermarkConfigJson?: WatermarkConfig | null;
+    distributionChannels?: DistributionChannel[];
   };
   meta?: Partial<Omit<DocumentMeta, 'id'>>;
   requestMetadata: ApiRequestMetadata;
@@ -212,6 +214,9 @@ export const updateEnvelope = async ({
       : data.watermarkConfigJson === null
         ? Prisma.DbNull
         : ZWatermarkConfigSchema.parse(data.watermarkConfigJson);
+
+  const nextDistributionChannels =
+    data.distributionChannels === undefined ? undefined : ZDistributionChannelsSchema.parse(data.distributionChannels);
 
   if (data.validationWebhookId) {
     await assertValidationWebhookAccessible({
@@ -471,6 +476,7 @@ export const updateEnvelope = async ({
         expiresAt: nextExpiresAt,
         reminderScheduleJson: nextReminderScheduleJson,
         watermarkConfigJson: nextWatermarkConfigJson,
+        distributionChannels: nextDistributionChannels,
         authOptions,
         folder: folderUpdateQuery,
         documentMeta: {

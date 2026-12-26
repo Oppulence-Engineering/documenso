@@ -67,6 +67,7 @@ import { resolveSignatureLevel } from '../signature-level/resolve-signature-leve
 import { getTeamSettings } from '../team/get-team-settings';
 import { assertUserNotDisabledById } from '../user/assert-user-not-disabled';
 import { triggerWebhook } from '../webhooks/trigger/trigger-webhook';
+import { type DistributionChannel, ZDistributionChannelsSchema } from '../webhooks/v2/dispatch-multi-channel-delivery';
 import { assertValidationWebhookAccessible } from '../webhooks/v2/run-field-validation-hook';
 import { assertValidScheduleWindow, type ReminderSchedule, ZReminderScheduleSchema } from './scheduling-policy';
 
@@ -153,6 +154,7 @@ export type CreateEnvelopeOptions = {
     expiresAt?: Date | null;
     reminderScheduleJson?: ReminderSchedule | null;
     watermarkConfigJson?: WatermarkConfig | null;
+    distributionChannels?: DistributionChannel[];
   };
   attachments?: Array<{
     label: string;
@@ -218,6 +220,7 @@ export const createEnvelope = async ({
     expiresAt,
     reminderScheduleJson,
     watermarkConfigJson,
+    distributionChannels,
   } = data;
 
   if (requireFreshStepUp) {
@@ -243,6 +246,9 @@ export const createEnvelope = async ({
     watermarkConfigJson !== undefined && watermarkConfigJson !== null
       ? ZWatermarkConfigSchema.parse(watermarkConfigJson)
       : undefined;
+
+  const validatedDistributionChannels =
+    distributionChannels !== undefined ? ZDistributionChannelsSchema.parse(distributionChannels) : undefined;
   const envelopeAccessPinHash = accessPin ? hashAccessPin(accessPin) : undefined;
 
   const validatedMetadata = assertValidEnvelopeMetadata(rawMetadata);
@@ -602,6 +608,7 @@ export const createEnvelope = async ({
         expiresAt: expiresAt ?? undefined,
         reminderScheduleJson: validatedReminderSchedule,
         watermarkConfigJson: validatedWatermarkConfig,
+        distributionChannels: validatedDistributionChannels,
         source: type === EnvelopeType.DOCUMENT ? DocumentSource.DOCUMENT : DocumentSource.TEMPLATE,
         documentMetaId: documentMeta.id,
 

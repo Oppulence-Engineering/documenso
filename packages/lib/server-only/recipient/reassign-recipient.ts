@@ -21,6 +21,11 @@ import { resendDocument } from '../document/resend-document';
 import { getEnvelopeWhereInput } from '../envelope/get-envelope-by-id';
 import { lockEnvelope } from '../envelope/lock-envelope';
 import { assertSenderNotDisabled } from '../user/assert-user-not-disabled';
+import {
+  dispatchMultiChannelDelivery,
+  shouldDispatchViaEmail,
+  shouldDispatchViaWebhook,
+} from '../webhooks/v2/dispatch-multi-channel-delivery';
 import { type SendWebhookSyncResult, Webhook } from '../webhooks/v2/webhook';
 import { assertReassignmentAllowed, extractEmailDomain } from './reassign-recipient-policy';
 
@@ -156,6 +161,9 @@ export const reassignRecipient = async ({
       },
       select: {
         id: true,
+        externalId: true,
+        title: true,
+        metadata: true,
         userId: true,
         teamId: true,
         status: true,
@@ -163,6 +171,7 @@ export const reassignRecipient = async ({
         shreddedAt: true,
         requireIdv: true,
         reassignmentPolicy: true,
+        distributionChannels: true,
         team: {
           select: {
             organisationId: true,
@@ -292,12 +301,19 @@ export const reassignRecipient = async ({
 
     return {
       envelopeId: freshEnvelope.id,
+      externalId: freshEnvelope.externalId,
+      title: freshEnvelope.title,
+      metadata: freshEnvelope.metadata,
+      distributionChannels: freshEnvelope.distributionChannels,
       envelopeOwnerUserId: freshEnvelope.userId,
       teamId: freshEnvelope.teamId,
       organisationId: freshEnvelope.team.organisationId,
       envelopeStatus: freshEnvelope.status,
       policy: freshEnvelope.reassignmentPolicy,
       recipientId: updatedRecipient.id,
+      recipientRole: updatedRecipient.role,
+      recipientToken: updatedRecipient.token,
+      recipientExpiresAt: updatedRecipient.expiresAt,
       previousEmail: recipient.email,
       previousName: recipient.name,
       newEmail: updatedRecipient.email,
@@ -373,7 +389,11 @@ export const reassignRecipient = async ({
 
   let emailDispatched = false;
 
-  if (sendEmail && txResult.envelopeStatus === DocumentStatus.PENDING) {
+  if (
+    sendEmail &&
+    txResult.envelopeStatus === DocumentStatus.PENDING &&
+    shouldDispatchViaEmail(txResult.distributionChannels)
+  ) {
     try {
       await resendDocument({
         id: {
@@ -389,6 +409,28 @@ export const reassignRecipient = async ({
     } catch {
       emailDispatched = false;
     }
+  }
+
+  if (txResult.envelopeStatus === DocumentStatus.PENDING && shouldDispatchViaWebhook(txResult.distributionChannels)) {
+    await dispatchMultiChannelDelivery({
+      envelope: {
+        id: txResult.envelopeId,
+        externalId: txResult.externalId,
+        title: txResult.title,
+        metadata: txResult.metadata,
+      },
+      teamId: txResult.teamId,
+      organisationId: txResult.organisationId,
+      recipient: {
+        id: txResult.recipientId,
+        email: txResult.newEmail,
+        name: txResult.newName,
+        role: txResult.recipientRole,
+        token: txResult.recipientToken,
+        expiresAt: txResult.recipientExpiresAt,
+      },
+      deliveryKind: 'REASSIGNED',
+    }).catch(() => undefined);
   }
 
   return {
