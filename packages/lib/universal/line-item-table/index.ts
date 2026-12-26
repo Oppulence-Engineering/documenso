@@ -13,7 +13,14 @@ export const ZLineItemRowDefinitionSchema = z.object({
     .max(64)
     .regex(ITEM_KEY_RE, 'itemKey must contain only alphanumeric, _, ., or - characters'),
   label: z.string().min(1).max(200),
-  unitAmountMinor: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  unitAmountMinor: z.number().int().min(-Number.MAX_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER),
+  allowNegative: z.boolean().optional().default(false),
+  selectionGroup: z
+    .string()
+    .min(1)
+    .max(64)
+    .regex(ITEM_KEY_RE, 'selectionGroup must contain only alphanumeric, _, ., or - characters')
+    .optional(),
   currency: z.string().regex(ISO_CURRENCY_RE, 'Currency must be a 3-letter uppercase ISO-4217 code'),
   selectable: z.boolean().optional().default(true),
   selectedDefault: z.boolean().optional().default(true),
@@ -28,6 +35,8 @@ export type LineItemRowDefinition = z.infer<typeof ZLineItemRowDefinitionSchema>
 
 export const ZLineItemTableConfigSchema = z.object({
   currency: z.string().regex(ISO_CURRENCY_RE, 'Currency must be a 3-letter uppercase ISO-4217 code'),
+  allowNegativeTotal: z.boolean().optional().default(false),
+  requiredSelectionGroups: z.array(z.string().min(1).max(64).regex(ITEM_KEY_RE)).max(32).optional(),
   rows: z.array(ZLineItemRowDefinitionSchema).min(1).max(100),
 });
 
@@ -52,22 +61,23 @@ export type LineItemSignerSelection = z.infer<typeof ZLineItemSignerRowInputSche
 export const ZComputedLineItemRowSchema = z.object({
   itemKey: z.string(),
   label: z.string(),
+  selectionGroup: z.string().optional(),
   selected: z.boolean(),
   quantity: z.number().int().min(0),
-  unitAmountMinor: z.number().int().min(0),
+  unitAmountMinor: z.number().int(),
   taxRateBps: z.number().int().min(0).max(10_000),
-  lineSubtotalMinor: z.number().int().min(0),
-  lineTaxMinor: z.number().int().min(0),
-  lineTotalMinor: z.number().int().min(0),
+  lineSubtotalMinor: z.number().int(),
+  lineTaxMinor: z.number().int(),
+  lineTotalMinor: z.number().int(),
 });
 
 export const ZComputedLineItemTableSchema = z.object({
   kind: z.literal('line_item_table'),
   currency: z.string().regex(ISO_CURRENCY_RE),
   items: z.array(ZComputedLineItemRowSchema),
-  subtotalMinor: z.number().int().min(0),
-  taxTotalMinor: z.number().int().min(0),
-  grandTotalMinor: z.number().int().min(0),
+  subtotalMinor: z.number().int(),
+  taxTotalMinor: z.number().int(),
+  grandTotalMinor: z.number().int(),
 });
 
 export type ComputedLineItemTable = z.infer<typeof ZComputedLineItemTableSchema>;
@@ -79,8 +89,10 @@ const lineItemError = (message: string): AppError => {
   });
 };
 
-const assertSafeMinorInt = (val: bigint, label: string): number => {
-  if (val < BigInt(0) || val > BigInt(Number.MAX_SAFE_INTEGER)) {
+const assertSafeMinorInt = (val: bigint, label: string, allowNegative = false): number => {
+  const minVal = allowNegative ? -BigInt(Number.MAX_SAFE_INTEGER) : BigInt(0);
+
+  if (val < minVal || val > BigInt(Number.MAX_SAFE_INTEGER)) {
     throw lineItemError(`${label} exceeds safe integer minor-unit bounds`);
   }
 
@@ -89,6 +101,7 @@ const assertSafeMinorInt = (val: bigint, label: string): number => {
 
 export const validateLineItemTableConfig = (config: LineItemTableConfig): void => {
   const seenKeys = new Set<string>();
+  const defaultSelectedPerGroup = new Map<string, number>();
 
   for (const row of config.rows) {
     if (seenKeys.has(row.itemKey)) {
@@ -115,6 +128,22 @@ export const validateLineItemTableConfig = (config: LineItemTableConfig): void =
 
     if (!Number.isSafeInteger(row.unitAmountMinor)) {
       throw lineItemError(`Line item "${row.itemKey}" unitAmountMinor exceeds safe integer bounds`);
+    }
+
+    if (!row.allowNegative && row.unitAmountMinor < 0) {
+      throw lineItemError(`Line item "${row.itemKey}" has negative unitAmountMinor without allowNegative enabled`);
+    }
+
+    if (row.selectionGroup && row.selectedDefault) {
+      const nextCount = (defaultSelectedPerGroup.get(row.selectionGroup) ?? 0) + 1;
+
+      if (nextCount > 1) {
+        throw lineItemError(
+          `Line item selection group "${row.selectionGroup}" cannot have multiple default selected rows`,
+        );
+      }
+
+      defaultSelectedPerGroup.set(row.selectionGroup, nextCount);
     }
 
     if (
@@ -155,6 +184,7 @@ export const computeLineItemTableTotals = (
 
   let subtotalBig = BigInt(0);
   let taxTotalBig = BigInt(0);
+  const selectedCountByGroup = new Map<string, number>();
   const items: ComputedLineItemTable['items'] = [];
 
   for (const row of config.rows) {
@@ -168,6 +198,16 @@ export const computeLineItemTableTotals = (
       }
 
       selected = row.selectable ? selection.selected : row.selectedDefault;
+    }
+
+    if (row.selectionGroup && selected) {
+      const groupCount = (selectedCountByGroup.get(row.selectionGroup) ?? 0) + 1;
+
+      if (groupCount > 1) {
+        throw lineItemError(`Line item selection group "${row.selectionGroup}" allows at most one selected option`);
+      }
+
+      selectedCountByGroup.set(row.selectionGroup, groupCount);
     }
 
     let quantity = row.defaultQty;
@@ -196,35 +236,52 @@ export const computeLineItemTableTotals = (
 
     const effectiveQty = selected ? quantity : 0;
     const lineSubtotalBig = BigInt(row.unitAmountMinor) * BigInt(effectiveQty);
-    // Exact integer ROUND_HALF_UP tax in minor units: floor((subtotal * bps + 5000) / 10000).
-    const lineTaxBig = (lineSubtotalBig * BigInt(row.taxRateBps) + BigInt(5000)) / BigInt(10_000);
+    // Exact signed integer ROUND_HALF_UP tax in minor units: sign * floor((|subtotal| * bps + 5000) / 10000).
+    const isNegativeLine = lineSubtotalBig < BigInt(0);
+    const absSubtotalBig = isNegativeLine ? -lineSubtotalBig : lineSubtotalBig;
+    const absTaxBig = (absSubtotalBig * BigInt(row.taxRateBps) + BigInt(5000)) / BigInt(10_000);
+    const lineTaxBig = isNegativeLine ? -absTaxBig : absTaxBig;
     const lineTotalBig = lineSubtotalBig + lineTaxBig;
 
     subtotalBig += lineSubtotalBig;
     taxTotalBig += lineTaxBig;
 
+    const allowNegativeRow = Boolean(row.allowNegative);
+
     items.push({
       itemKey: row.itemKey,
       label: row.label,
+      ...(row.selectionGroup ? { selectionGroup: row.selectionGroup } : {}),
       selected,
       quantity: effectiveQty,
       unitAmountMinor: row.unitAmountMinor,
       taxRateBps: row.taxRateBps,
-      lineSubtotalMinor: assertSafeMinorInt(lineSubtotalBig, `${row.itemKey} subtotal`),
-      lineTaxMinor: assertSafeMinorInt(lineTaxBig, `${row.itemKey} tax`),
-      lineTotalMinor: assertSafeMinorInt(lineTotalBig, `${row.itemKey} total`),
+      lineSubtotalMinor: assertSafeMinorInt(lineSubtotalBig, `${row.itemKey} subtotal`, allowNegativeRow),
+      lineTaxMinor: assertSafeMinorInt(lineTaxBig, `${row.itemKey} tax`, allowNegativeRow),
+      lineTotalMinor: assertSafeMinorInt(lineTotalBig, `${row.itemKey} total`, allowNegativeRow),
     });
   }
 
+  for (const requiredGroup of config.requiredSelectionGroups ?? []) {
+    if ((selectedCountByGroup.get(requiredGroup) ?? 0) !== 1) {
+      throw lineItemError(`Line item selection group "${requiredGroup}" requires exactly one selected option`);
+    }
+  }
+
   const grandTotalBig = subtotalBig + taxTotalBig;
+  const allowNegativeTotal = Boolean(config.allowNegativeTotal);
+
+  if (!allowNegativeTotal && grandTotalBig < BigInt(0)) {
+    throw lineItemError('Table grand total cannot be negative unless allowNegativeTotal is enabled');
+  }
 
   return {
     kind: 'line_item_table',
     currency: config.currency,
     items,
-    subtotalMinor: assertSafeMinorInt(subtotalBig, 'Table subtotal'),
-    taxTotalMinor: assertSafeMinorInt(taxTotalBig, 'Table tax total'),
-    grandTotalMinor: assertSafeMinorInt(grandTotalBig, 'Table grand total'),
+    subtotalMinor: assertSafeMinorInt(subtotalBig, 'Table subtotal', true),
+    taxTotalMinor: assertSafeMinorInt(taxTotalBig, 'Table tax total', true),
+    grandTotalMinor: assertSafeMinorInt(grandTotalBig, 'Table grand total', allowNegativeTotal),
   };
 };
 

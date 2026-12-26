@@ -22,7 +22,7 @@ const NUMBER_FORMAT_SEPARATORS: Record<string, { group: string; decimal: string 
   "123'456'789.00": { group: "'", decimal: '.' },
 };
 
-const ALLOWED_FUNCTIONS = new Set(['SUM', 'MIN', 'MAX', 'ROUND_HALF_UP']);
+const ALLOWED_FUNCTIONS = new Set(['SUM', 'MIN', 'MAX', 'ROUND_HALF_UP', 'PRORATE', 'SPLIT_PCT', 'TIERED_PRICE']);
 
 const BLOCKED_IDENTIFIERS = new Set([
   '__proto__',
@@ -68,12 +68,14 @@ type Token =
   | { kind: 'COMMA'; pos: number }
   | { kind: 'EOF'; pos: number };
 
+export type FormulaFunctionName = 'SUM' | 'MIN' | 'MAX' | 'ROUND_HALF_UP' | 'PRORATE' | 'SPLIT_PCT' | 'TIERED_PRICE';
+
 export type FormulaAstNode =
   | { kind: 'literal'; value: bigint }
   | { kind: 'field_ref'; fieldExternalId: string }
   | { kind: 'unary_neg'; operand: FormulaAstNode }
   | { kind: 'binary'; op: '+' | '-' | '*' | '/'; left: FormulaAstNode; right: FormulaAstNode }
-  | { kind: 'call'; fn: 'SUM' | 'MIN' | 'MAX' | 'ROUND_HALF_UP'; args: FormulaAstNode[] };
+  | { kind: 'call'; fn: FormulaFunctionName; args: FormulaAstNode[] };
 
 const formulaError = (message: string): AppError => {
   return new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
@@ -419,9 +421,23 @@ export const parseFormulaAst = (expression: string): FormulaAstNode => {
           throw formulaError('ROUND_HALF_UP accepts 1 or 2 arguments: ROUND_HALF_UP(expr, decimals?)');
         }
 
+        if (fnName === 'PRORATE' && args.length !== 3) {
+          throw formulaError('PRORATE requires exactly 3 arguments: PRORATE(amount, days, periodDays)');
+        }
+
+        if (fnName === 'SPLIT_PCT' && args.length !== 2) {
+          throw formulaError('SPLIT_PCT requires exactly 2 arguments: SPLIT_PCT(total, bps)');
+        }
+
+        if (fnName === 'TIERED_PRICE' && (args.length < 3 || args.length % 2 === 0)) {
+          throw formulaError(
+            'TIERED_PRICE requires an odd number of >= 3 arguments: TIERED_PRICE(qty, cap1, rate1, ...)',
+          );
+        }
+
         return countNode({
           kind: 'call',
-          fn: fnName as 'SUM' | 'MIN' | 'MAX' | 'ROUND_HALF_UP',
+          fn: fnName as FormulaFunctionName,
           args,
         });
       }
@@ -550,6 +566,85 @@ export const evaluateFormulaAst = (ast: FormulaAstNode, valuesByExternalId: Read
 
       if (ast.fn === 'MAX') {
         return evaluated.reduce((max, item) => (item > max ? item : max), evaluated[0]);
+      }
+
+      if (ast.fn === 'PRORATE') {
+        const [amount, days, periodDays] = evaluated;
+
+        if (periodDays <= BigInt(0)) {
+          throw formulaError('PRORATE periodDays must be strictly positive');
+        }
+
+        if (days < BigInt(0)) {
+          throw formulaError('PRORATE days cannot be negative');
+        }
+
+        const numerator = amount * days;
+        const isNegative = numerator < BigInt(0);
+        const absNum = isNegative ? -numerator : numerator;
+        const quotient = (absNum + periodDays / BigInt(2)) / periodDays;
+
+        return assertFixedWithinBounds(isNegative ? -quotient : quotient);
+      }
+
+      if (ast.fn === 'SPLIT_PCT') {
+        const [total, bps] = evaluated;
+        const maxBpsFixed = BigInt(10_000) * FIXED_SCALE;
+
+        if (bps < BigInt(0) || bps > maxBpsFixed) {
+          throw formulaError('SPLIT_PCT bps must be between 0 and 10000');
+        }
+
+        const numerator = total * bps;
+        const isNegative = numerator < BigInt(0);
+        const absNum = isNegative ? -numerator : numerator;
+        const quotient = (absNum + maxBpsFixed / BigInt(2)) / maxBpsFixed;
+
+        return assertFixedWithinBounds(isNegative ? -quotient : quotient);
+      }
+
+      if (ast.fn === 'TIERED_PRICE') {
+        const qty = evaluated[0];
+
+        if (qty < BigInt(0)) {
+          throw formulaError('TIERED_PRICE quantity cannot be negative');
+        }
+
+        let remaining = qty;
+        let prevCap = BigInt(0);
+        let total = BigInt(0);
+
+        for (let idx = 1; idx < evaluated.length; idx += 2) {
+          const cap = evaluated[idx];
+          const rate = evaluated[idx + 1];
+
+          if (cap <= prevCap) {
+            throw formulaError('TIERED_PRICE tier caps must be strictly increasing');
+          }
+
+          if (rate < BigInt(0)) {
+            throw formulaError('TIERED_PRICE tier rates cannot be negative');
+          }
+
+          const tierCapacity = cap - prevCap;
+          const isLastTier = idx + 2 >= evaluated.length;
+          const unitsInTier = isLastTier ? remaining : remaining < tierCapacity ? remaining : tierCapacity;
+
+          if (unitsInTier > BigInt(0)) {
+            const tierProd = unitsInTier * rate;
+            const tierCost = (tierProd + FIXED_SCALE / BigInt(2)) / FIXED_SCALE;
+            total = assertFixedWithinBounds(total + tierCost);
+            remaining -= unitsInTier;
+          }
+
+          prevCap = cap;
+
+          if (remaining <= BigInt(0)) {
+            break;
+          }
+        }
+
+        return total;
       }
 
       // ROUND_HALF_UP(value, decimals = 0)

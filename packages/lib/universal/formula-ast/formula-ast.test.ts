@@ -189,4 +189,29 @@ describe('sandboxed AST formula & calculated total fields (F013 / #45)', () => {
     const hugeVars = new Map<string, bigint>([['x', parseDecimalToFixed('1000000000000')!]]);
     expect(() => evaluateFormulaAst(parseFormulaAst('x * x * x'), hugeVars)).toThrow(/magnitude/i);
   });
+
+  it('evaluates PRORATE, SPLIT_PCT, and TIERED_PRICE deterministically and rejects invalid inputs', () => {
+    const vars = new Map<string, bigint>([
+      ['annual_fee', parseDecimalToFixed('120000')!],
+      ['seats', parseDecimalToFixed('25')!],
+    ]);
+
+    const prorated = evaluateFormulaAst(parseFormulaAst('PRORATE(annual_fee, 91, 365)'), vars);
+    expect(formatFixedValue(prorated, 0, 'integer_minor')).toBe('29918');
+
+    const deposit = evaluateFormulaAst(parseFormulaAst('SPLIT_PCT(annual_fee, 2500)'), vars);
+    expect(formatFixedValue(deposit, 0, 'integer_minor')).toBe('30000');
+
+    // 10 * 100 + 10 * 80 + 5 * 60 = 2100
+    const tiered = evaluateFormulaAst(parseFormulaAst('TIERED_PRICE(seats, 10, 100, 20, 80, 999999, 60)'), vars);
+    expect(formatFixedValue(tiered, 0, 'integer_minor')).toBe('2100');
+
+    expect(() => evaluateFormulaAst(parseFormulaAst('PRORATE(annual_fee, 10, 0)'), vars)).toThrow(/strictly positive/i);
+    expect(() => evaluateFormulaAst(parseFormulaAst('SPLIT_PCT(annual_fee, 15000)'), vars)).toThrow(
+      /between 0 and 10000/i,
+    );
+    expect(() => evaluateFormulaAst(parseFormulaAst('TIERED_PRICE(seats, 20, 100, 10, 80)'), vars)).toThrow(
+      /strictly increasing/i,
+    );
+  });
 });
