@@ -1,5 +1,5 @@
 import { NEXT_PUBLIC_WEBAPP_URL } from '@documenso/lib/constants/app';
-import { hashString } from '@documenso/lib/server-only/auth/hash';
+import { hashApiToken } from '@documenso/lib/server-only/auth/hash';
 import { createApiToken } from '@documenso/lib/server-only/public-api/create-api-token';
 import { alphaid } from '@documenso/lib/universal/id';
 import { prisma } from '@documenso/prisma';
@@ -34,7 +34,7 @@ const seedApiTokenForUser = async ({
   await prisma.apiToken.create({
     data: {
       name: tokenName,
-      token: hashString(token),
+      token: await hashApiToken(token),
       expires: null,
       userId,
       teamId,

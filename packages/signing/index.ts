@@ -1,4 +1,4 @@
-import { createHash, X509Certificate } from 'node:crypto';
+import { createHash, randomBytes, scryptSync, X509Certificate } from 'node:crypto';
 import {
   NEXT_PRIVATE_SIGNING_REASON,
   NEXT_PRIVATE_SIGNING_TRANSPORT,
@@ -41,13 +41,25 @@ type CachedSignerEntry = {
 };
 
 const signerCache = new Map<SigningKeySlot, CachedSignerEntry>();
+const envFingerprintSalt = randomBytes(16);
+const envFingerprintCache = new Map<string, { value: string; digest: string }>();
 
-const hashEnv = (value?: string): string => {
+const fingerprintSecretEnv = (key: string, value?: string): string => {
   if (!value) {
     return '';
   }
 
-  return createHash('sha256').update(value, 'utf8').digest('hex');
+  const cached = envFingerprintCache.get(key);
+
+  if (cached && cached.value === value) {
+    return cached.digest;
+  }
+
+  // Per-process salted scrypt avoids storing plaintext secrets or fast hashes in cache keys.
+  const digest = scryptSync(value, envFingerprintSalt, 32).toString('hex');
+  envFingerprintCache.set(key, { value, digest });
+
+  return digest;
 };
 
 const getTransportFingerprint = (transport: string, slot: SigningKeySlot): string => {
@@ -59,8 +71,8 @@ const getTransportFingerprint = (transport: string, slot: SigningKeySlot): strin
     transport,
     slot,
     env('NEXT_PRIVATE_SIGNING_LOCAL_FILE_PATH') ?? '',
-    hashEnv(env('NEXT_PRIVATE_SIGNING_LOCAL_FILE_CONTENTS')),
-    hashEnv(env('NEXT_PRIVATE_SIGNING_PASSPHRASE')),
+    fingerprintSecretEnv('NEXT_PRIVATE_SIGNING_LOCAL_FILE_CONTENTS', env('NEXT_PRIVATE_SIGNING_LOCAL_FILE_CONTENTS')),
+    fingerprintSecretEnv('NEXT_PRIVATE_SIGNING_PASSPHRASE', env('NEXT_PRIVATE_SIGNING_PASSPHRASE')),
   ].join('|');
 };
 

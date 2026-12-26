@@ -3,10 +3,13 @@ import { ApiTokenScope } from '@prisma/client';
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
 import { logger } from '../../utils/logger';
-import { hashString } from '../auth/hash';
+import { hashApiToken } from '../auth/hash';
 import { assertOrganisationRatesAndLimits } from '../rate-limit/assert-organisation-rates-and-limits';
 
 const LAST_USED_AT_UPDATE_INTERVAL = 60_000; // 1 minute
+const MAX_VERIFIED_TOKEN_HASH_CACHE = 512;
+// Cache only DB-verified token hashes so unauthenticated token floods cannot evict active callers.
+const verifiedTokenHashCache = new Map<string, string>();
 
 const ORGANISATION_INCLUDE = {
   organisationClaim: true,
@@ -32,7 +35,8 @@ type GetApiTokenByTokenOptions = {
 };
 
 export const getApiTokenByToken = async ({ token, bypassRateLimit = false }: GetApiTokenByTokenOptions) => {
-  const hashedToken = hashString(token);
+  const cachedHash = verifiedTokenHashCache.get(token);
+  const hashedToken = cachedHash ?? (await hashApiToken(token));
 
   const apiToken = await prisma.apiToken.findFirst({
     where: {
@@ -61,10 +65,26 @@ export const getApiTokenByToken = async ({ token, bypassRateLimit = false }: Get
   });
 
   if (!apiToken) {
+    if (cachedHash) {
+      verifiedTokenHashCache.delete(token);
+    }
+
     throw new AppError(AppErrorCode.UNAUTHORIZED, {
       message: 'Invalid token',
       statusCode: 401,
     });
+  }
+
+  if (!cachedHash) {
+    if (verifiedTokenHashCache.size >= MAX_VERIFIED_TOKEN_HASH_CACHE) {
+      const oldestKey = verifiedTokenHashCache.keys().next().value;
+
+      if (oldestKey !== undefined) {
+        verifiedTokenHashCache.delete(oldestKey);
+      }
+    }
+
+    verifiedTokenHashCache.set(token, hashedToken);
   }
 
   // The organisation this token belongs to, if any. INSTANCE tokens have none.

@@ -54,7 +54,7 @@ describe('Dual-tier S3 Object Lock (WORM) archival provider', () => {
     ).toThrow(/must be configured together/);
   });
 
-  it('replicates sealed PDF, completion cert, and detached proof JSON with SHA-256, ContentMD5, and Object Lock WORM headers', async () => {
+  it('replicates sealed PDF, completion cert, and detached proof JSON with SHA-256 checksum and Object Lock WORM headers', async () => {
     const sentCommands: PutObjectCommand[] = [];
 
     const config = resolveArchiveStorageConfig((key) => {
@@ -122,8 +122,9 @@ describe('Dual-tier S3 Object Lock (WORM) archival provider', () => {
     expect(sealedInput.ContentType).toBe('application/pdf');
     expect(sealedInput.ObjectLockMode).toBe('COMPLIANCE');
     expect(sealedInput.ObjectLockRetainUntilDate?.toISOString()).toBe(expectedRetainUntil.toISOString());
+    expect(sealedInput.ChecksumAlgorithm).toBe('SHA256');
     expect(sealedInput.ChecksumSHA256).toBe(createHash('sha256').update(sealedPdf).digest('base64'));
-    expect(sealedInput.ContentMD5).toBe(createHash('md5').update(sealedPdf).digest('base64'));
+    expect(sealedInput.ContentMD5).toBeUndefined();
 
     expect(sentCommands[1].input.Key).toBe(
       `org_org_abc/team_17/archive/env_worm_1/${postSealSha256}/completion-certificate.pdf`,

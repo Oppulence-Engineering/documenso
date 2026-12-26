@@ -1,5 +1,11 @@
 import { createHash } from 'node:crypto';
-import { ObjectLockMode, PutObjectCommand, type PutObjectCommandInput, S3Client } from '@aws-sdk/client-s3';
+import {
+  ChecksumAlgorithm,
+  ObjectLockMode,
+  PutObjectCommand,
+  type PutObjectCommandInput,
+  S3Client,
+} from '@aws-sdk/client-s3';
 
 import type { EnvelopeSealProofArchive } from '../../../types/seal-proof';
 import { env } from '../../../utils/env';
@@ -186,7 +192,6 @@ export const buildArchivePutObjectInput = ({
 }): {
   input: PutObjectCommandInput;
   sha256Hex: string;
-  contentMd5: string;
 } => {
   if (Boolean(objectLockMode) !== Boolean(retainUntilDate)) {
     throw new Error('objectLockMode and retainUntilDate must both be provided together');
@@ -199,15 +204,14 @@ export const buildArchivePutObjectInput = ({
   const sha256Digest = createHash('sha256').update(body).digest();
   const sha256Hex = sha256Digest.toString('hex');
   const checksumSha256Base64 = sha256Digest.toString('base64');
-  // S3 Object Lock requires Content-MD5 or a checksum header on PutObject requests.
-  const contentMd5 = createHash('md5').update(body).digest('base64');
 
+  // S3 Object Lock accepts SHA-256 flexible checksums without requiring legacy Content-MD5.
   const input: PutObjectCommandInput = {
     Bucket: bucket,
     Key: key,
     Body: body,
     ContentType: contentType,
-    ContentMD5: contentMd5,
+    ChecksumAlgorithm: ChecksumAlgorithm.SHA256,
     ChecksumSHA256: checksumSha256Base64,
     ...(objectLockMode && retainUntilDate
       ? {
@@ -220,7 +224,6 @@ export const buildArchivePutObjectInput = ({
   return {
     input,
     sha256Hex,
-    contentMd5,
   };
 };
 
@@ -242,7 +245,7 @@ export type ArchiveSealedEnvelopeArtifactsInput = {
 
 /**
  * Replicates sealed PDF artifacts, optional completion certificate PDF, and detached
- * verification JSON to the configured secondary archival bucket with SHA-256 + Content-MD5
+ * verification JSON to the configured secondary archival bucket with SHA-256 checksum
  * integrity headers and optional S3 Object Lock (WORM) retention headers.
  */
 export const archiveSealedEnvelopeArtifacts = async ({
@@ -329,7 +332,7 @@ export const archiveSealedEnvelopeArtifacts = async ({
         artifactName: artifact.name,
       });
 
-      const { input, sha256Hex, contentMd5 } = buildArchivePutObjectInput({
+      const { input, sha256Hex } = buildArchivePutObjectInput({
         bucket: config.bucket,
         key,
         body: artifact.body,
@@ -345,7 +348,6 @@ export const archiveSealedEnvelopeArtifacts = async ({
         name: artifact.name,
         key,
         sha256: sha256Hex,
-        contentMd5,
         byteLength: artifact.body.byteLength,
         versionId: putResult?.VersionId ?? null,
       });

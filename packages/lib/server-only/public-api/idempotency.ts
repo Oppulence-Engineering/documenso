@@ -1,4 +1,8 @@
-import { createHash } from 'node:crypto';
+import { createHash, scryptSync } from 'node:crypto';
+
+const IDEMPOTENCY_SCOPE_SCRYPT_SALT = 'documenso:idem-scope-v1';
+const MAX_SCOPE_KEY_CACHE = 512;
+const scopeKeyCache = new Map<string, string>();
 
 export const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -67,9 +71,27 @@ export const computeIdempotencyScopeKey = ({
   teamIdHeader?: string | null;
   organisationIdHeader?: string | null;
 }): string => {
-  return createHash('sha256')
-    .update(`idem-scope-v1:${authorizationHeader ?? ''}|${teamIdHeader ?? ''}|${organisationIdHeader ?? ''}`, 'utf8')
-    .digest('hex');
+  const material = `${authorizationHeader ?? ''}|${teamIdHeader ?? ''}|${organisationIdHeader ?? ''}`;
+  const cached = scopeKeyCache.get(material);
+
+  if (cached) {
+    return cached;
+  }
+
+  // Deterministic KDF keeps idempotency scope keys identical across instances without fast hashing credentials.
+  const derived = scryptSync(material, IDEMPOTENCY_SCOPE_SCRYPT_SALT, 32).toString('hex');
+
+  if (scopeKeyCache.size >= MAX_SCOPE_KEY_CACHE) {
+    const oldestKey = scopeKeyCache.keys().next().value;
+
+    if (oldestKey !== undefined) {
+      scopeKeyCache.delete(oldestKey);
+    }
+  }
+
+  scopeKeyCache.set(material, derived);
+
+  return derived;
 };
 
 export const computeRequestBodyHash = (bodyBytes: Uint8Array): string => {
