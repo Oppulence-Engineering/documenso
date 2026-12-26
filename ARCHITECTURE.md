@@ -1,356 +1,141 @@
-# Documenso Architecture
+# Oppulence Sign Architecture
 
-This document provides a high-level overview of the Documenso codebase to help humans and agents understand how the application is structured.
+This document describes the architecture of **Oppulence Sign** (`Oppulence-Engineering/documenso`), a pure **AGPL-3.0** self-hosted document signing platform.
 
 ## Overview
 
-Documenso is an open-source document signing platform built as a **monorepo** using npm workspaces and Turborepo. The application enables users to create, send, and sign documents electronically.
+Oppulence Sign is built as a TypeScript **monorepo** using npm workspaces and Turborepo. It provides multi-tenant document preparation, cryptographic PAdES-B-LTA signing, Standard Webhooks V2 delivery, public zero-upload SHA-256 verification, and instance/organisation-scoped REST & tRPC APIs.
 
 ```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                              Remix App (Hono Server)                        │
-│                                 apps/remix                                  │
-├─────────────┬─────────────┬─────────────┬─────────────┬─────────────────────┤
-│  /api/v1/*  │  /api/v2/*  │ /api/trpc/* │ /api/jobs/* │   React Router UI   │
-│  (ts-rest)  │   (tRPC)    │   (tRPC)    │  (Jobs API) │                     │
-├─────────────┴─────────────┴─────────────┴─────────────┴─────────────────────┤
-│                                                                             │
-│  ┌─────────┐  ┌─────────┐  ┌─────────┐  ┌─────────┐  ┌─────────────────┐    │
-│  │  @api   │  │  @trpc  │  │  @lib   │  │  @email │  │    @signing     │    │
-│  │ (REST)  │  │  (RPC)  │  │  (CORE) │  │         │  │                 │    │
-│  └─────────┘  └─────────┘  └────┬────┘  └─────────┘  └─────────────────┘    │
-│                                 │                                           │
-│              ┌──────────────────┼──────────────────┐                        │
-│              │                  │                  │                        │
-│         ┌────▼────┐       ┌─────▼─────┐      ┌─────▼─────┐                  │
-│         │ Storage │       │   Jobs    │      │    PDF    │                  │
-│         │Provider │       │  Provider │      │  Signing  │                  │
-│         └────┬────┘       └─────┬─────┘      └─────┬─────┘                  │
-│              │                  │                  │                        │
-└──────────────┼──────────────────┼──────────────────┼────────────────────────┘
-               │                  │                  │
-        ┌──────┴──────┐    ┌──────┴──────┐    ┌──────┴──────┐
-        │  Database   │    │   Inngest/  │    │ Google KMS/ │
-        │     S3      │    │    Local    │    │    Local    │
-        └─────────────┘    └─────────────┘    └─────────────┘
+┌──────────────────────────────────────────────────────────────────────────────────────┐
+│                        React Router v7 + Hono Server (apps/remix)                    │
+├──────────────┬──────────────┬──────────────┬──────────────┬──────────────┬───────────┤
+│  /api/v1/*   │  /api/v2/*   │ /api/trpc/*  │ /api/files/* │ /api/webhooks│  React 19 │
+│  (ts-rest)   │ (tRPC+OpenAPI│   (tRPC)     │ (OTP-gated)  │ (AWS SNS)    │  UI/SSR   │
+│              │ + /verify)   │              │              │              │           │
+├──────────────┴──────────────┴──────────────┴──────────────┴──────────────┴───────────┤
+│  ┌─────────┐  ┌─────────┐  ┌─────────┐  ┌─────────┐  ┌──────────┐  ┌─────────────┐  │
+│  │  @api   │  │  @trpc  │  │  @lib   │  │  @email │  │ @signing │  │   @prisma   │  │
+│  │ (REST)  │  │  (RPC)  │  │ (CORE)  │  │ (SESv2) │  │ (PAdES)  │  │ (PG+Kysely) │  │
+│  └─────────┘  └─────────┘  └────┬────┘  └─────────┘  └──────────┘  └─────────────┘  │
+│                                 │                                                    │
+│        ┌────────────────────────┼────────────────────────┬───────────────────────┐   │
+│        ▼                        ▼                        ▼                       ▼   │
+│ ┌─────────────┐          ┌─────────────┐          ┌─────────────┐        ┌─────────┐ │
+│ │   Storage   │          │    Jobs     │          │ PDF Signing │        │ Convert │ │
+│ │ DB / S3 /   │          │   BullMQ    │          │ Local P12 / │        │Gotenberg│ │
+│ │ R2 / WORM   │          │  (Valkey) / │          │  GCP Cloud  │        │  8 +    │ │
+│ │  Archival   │          │Local/Inngest│          │ HSM + TSA   │        │  Typst  │ │
+│ └─────────────┘          └─────────────┘          └─────────────┘        └─────────┘ │
+└──────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ## Monorepo Structure
 
 ### Applications (`apps/`)
 
-| Package                    | Description                                              | Port |
-| -------------------------- | -------------------------------------------------------- | ---- |
-| `@documenso/remix`         | Main application - React Router (Remix) with Hono server | 3000 |
-| `@documenso/openpage-api`  | Public analytics API                                     | 3003 |
-| `@documenso/docs`          | Documentation site                                       | 3004 |
+| Package                   | Description                                                      | Port |
+| ------------------------- | ---------------------------------------------------------------- | ---- |
+| `@documenso/remix`        | Main web application — React 19 + React Router v7 on Hono server | 3000 |
+| `@documenso/openpage-api` | Public analytics API                                             | 3003 |
+| `@documenso/docs`         | Documentation site (pure AGPL-3.0 content)                       | 3004 |
 
 ### Core Packages (`packages/`)
 
-| Package              | Description                                               |
-| -------------------- | --------------------------------------------------------- |
-| `@documenso/lib`     | Core business logic (server-only, client-only, universal) |
-| `@documenso/trpc`    | tRPC API layer with OpenAPI support (API V2)              |
-| `@documenso/api`     | REST API layer using ts-rest (API V1)                     |
-| `@documenso/prisma`  | Database layer (Prisma ORM + Kysely)                      |
-| `@documenso/ui`      | UI component library (Shadcn + Radix + Tailwind)          |
-| `@documenso/email`   | Email templates and mailer (React Email)                  |
-| `@documenso/auth`    | Authentication (OAuth via Arctic, WebAuthn/Passkeys)      |
-| `@documenso/signing` | PDF signing (Local P12, Google Cloud KMS)                 |
-| `@documenso/assets`  | Static assets                                             |
+| Package              | Description                                                        |
+| -------------------- | ------------------------------------------------------------------ |
+| `@documenso/lib`     | Core business logic (server-only, client-only, universal, jobs)    |
+| `@documenso/trpc`    | tRPC API layer with OpenAPI v2 generation (`/api/v2/openapi.json`) |
+| `@documenso/api`     | Legacy REST API v1 layer using `ts-rest`                           |
+| `@documenso/prisma`  | PostgreSQL schema, Prisma ORM, and Kysely types                    |
+| `@documenso/ui`      | UI component library (Shadcn UI + Radix + Tailwind CSS)            |
+| `@documenso/email`   | React Email templates + transports (`sesv2`, `smtp-*`, `resend`)   |
+| `@documenso/auth`    | Authentication (OAuth via Arctic, WebAuthn/Passkeys, sessions)     |
+| `@documenso/signing` | PAdES-B-LTA signing (Local P12, Google Cloud HSM, RFC 3161 TSA)    |
+| `@documenso/assets`  | Static assets                                                      |
 
 ### Supporting Packages
 
-| Package                      | Description               |
-| ---------------------------- | ------------------------- |
-| `@documenso/app-tests`       | E2E tests (Playwright)    |
-| `@documenso/tailwind-config` | Shared Tailwind config    |
-| `@documenso/tsconfig`        | Shared TypeScript configs |
+| Package                      | Description                                               |
+| ---------------------------- | --------------------------------------------------------- |
+| `@documenso/app-tests`       | Playwright E2E suite (API, UI, mobile, WCAG 2.1 AA axe)   |
+| `@documenso/tailwind-config` | Shared Tailwind CSS configuration                         |
+| `@documenso/tsconfig`        | Shared TypeScript configs and `process-env.d.ts` bindings |
 
 ## Tech Stack
 
-| Category | Technology                        |
-| -------- | --------------------------------- |
-| Frontend | React 18, React Router v7 (Remix) |
-| Server   | Hono                              |
-| Database | PostgreSQL 15, Prisma, Kysely     |
-| API      | tRPC, ts-rest, OpenAPI            |
-| Styling  | Tailwind CSS, Radix UI, Shadcn UI |
-| Auth     | Arctic (OAuth), WebAuthn/Passkeys |
-| Email    | React Email, Nodemailer           |
-| Jobs     | Inngest / Local                   |
-| Storage  | S3-compatible / Database          |
-| PDF      | @libpdf/core, pdfjs-dist          |
-| i18n     | Lingui                            |
-| Build    | Turborepo, Vite                   |
-| Testing  | Playwright                        |
+| Category       | Technology                                                          |
+| -------------- | ------------------------------------------------------------------- |
+| Frontend       | React 19, React Router v7, Tailwind CSS, Radix UI, Shadcn UI        |
+| Server         | Hono (CSP nonces, CSRF, body limits, Idempotency-Key, AGPL §13 Link)|
+| Database       | PostgreSQL 15+, Prisma ORM, Kysely                                  |
+| Queue / Cache  | BullMQ + Valkey / Redis (or Local / Inngest)                        |
+| Storage        | S3 / Cloudflare R2 + optional dual-tier S3 Object Lock (WORM)       |
+| PDF Signing    | `@libpdf/core`, PAdES-B-LTA (`ETSI.CAdES.detached`), GCP Cloud HSM  |
+| PDF Conversion | Gotenberg 8 (LibreOffice/Chromium, SSRF-hardened) + optional Typst  |
+| Email          | React Email, Nodemailer, native AWS SESv2 + SNS bounce forwarding   |
+| Webhooks       | Standard Webhooks V2 (`whsec_`, HMAC-SHA256, 24h retry + DLQ)       |
+| Verification   | Public zero-upload browser SHA-256 `/verify` + `GET /api/v2/verify` |
+| i18n           | Lingui (11 locales including `pt` → `pt-BR` alias)                  |
+| Testing        | Vitest, Playwright, `@axe-core/playwright`, Poppler `pdfsig`        |
 
-## API Architecture
+## API & Multi-Tenancy Architecture
 
-### API V1 (Deprecated)
+### API V2 (`/api/v2/*`)
 
-- **Location**: `packages/api/v1/`
-- **Framework**: ts-rest (contract-based REST)
-- **Mount**: `/api/v1/*`
-- **Auth**: API Token (Bearer header)
-- **Status**: Deprecated but maintained
-
-**Routes** (RESTful pattern):
-
-- `GET/POST/DELETE /api/v1/documents/*`
-- `GET/POST/DELETE /api/v1/templates/*`
-- Recipients and fields nested under documents
-
-### API V2 (Current)
-
-- **Location**: `packages/trpc/server/`
-- **Framework**: tRPC with trpc-to-openapi
-- **Mount**: `/api/v2/*`, `/api/v2-beta/*`
-- **Auth**: API Token or Session Cookie
-- **Status**: Active
-
-**Routes** (action-based pattern):
-
-- `GET/POST /api/v2/document/*` - Document operations
-- `GET/POST /api/v2/template/*` - Template operations
-- `GET/POST /api/v2/envelope/*` - Envelope operations (multi-document)
-- `GET/POST /api/v2/folder/*` - Folder management
-
-**Route Organization**:
-
-```
-packages/trpc/server/
-├── document-router/
-│   ├── get-document.ts
-│   ├── get-document.types.ts
-│   └── ...
-├── template-router/
-├── envelope-router/
-├── recipient-router/
-├── field-router/
-└── ...
-```
-
-### Internal tRPC API
-
-- **Mount**: `/api/trpc/*`
-- **Usage**: Frontend-to-backend communication
-- **Auth**: Session-based
-
-## Background Jobs
-
-Jobs handle async operations like email sending, document sealing, and webhooks.
-
-### Architecture
-
-```
-┌─────────────────┐     ┌───────────────────────────────────────┐
-│ triggerJob()    │────▶│         Job Provider                  │
-│                 │     │  ┌─────────────┬─────────────────┐    │
-│ - name          │     │  │   Inngest   │      Local      │    │
-│ - payload       │     │  │   (Cloud)   │   (Database)    │    │
-└─────────────────┘     │  └─────────────┴─────────────────┘    │
-                        │                │                      │
-                        │                ▼                      │
-                        │    ┌─────────────────────┐            │
-                        │    │  Job Handler        │            │
-                        │    │  (async processing) │            │
-                        │    └─────────────────────┘            │
-                        └───────────────────────────────────────┘
-```
-
-### Location
-
-- `packages/lib/jobs/client/` - Provider implementations
-- `packages/lib/jobs/definitions/` - Job definitions
-
-### Job Types
-
-**Email Jobs**:
-
-- `send.signing.requested.email` - Signing invitation
-- `send-confirmation-email` - Email verification
-- `send-recipient-signed-email` - Notify on signature
-- `send-rejection-emails` - Rejection notifications
-- `send-document-cancelled-emails` - Cancellation notices
-
-**Internal Jobs**:
-
-- `internal.seal-document` - Finalize signed documents
-- `internal.bulk-send-template` - Bulk document sending
-- `internal.execute-webhook` - External webhook calls
+- **Framework**: tRPC + `trpc-to-openapi`, plus dedicated Hono routes for streaming downloads (`/api/v2/.../download`) and unauthenticated public seal verification (`GET /api/v2/verify/:sha256`).
+- **Tenant Scopes**: `TEAM`, `ORGANISATION` (`x-team-id`), and `INSTANCE` (`x-team-id` / `x-organisation-id`).
+- **Idempotency**: Mutating envelope creation, distribution, template use, and batch field creation endpoints honor the `Idempotency-Key` header with payload hash verification and 24-hour TTL deduplication.
+- **Coordinates**: `POST /api/v2/envelope/field/create-many` accepts `coordinateSpace: 'percent' | 'normalized_0_1'`.
+- **OpenAPI Spec**: Live at `GET /api/v2/openapi.json` and validated in CI via `npx tsx scripts/verify-openapi-v2.mjs`.
 
 ## Swappable Providers
 
-The codebase uses a **strategy pattern** with `ts-pattern` for provider selection via environment variables.
+### Storage (`NEXT_PUBLIC_UPLOAD_TRANSPORT`)
 
-### Storage Provider
+| Provider | Description                                                | Env Value  |
+| -------- | ---------------------------------------------------------- | ---------- |
+| Database | Base64 rows in PostgreSQL (development only)               | `database` |
+| S3 / R2  | S3-compatible object storage with `org_<id>/team_<id>/`    | `s3`       |
 
-Handles file uploads and downloads.
+Optional **Dual-Tier WORM Archival** (`NEXT_PRIVATE_ARCHIVE_S3_BUCKET`): after PAdES-B-LTA sealing completes, `internal.archive-sealed-envelope` replicates `{ sealedPdf, completionCert, detachedProofJson }` to a secondary bucket with `ChecksumSHA256`, `ContentMD5`, and S3 Object Lock (`GOVERNANCE` / `COMPLIANCE`) retention headers.
 
-| Provider | Description                          | Env Value  |
-| -------- | ------------------------------------ | ---------- |
-| Database | Store files as Base64 in DB          | `database` |
-| S3       | S3-compatible storage (+ CloudFront) | `s3`       |
+### PDF Signing (`NEXT_PRIVATE_SIGNING_TRANSPORT`)
 
-**Config**: `NEXT_PUBLIC_UPLOAD_TRANSPORT`
+| Provider         | Description                                     | Env Value    |
+| ---------------- | ----------------------------------------------- | ------------ |
+| Local            | PKCS#12 (`.p12`) certificate file / env         | `local`      |
+| Google Cloud HSM | GCP Cloud KMS asymmetric HSM key + BYO AATL CA  | `gcloud-hsm` |
 
-**Location**: `packages/lib/universal/upload/`
+See [`SIGNING.md`](SIGNING.md) for the complete GCP Cloud HSM + AATL setup, RFC 3161 TSA failover, certificate rotation, and `pdfsig` verification runbook.
 
-### PDF Signing Provider
+### Email (`NEXT_PRIVATE_SMTP_TRANSPORT`)
 
-Cryptographically signs PDF documents.
+| Provider     | Description                                                | Env Value      |
+| ------------ | ---------------------------------------------------------- | -------------- |
+| AWS SESv2    | Native SESv2 (`SendEmailCommand`, DKIM Config Sets, NONE)  | `sesv2`        |
+| SMTP Auth    | Standard SMTP with username/password                       | `smtp-auth`    |
+| SMTP API     | SMTP with API key                                          | `smtp-api`     |
+| Resend       | Resend HTTP API                                            | `resend`       |
+| MailChannels | MailChannels HTTP API                                      | `mailchannels` |
 
-| Provider         | Description          | Env Value    |
-| ---------------- | -------------------- | ------------ |
-| Local            | P12 certificate file | `local`      |
-| Google Cloud HSM | Google Cloud KMS     | `gcloud-hsm` |
+AWS SNS bounce/complaint notifications can be posted to `POST /api/webhooks/ses-sns`, which verifies the AWS SNS X.509 signature and emits signed `envelope.email_bounced` Standard Webhooks V2 events.
 
-**Config**: `NEXT_PRIVATE_SIGNING_TRANSPORT`
+### Background Jobs (`NEXT_PRIVATE_JOBS_PROVIDER`)
 
-**Location**: `packages/signing/`
+| Provider | Description                                       | Env Value         |
+| -------- | ------------------------------------------------- | ----------------- |
+| Local    | In-process / database-backed (development)        | `local` (default) |
+| BullMQ   | Valkey / Redis durable queue + DLQ (production)   | `bullmq`          |
+| Inngest  | External workflow runner                          | `inngest`         |
 
-### Email Provider
+### PDF Conversion (`NEXT_PRIVATE_DOCUMENT_CONVERSION_URL`)
 
-Sends transactional emails.
+- **Gotenberg 8** (LibreOffice / Chromium) with client-side SSRF URL blocking (cloud metadata `169.254.169.254`, RFC 1918 private networks, loopback, `file://`), payload byte caps, post-render page caps, optional PDF/A-2b output, structured `422`/`504` errors, and non-fatal health reporting in `GET /api/health`.
+- **Optional Typst Adapter** (`NEXT_PRIVATE_TYPST_ENABLED=true`): sandboxed `--root` deterministic template compilation.
 
-| Provider     | Description                    | Env Value      |
-| ------------ | ------------------------------ | -------------- |
-| SMTP Auth    | Standard SMTP with credentials | `smtp-auth`    |
-| SMTP API     | SMTP with API key              | `smtp-api`     |
-| Resend       | Resend API                     | `resend`       |
-| MailChannels | MailChannels API               | `mailchannels` |
+## AGPL-3.0 Compliance & Security Boundaries
 
-**Config**: `NEXT_PRIVATE_SMTP_TRANSPORT`
-
-**Location**: `packages/email/mailer.ts`
-
-### Background Jobs Provider
-
-Processes async jobs.
-
-| Provider | Description           | Env Value         |
-| -------- | --------------------- | ----------------- |
-| Local    | Database-backed queue | `local` (default) |
-| BullMQ   | Redis-backed queue    | `bullmq`          |
-| Inngest  | Managed cloud service | `inngest`         |
-
-**Config**: `NEXT_PRIVATE_JOBS_PROVIDER`
-
-**Location**: `packages/lib/jobs/client/`
-
-## Request Flow
-
-### Web Application Request
-
-```
-Browser
-   │
-   ▼
-Hono Server (apps/remix/server/)
-   │
-   ├──▶ /api/v1/* ──▶ ts-rest handlers (packages/api/)
-   │
-   ├──▶ /api/v2/* ──▶ tRPC OpenAPI handlers (packages/trpc/)
-   │
-   ├──▶ /api/trpc/* ──▶ tRPC handlers (packages/trpc/)
-   │
-   ├──▶ /api/jobs/* ──▶ Job handlers (packages/lib/jobs/)
-   │
-   └──▶ /* ──▶ React Router (apps/remix/app/routes/)
-                    │
-                    ▼
-              React Components (packages/ui/)
-```
-
-### Document Signing Flow
-
-```
-1. Upload Document ──▶ Storage Provider (DB/S3)
-                                  │
-2. Add Recipients ────────────────┤
-                                  │
-3. Add Fields ────────────────────┤
-                                  │
-4. Send Document ─────────────────┤
-       │                          │
-       ▼                          │
-   Email Job ──▶ Email Provider   |
-       │                          |
-5. Recipient Signs ───────────────┤
-       │                          │
-       ▼                          │
-   seal-document Job              │
-       │                          │
-       ▼                          │
-   Signing Provider ◀─────────────┘
-       │
-       ▼
-   Signed PDF ──▶ Storage Provider
-```
-
-## Key Directories
-
-```
-documenso/
-├── apps/
-│   └── remix/
-│       ├── app/
-│       │   └── routes/           # React Router routes
-│       │       ├── _authenticated+/  # Protected routes
-│       │       ├── _unauthenticated+/  # Public routes
-│       │       └── _recipient+/  # Signing routes
-│       └── server/
-│           ├── router.ts         # Hono route mounting
-│           └── main.js           # Entry point
-├── packages/
-│   ├── api/v1/                   # API V1 (ts-rest)
-│   ├── trpc/server/              # API V2 + Internal (tRPC)
-│   ├── lib/
-│   │   ├── server-only/          # Server business logic
-│   │   ├── client-only/          # Client utilities
-│   │   ├── universal/            # Shared code
-│   │   └── jobs/                 # Background jobs
-│   ├── prisma/                   # Database schema & client
-│   ├── signing/                  # PDF signing
-│   ├── email/                    # Email templates
-│   └── ui/                       # Component library
-└── docker/                       # Docker configs
-```
-
-## Development
-
-```bash
-# Full setup (install, docker, migrate, seed, dev)
-npm run d
-
-# Start development server
-npm run dev
-
-# Database GUI
-npm run prisma:studio
-
-# Type checking (faster than build)
-npx tsc --noEmit
-
-# E2E tests
-npm run test:e2e
-```
-
-### Docker Services (Development)
-
-| Service         | Port       |
-| --------------- | ---------- |
-| PostgreSQL      | 54320      |
-| Inbucket (Mail) | 9000       |
-
-## Environment Variables Summary
-
-| Variable                         | Purpose          | Options                                           |
-| -------------------------------- | ---------------- | ------------------------------------------------- |
-| `NEXT_PUBLIC_UPLOAD_TRANSPORT`   | Storage provider | `database`, `s3`                                  |
-| `NEXT_PRIVATE_SIGNING_TRANSPORT` | Signing provider | `local`, `gcloud-hsm`                             |
-| `NEXT_PRIVATE_SMTP_TRANSPORT`    | Email provider   | `smtp-auth`, `smtp-api`, `resend`, `mailchannels` |
-| `NEXT_PRIVATE_JOBS_PROVIDER`     | Jobs provider    | `local`, `inngest`                                |
-
-See `.env.example` for the complete list of configuration options.
+- Pure **AGPL-3.0** codebase enforced in CI by `scripts/check-agpl-boundary.mjs` (zero proprietary modules or commercial license checks).
+- Every HTTP API response emits RFC 8288 `Link: <source-url>; rel="source"` and UI pages render the AGPL §13 source disclosure link.
+- Recipient pre-view OTP confidentiality gate (`TWO_FACTOR_AUTH` / `EXTERNAL_TWO_FACTOR_AUTH` / `otp.dispatch` SMS webhook) guards all `/api/files/token/:token/*` byte streams before viewing.

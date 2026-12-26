@@ -228,20 +228,9 @@ Documenso requires a certificate to digitally sign documents.
 | `NEXT_PRIVATE_SIGNING_GCLOUD_HSM_CERT_CHAIN_CONTENTS`          | Base64-encoded certificate chain                     |
 | `NEXT_PRIVATE_SIGNING_GCLOUD_HSM_SECRET_MANAGER_CERT_PATH`     | Google Secret Manager path for certificate retrieval |
 
-### Cloud Signature Consortium (CSC)
+### Signing Architecture Note
 
-Routes signing through a third-party Trust Service Provider for Advanced and Qualified Electronic Signatures (AES/QES). Instance-wide; set `NEXT_PRIVATE_SIGNING_TRANSPORT=csc` to enable. See [CSC (AES / QES)](/docs/self-hosting/configuration/signing-certificate/csc-qes) for the full setup walkthrough.
-
-CSC mode requires an active [Enterprise Edition](/docs/policies/enterprise-edition) license. Without a valid license, the instance will refuse to start in `csc` mode.
-
-| Variable                                       | Description                                                                                                                | Default |
-| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ------- |
-| `NEXT_PRIVATE_SIGNING_CSC_PROVIDER_BASE_URL`   | Base URL of the CSC provider's API                                                                                         |         |
-| `NEXT_PRIVATE_SIGNING_CSC_OAUTH_CLIENT_ID`     | OAuth client ID registered with the CSC provider                                                                           |         |
-| `NEXT_PRIVATE_SIGNING_CSC_OAUTH_CLIENT_SECRET` | OAuth client secret registered with the CSC provider                                                                       |         |
-| `NEXT_PRIVATE_SIGNING_CSC_SIGNATURE_LEVEL`     | Default legal tier for new envelopes when the caller doesn't specify one. `AES` or `QES`. Explicit requests pass through.  | `AES`   |
-
-The OAuth callback URL registered with the CSC provider is fixed at `${NEXT_PUBLIC_WEBAPP_URL}/api/csc/oauth/callback` — register this exact URL with the TSP.
+Commercial CSC QES adapters are excluded from this pure AGPL-3.0 fork. For production deployments, configure Google Cloud HSM (`NEXT_PRIVATE_SIGNING_TRANSPORT=gcloud-hsm`) with your AATL certificate chain and RFC 3161 TSA failover URLs (`NEXT_PRIVATE_SIGNING_TIMESTAMP_AUTHORITY`). See `SIGNING.md` for the full setup and rotation runbook.
 
 #### Derived Public Variables
 
@@ -428,8 +417,6 @@ For setup guides and provider recommendations, see [Background Jobs](/docs/self-
 | ----------------------------- | -------------------------------------------- | ------- |
 | `DOCUMENSO_DISABLE_TELEMETRY` | Set to `true` to disable anonymous telemetry | `false` |
 
-Telemetry also auto-disables when `NEXT_PRIVATE_DOCUMENSO_LICENSE_KEY` is configured.
-
 Telemetry collects only: app version, installation ID, and node ID. No personal data is collected.
 
 ---
@@ -444,15 +431,9 @@ Telemetry collects only: app version, installation ID, and node ID. No personal 
 
 ---
 
-## Enterprise Features
+## Self-Hosted AGPL-3.0 Note
 
-These variables require an active [Enterprise Edition](/docs/policies/enterprise-edition) license. Obtain a license key from [license.documenso.com](https://license.documenso.com) and set it below to unlock enterprise features such as SSO, embed editor, and 21 CFR Part 11 compliance. See [Apply Your License Key](/docs/self-hosting/configuration/license) for step-by-step setup.
-
-| Variable                             | Description                                      |
-| ------------------------------------ | ------------------------------------------------ |
-| `NEXT_PRIVATE_DOCUMENSO_LICENSE_KEY` | License key for enterprise features — see [Apply Your License Key](/docs/self-hosting/configuration/license) for how to apply it |
-| `NEXT_PRIVATE_STRIPE_API_KEY`        | Stripe API key for billing                       |
-| `NEXT_PRIVATE_STRIPE_WEBHOOK_SECRET` | Stripe webhook secret                            |
+This repository is pure AGPL-3.0 and does not use commercial license keys or Stripe billing environment variables. See `.env.example` for the complete list of supported runtime variables (including `NEXT_PRIVATE_AWS_SES_*`, `NEXT_PRIVATE_ARCHIVE_S3_*`, `NEXT_PRIVATE_DOCUMENT_CONVERSION_*`, `NEXT_PRIVATE_TYPST_ENABLED`, and `NEXT_PRIVATE_AI_*`).
 | `NEXT_PRIVATE_SES_ACCESS_KEY_ID`     | AWS SES access key for email domain verification |
 | `NEXT_PRIVATE_SES_SECRET_ACCESS_KEY` | AWS SES secret key                               |
 | `NEXT_PRIVATE_SES_REGION`            | AWS SES region                                   |
