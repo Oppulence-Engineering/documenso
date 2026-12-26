@@ -1,10 +1,13 @@
 import { getBasePath, NEXT_PUBLIC_WEBAPP_URL } from '@documenso/lib/constants/app';
+import { verifyEmbeddingPresignToken } from '@documenso/lib/server-only/embedding-presign/verify-embedding-presign-token';
 import { buildEmbedFrameAncestorsDirective, normalizeEmbedOrigins } from '@documenso/lib/utils/embed-origins';
 import { prisma } from '@documenso/prisma';
 
 const EMBED_SIGN_PATH_REGEX = /^\/(?:embed\/)?sign\/([^/?#]+)/;
 const EMBED_DIRECT_PATH_REGEX = /^\/(?:embed\/direct|d)\/([^/?#]+)/;
 const EMBED_MULTISIGN_PATH_REGEX = /^\/embed\/v1\/multisign(?:\/|$)/;
+const EMBED_AUTHORING_PATH_REGEX = /^\/embed\/v[12]\/authoring(?:\/|$)/;
+const EMBED_AUTHORING_ERROR_PATH_REGEX = /^\/embed\/v[12]\/authoring\/error(?:\/|$)/;
 const FRAME_ANCESTORS_NONE = "frame-ancestors 'none'";
 
 const EMBED_ORIGINS_SELECT = {
@@ -124,8 +127,9 @@ export const resolveEmbedSigningFrameAncestors = async (rawPath: string, request
   const signMatch = EMBED_SIGN_PATH_REGEX.exec(path);
   const directMatch = !signMatch ? EMBED_DIRECT_PATH_REGEX.exec(path) : null;
   const isMultisign = !signMatch && !directMatch && EMBED_MULTISIGN_PATH_REGEX.test(path);
+  const isAuthoring = !signMatch && !directMatch && !isMultisign && EMBED_AUTHORING_PATH_REGEX.test(path);
 
-  if (!signMatch && !directMatch && !isMultisign) {
+  if (!signMatch && !directMatch && !isMultisign && !isAuthoring) {
     return null;
   }
 
@@ -184,6 +188,41 @@ export const resolveEmbedSigningFrameAncestors = async (rawPath: string, request
       }
 
       allowedOrigins = intersected.origins;
+    }
+  } else if (isAuthoring) {
+    if (EMBED_AUTHORING_ERROR_PATH_REGEX.test(path)) {
+      allowedOrigins = [];
+    } else {
+      const parsedUrl = new URL(request.url);
+      const token = parsedUrl.searchParams.get('token');
+
+      if (token) {
+        const verified = await verifyEmbeddingPresignToken({ token }).catch(() => null);
+        if (!verified) {
+          return FRAME_ANCESTORS_NONE;
+        }
+
+        allowedOrigins = await getEmbedAllowedOriginsForTeamId(verified.teamId);
+      } else if (path.startsWith('/embed/v1/authoring/completed/create')) {
+        const documentId = parsedUrl.searchParams.get('documentId');
+        const templateId = parsedUrl.searchParams.get('templateId');
+        const secondaryId = templateId ? `template_${templateId}` : documentId ? `document_${documentId}` : null;
+
+        if (secondaryId) {
+          const envelope = await prisma.envelope.findFirst({
+            where: {
+              secondaryId,
+            },
+            select: {
+              teamId: true,
+            },
+          });
+
+          allowedOrigins = envelope ? await getEmbedAllowedOriginsForTeamId(envelope.teamId) : [];
+        }
+      } else {
+        return FRAME_ANCESTORS_NONE;
+      }
     }
   }
 

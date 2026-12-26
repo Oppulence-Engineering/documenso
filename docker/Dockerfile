@@ -100,6 +100,9 @@ ENV DOCKER_OUTPUT=1
 ARG APP_COMMIT_SHA="main"
 ENV APP_COMMIT_SHA="$APP_COMMIT_SHA"
 
+# Install poppler-utils so staged HSM dry-run verification (`pdfsig`) works inside production containers.
+RUN apk add --no-cache poppler-utils
+
 # Don't run production as root
 RUN addgroup --system --gid 1001 nodejs
 RUN adduser --system --uid 1001 nodejs

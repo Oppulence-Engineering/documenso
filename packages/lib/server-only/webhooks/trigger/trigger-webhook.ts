@@ -20,7 +20,7 @@ export const triggerWebhook = async ({ event, data, teamId }: TriggerWebhookOpti
       return;
     }
 
-    await Promise.allSettled(
+    const results = await Promise.allSettled(
       registeredWebhooks.map(async (webhook) => {
         const eventId = `msg_${randomUUID().replace(/-/g, '')}`;
 
@@ -36,6 +36,19 @@ export const triggerWebhook = async ({ event, data, teamId }: TriggerWebhookOpti
         });
       }),
     );
+
+    for (let index = 0; index < results.length; index += 1) {
+      const settled = results[index];
+      if (settled.status === 'rejected') {
+        logger.error({
+          msg: 'Failed to enqueue webhook delivery job',
+          event,
+          teamId,
+          webhookId: registeredWebhooks[index]?.id,
+          err: settled.reason,
+        });
+      }
+    }
   } catch (err) {
     console.error(err);
     throw new Error(`Failed to trigger webhook`);

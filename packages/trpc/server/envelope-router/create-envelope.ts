@@ -219,6 +219,9 @@ export const createEnvelopeRouteCaller = async ({
   const contentImageDataContents = await createEnvelopeContentImages({
     contents,
     images: contentImages,
+    tenant: {
+      teamId,
+    },
   });
 
   const contentsToCreate = contentsWithDocumentData.map((content) => ({

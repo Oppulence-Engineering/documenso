@@ -10,7 +10,9 @@ import { getFieldsForToken } from '@documenso/lib/server-only/field/get-fields-f
 import { getRecipientByToken } from '@documenso/lib/server-only/recipient/get-recipient-by-token';
 import { getRecipientSignatures } from '@documenso/lib/server-only/recipient/get-recipient-signatures';
 import { getUserByEmail } from '@documenso/lib/server-only/user/get-user-by-email';
+import { DocumentAccessAuth } from '@documenso/lib/types/document-auth';
 import { isDocumentCompleted } from '@documenso/lib/utils/document';
+import { extractDocumentAuthMethods } from '@documenso/lib/utils/document-auth';
 import { trpc } from '@documenso/trpc/react';
 import { DocumentShareButton } from '@documenso/ui/components/document/document-share-button';
 import { SigningCard3D } from '@documenso/ui/components/signing-card';
@@ -27,6 +29,7 @@ import { match } from 'ts-pattern';
 import { EnvelopeDownloadDialog } from '~/components/dialogs/envelope-download-dialog';
 import { ClaimAccount } from '~/components/general/claim-account';
 import { DocumentSigningAuthPageView } from '~/components/general/document-signing/document-signing-auth-page';
+import { DocumentSigningOtpGate } from '~/components/general/document-signing/document-signing-otp-gate';
 import { RecipientBranding } from '~/components/general/recipient-branding';
 import { useCspNonce } from '~/utils/nonce';
 
@@ -67,6 +70,11 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     recipientId: recipient.id,
   });
 
+  const { derivedRecipientAccessAuth } = extractDocumentAuthMethods({
+    documentAuth: document.authOptions,
+    recipientAuth: recipient.authOptions,
+  });
+
   const isDocumentAccessValid = await isRecipientAuthorized({
     type: 'ACCESS',
     documentAuthOptions: document.authOptions,
@@ -76,8 +84,22 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   });
 
   if (!isDocumentAccessValid) {
+    const requiresAccount = derivedRecipientAccessAuth.includes(DocumentAccessAuth.ACCOUNT);
+    const isAccountValid =
+      !requiresAccount || (Boolean(user) && user?.email.toLowerCase() === recipient.email.toLowerCase());
+    const requiresAccess2FA =
+      isAccountValid &&
+      !hasVerifiedAccess2FASession &&
+      derivedRecipientAccessAuth.some(
+        (method) =>
+          method === DocumentAccessAuth.TWO_FACTOR_AUTH || method === DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH,
+      );
+
     return {
       isDocumentAccessValid: false,
+      requiresAccess2FA,
+      requiredAccessAuth: derivedRecipientAccessAuth,
+      token,
       recipientEmail: recipient.email,
       branding,
     } as const;
@@ -151,7 +173,15 @@ export default function CompletedSigningPage({ loaderData }: Route.ComponentProp
     return (
       <>
         <RecipientBranding branding={branding} cspNonce={cspNonce} />
-        <DocumentSigningAuthPageView email={recipientEmail} />
+        {loaderData.requiresAccess2FA ? (
+          <DocumentSigningOtpGate
+            token={loaderData.token}
+            email={recipientEmail}
+            requiredAccessAuth={loaderData.requiredAccessAuth}
+          />
+        ) : (
+          <DocumentSigningAuthPageView email={recipientEmail} />
+        )}
       </>
     );
   }

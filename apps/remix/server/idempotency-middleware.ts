@@ -1,4 +1,5 @@
 import { getBasePath } from '@documenso/lib/constants/app';
+import { formatHostCookieName, formatSecureCookieName } from '@documenso/lib/constants/auth';
 import { extractCookieValue } from '@documenso/lib/server-only/document/recipient-access-otp-session';
 import {
   computeIdempotencyScopeKey,
@@ -34,7 +35,10 @@ const extractSessionAuthTokenFromCookie = (cookieHeader: string | undefined): st
   }
 
   const sessionToken =
-    extractCookieValue(cookieHeader, 'sessionId') ?? extractCookieValue(cookieHeader, 'embedSessionId');
+    extractCookieValue(cookieHeader, formatSecureCookieName('sessionId')) ??
+    extractCookieValue(cookieHeader, formatHostCookieName('embedSessionId')) ??
+    extractCookieValue(cookieHeader, 'sessionId') ??
+    extractCookieValue(cookieHeader, 'embedSessionId');
 
   return sessionToken ? `session:${sessionToken}` : null;
 };
@@ -233,12 +237,16 @@ export const idempotencyMiddleware = createMiddleware<HonoEnv>(async (c, next) =
     return c.json({ error: 'Idempotency-Key header exceeds maximum length of 255 characters' }, 400);
   }
 
-  const contentTypeHeader = (c.req.header('content-type') ?? '').toLowerCase();
+  const mediaType = (c.req.header('content-type') ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
   let requestHash: string;
 
-  if (contentTypeHeader.startsWith('multipart/form-data')) {
-    const formData = await c.req.raw.clone().formData();
-    requestHash = await computeMultipartFormDataHash(formData);
+  if (mediaType === 'multipart/form-data') {
+    try {
+      const formData = await c.req.raw.clone().formData();
+      requestHash = await computeMultipartFormDataHash(formData);
+    } catch {
+      return c.json({ error: 'Malformed multipart/form-data request body' }, 400);
+    }
   } else {
     const bodyBuffer = new Uint8Array(await c.req.raw.clone().arrayBuffer());
     requestHash = computeRequestBodyHash(bodyBuffer);

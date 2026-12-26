@@ -28,11 +28,30 @@ type DocumentDataInput = {
   initialData: string;
 };
 
-export const resolveFileUploadUserId = async (c: Context<HonoEnv>): Promise<number | null> => {
+export const resolveFileUploadAuth = async (
+  c: Context<HonoEnv>,
+): Promise<{ userId: number; teamId?: number } | null> => {
   const session = await getOptionalNonEmbedSession(c);
 
   if (session.user?.id) {
-    return session.user.id;
+    const rawTeamId = c.req.header('x-team-id') ?? c.req.query('teamId');
+    const parsedTeamId = rawTeamId && /^\d+$/.test(rawTeamId) ? Number(rawTeamId) : undefined;
+
+    if (parsedTeamId) {
+      const team = await getTeamById({
+        userId: session.user.id,
+        teamId: parsedTeamId,
+      }).catch(() => null);
+
+      return {
+        userId: session.user.id,
+        teamId: team?.id,
+      };
+    }
+
+    return {
+      userId: session.user.id,
+    };
   }
 
   const authorizationHeader = c.req.header('authorization');
@@ -48,7 +67,19 @@ export const resolveFileUploadUserId = async (c: Context<HonoEnv>): Promise<numb
 
   const verifiedToken = await verifyEmbeddingPresignToken({ token: presignToken }).catch(() => undefined);
 
-  return verifiedToken?.userId ?? null;
+  if (!verifiedToken?.userId) {
+    return null;
+  }
+
+  return {
+    userId: verifiedToken.userId,
+    teamId: verifiedToken.teamId,
+  };
+};
+
+export const resolveFileUploadUserId = async (c: Context<HonoEnv>): Promise<number | null> => {
+  const auth = await resolveFileUploadAuth(c);
+  return auth?.userId ?? null;
 };
 
 type EnvelopeForPendingDownload = {

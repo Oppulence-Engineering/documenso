@@ -48,16 +48,19 @@ test.describe('Drill 1 — AGPL Boundary, Rebrand & Section 13 Disclosure Guard'
       await page.goto(targetUrl, { waitUntil: 'networkidle' });
 
       // Simulate tenant CSS trying to hide standard footer tags (use active CSP nonce so Chromium executes the style).
-      await page.evaluate(() => {
-        const existingNonce = document.querySelector('style[nonce], script[nonce]')?.getAttribute('nonce');
+      const injectedSheetActive = await page.evaluate(() => {
+        const nonceEl = document.querySelector<HTMLElement>('style[nonce], script[nonce]');
+        const existingNonce = nonceEl?.nonce || nonceEl?.getAttribute('nonce');
         const styleEl = document.createElement('style');
         if (existingNonce) {
-          styleEl.setAttribute('nonce', existingNonce);
+          styleEl.nonce = existingNonce;
         }
         styleEl.textContent =
           'footer, [role="contentinfo"] { display: none !important; visibility: hidden !important; }';
         document.head.appendChild(styleEl);
+        return styleEl.sheet !== null;
       });
+      expect(injectedSheetActive).toBe(true);
 
       const disclosureState = await page.evaluate(() => {
         const host = document.querySelector('[data-agpl-source-disclosure="true"]');

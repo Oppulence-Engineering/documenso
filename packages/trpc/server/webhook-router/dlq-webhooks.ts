@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { jobs } from '@documenso/lib/jobs/client';
 import { ZWebhookPayloadSchema } from '@documenso/lib/types/webhook-payload';
@@ -178,6 +179,8 @@ const replayWebhookDlqCall = async (where: Prisma.WebhookCallWhereInput) => {
     });
   }
 
+  const eventId = webhookCall.eventId ?? `msg_${randomUUID().replace(/-/g, '')}`;
+
   try {
     await jobs.triggerJob({
       name: 'internal.execute-webhook',
@@ -186,7 +189,7 @@ const replayWebhookDlqCall = async (where: Prisma.WebhookCallWhereInput) => {
         webhookId: webhookCall.webhookId,
         data: parsedPayload.data.payload,
         teamId,
-        eventId: webhookCall.eventId ?? undefined,
+        eventId,
       },
     });
   } catch (error) {
@@ -208,7 +211,7 @@ const replayWebhookDlqCall = async (where: Prisma.WebhookCallWhereInput) => {
     replayed: true,
     webhookCallId: webhookCall.id,
     webhookId: webhookCall.webhookId,
-    eventId: webhookCall.eventId,
+    eventId,
   };
 };
 

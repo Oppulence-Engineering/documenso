@@ -6,9 +6,11 @@ import { getDocumentAndSenderByToken } from '@documenso/lib/server-only/document
 import { verifyRecipientOtpSessionCookie } from '@documenso/lib/server-only/document/recipient-access-otp-session';
 import { getOrganisationClaimByTeamId } from '@documenso/lib/server-only/organisation/get-organisation-claims';
 import { getRecipientByToken } from '@documenso/lib/server-only/recipient/get-recipient-by-token';
+import { DocumentAccessAuth, type TDocumentAccessAuthTypes } from '@documenso/lib/types/document-auth';
 import { ZSignDocumentEmbedDataSchema } from '@documenso/lib/types/embed-document-sign-schema';
 import { isTspEnvelope } from '@documenso/lib/types/signature-level';
 import { fireAndForget } from '@documenso/lib/universal/fire-and-forget';
+import { extractDocumentAuthMethods } from '@documenso/lib/utils/document-auth';
 import { prisma } from '@documenso/prisma';
 import { Alert, AlertDescription } from '@documenso/ui/primitives/alert';
 import { Trans } from '@lingui/react/macro';
@@ -19,6 +21,7 @@ import { useRevalidator } from 'react-router';
 import { getEmbedAllowedOriginsForTeamId, intersectEmbedAllowedOrigins } from '~/../server/embed-csp';
 import { AppFooter } from '~/components/general/app-footer';
 import { DocumentSigningAuthProvider } from '~/components/general/document-signing/document-signing-auth-provider';
+import { DocumentSigningOtpGate } from '~/components/general/document-signing/document-signing-otp-gate';
 import { DocumentSigningProvider } from '~/components/general/document-signing/document-signing-provider';
 import { DocumentSigningRecipientProvider } from '~/components/general/document-signing/document-signing-recipient-provider';
 import { injectCss } from '~/utils/css-vars';
@@ -38,6 +41,12 @@ export async function loader({ request }: Route.LoaderArgs) {
 
   const cookieHeader = request.headers.get('cookie');
 
+  type PendingOtpGate = {
+    token: string;
+    email: string;
+    requiredAccessAuth: TDocumentAccessAuthTypes[];
+  };
+
   const envelopes = await Promise.all(
     tokens.map(async (token) => {
       const recipient = await getRecipientByToken({ token });
@@ -47,31 +56,93 @@ export async function loader({ request }: Route.LoaderArgs) {
         recipientId: recipient.id,
       });
 
+      let gate: PendingOtpGate | null = null;
+
       const document = await getDocumentAndSenderByToken({
         token,
         userId: user?.id,
         hasVerifiedAccess2FASession,
-      }).catch((err) => {
+      }).catch(async (err) => {
         const parsed = AppError.parseError(err);
         if (parsed.code === AppErrorCode.UNAUTHORIZED) {
+          const envelopeMeta = await prisma.envelope.findUnique({
+            where: {
+              id: recipient.envelopeId,
+            },
+            select: {
+              authOptions: true,
+            },
+          });
+
+          const { derivedRecipientAccessAuth } = extractDocumentAuthMethods({
+            documentAuth: envelopeMeta?.authOptions ?? null,
+            recipientAuth: recipient.authOptions,
+          });
+
+          const requires2FA = derivedRecipientAccessAuth.some(
+            (method) =>
+              method === DocumentAccessAuth.TWO_FACTOR_AUTH || method === DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH,
+          );
+
+          if (requires2FA && !hasVerifiedAccess2FASession) {
+            gate = {
+              token,
+              email: recipient.email,
+              requiredAccessAuth: derivedRecipientAccessAuth,
+            };
+            return null;
+          }
+
           throw new Response('Authentication required', { status: 403 });
         }
         throw err;
       });
 
-      return { document, recipient };
+      return { document, recipient, pendingOtpGate: gate as PendingOtpGate | null };
     }),
   );
 
+  const pendingOtpGate: PendingOtpGate | null =
+    envelopes.find((entry) => entry.pendingOtpGate !== null)?.pendingOtpGate ?? null;
+
+  if (pendingOtpGate) {
+    return superLoaderJson({
+      pendingOtpGate: pendingOtpGate as PendingOtpGate | null,
+      envelopes: [] as Array<{
+        document: NonNullable<(typeof envelopes)[number]['document']>;
+        recipient: (typeof envelopes)[number]['recipient'];
+      }>,
+      user,
+      hidePoweredBy: false,
+      allowWhitelabelling: false,
+      hasUnsupportedTspEnvelope: false,
+      hasUnsupportedEnvelopeVersion: false,
+      embedAllowedOrigins: [] as string[],
+    });
+  }
+
+  const verifiedEnvelopes = envelopes
+    .filter(
+      (
+        entry,
+      ): entry is {
+        document: NonNullable<(typeof envelopes)[number]['document']>;
+        recipient: (typeof envelopes)[number]['recipient'];
+        pendingOtpGate: PendingOtpGate | null;
+      } => entry.document !== null,
+    )
+    .map(({ document, recipient }) => ({ document, recipient }));
+
   // The CSC popup flow is only implemented by the v2 embed.
-  const hasUnsupportedTspEnvelope = IS_INSTANCE_CSC_MODE() && envelopes.some(({ document }) => isTspEnvelope(document));
+  const hasUnsupportedTspEnvelope =
+    IS_INSTANCE_CSC_MODE() && verifiedEnvelopes.some(({ document }) => isTspEnvelope(document));
 
   // This embed signs through the legacy field routes, which reject V2 envelopes since
   // they write one field at a time and cannot keep a field group in sync.
-  const hasUnsupportedEnvelopeVersion = envelopes.some(({ document }) => document.internalVersion !== 1);
+  const hasUnsupportedEnvelopeVersion = verifiedEnvelopes.some(({ document }) => document.internalVersion !== 1);
 
   // Check the first envelope for whitelabelling settings (assuming all docs are from same team)
-  const firstDocument = envelopes[0]?.document;
+  const firstDocument = verifiedEnvelopes[0]?.document;
 
   if (!firstDocument) {
     captureServerEvent({
@@ -84,7 +155,8 @@ export async function loader({ request }: Route.LoaderArgs) {
     });
 
     return superLoaderJson({
-      envelopes,
+      pendingOtpGate: null,
+      envelopes: verifiedEnvelopes,
       user,
       hidePoweredBy: false,
       allowWhitelabelling: false,
@@ -94,7 +166,7 @@ export async function loader({ request }: Route.LoaderArgs) {
     });
   }
 
-  const uniqueTeamIds = Array.from(new Set(envelopes.map(({ document }) => document.teamId)));
+  const uniqueTeamIds = Array.from(new Set(verifiedEnvelopes.map(({ document }) => document.teamId)));
 
   const [organisationClaim, teamOriginLists] = await Promise.all([
     getOrganisationClaimByTeamId({ teamId: firstDocument.teamId }),
@@ -132,7 +204,8 @@ export async function loader({ request }: Route.LoaderArgs) {
   });
 
   return superLoaderJson({
-    envelopes,
+    pendingOtpGate: null,
+    envelopes: verifiedEnvelopes,
     user,
     hidePoweredBy,
     allowWhitelabelling,
@@ -144,6 +217,7 @@ export async function loader({ request }: Route.LoaderArgs) {
 
 export default function MultisignPage() {
   const {
+    pendingOtpGate,
     envelopes,
     user,
     hidePoweredBy,
@@ -253,10 +327,14 @@ export default function MultisignPage() {
   };
 
   useEffect(() => {
-    if (envelopes.every((envelope) => envelope.recipient.signingStatus !== SigningStatus.NOT_SIGNED)) {
+    if (
+      !pendingOtpGate &&
+      envelopes.length > 0 &&
+      envelopes.every((envelope) => envelope.recipient.signingStatus !== SigningStatus.NOT_SIGNED)
+    ) {
       onAllDocumentsCompleted();
     }
-  }, [envelopes]);
+  }, [envelopes, pendingOtpGate]);
 
   useLayoutEffect(() => {
     const hash = window.location.hash.slice(1);
@@ -294,6 +372,19 @@ export default function MultisignPage() {
     // !: re-renders.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  if (pendingOtpGate) {
+    return (
+      <div className="p-4">
+        <DocumentSigningOtpGate
+          token={pendingOtpGate.token}
+          email={pendingOtpGate.email}
+          requiredAccessAuth={pendingOtpGate.requiredAccessAuth}
+        />
+        <AppFooter />
+      </div>
+    );
+  }
 
   if (hasUnsupportedTspEnvelope) {
     return (

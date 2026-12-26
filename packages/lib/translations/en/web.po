@@ -2740,8 +2740,8 @@ msgid "By enabling 2FA, you will be required to enter a code from your authentic
 msgstr "By enabling 2FA, you will be required to enter a code from your authenticator app every time you sign in using email password."
 
 #: apps/remix/app/routes/_unauthenticated+/articles.signature-disclosure.tsx
-msgid "By proceeding to use the electronic signature service provided by Hill, you affirm that you have read and understood this disclosure. You agree to all terms and conditions related to the use of electronic signatures and electronic transactions as outlined herein."
-msgstr "By proceeding to use the electronic signature service provided by Hill, you affirm that you have read and understood this disclosure. You agree to all terms and conditions related to the use of electronic signatures and electronic transactions as outlined herein."
+msgid "By proceeding to use the electronic signature service provided by Oppulence Sign, you affirm that you have read and understood this disclosure. You agree to all terms and conditions related to the use of electronic signatures and electronic transactions as outlined herein."
+msgstr "By proceeding to use the electronic signature service provided by Oppulence Sign, you affirm that you have read and understood this disclosure. You agree to all terms and conditions related to the use of electronic signatures and electronic transactions as outlined herein."
 
 #: apps/remix/app/components/general/document-signing/document-signing-disclosure.tsx
 msgid "By proceeding with your electronic signature, you acknowledge and consent that it will be used to sign the given document and holds the same legal validity as a handwritten signature. By completing the electronic signing process, you affirm your understanding and acceptance of these conditions."
@@ -3178,6 +3178,10 @@ msgstr "Company details and website in email footers"
 msgid "Compare signing activity across organisations"
 msgstr "Compare signing activity across organizations"
 
+#: apps/remix/app/routes/_unauthenticated+/verify.tsx
+msgid "Compare the SHA-256 checksums below against your sealed PDF and PAdES-B-LTA digital signature to confirm document integrity."
+msgstr "Compare the SHA-256 checksums below against your sealed PDF and PAdES-B-LTA digital signature to confirm document integrity."
+
 #: apps/remix/app/components/embed/embed-direct-template-client-page.tsx
 #: apps/remix/app/components/embed/embed-direct-template-client-page.tsx
 #: apps/remix/app/components/embed/embed-document-signing-page-v1.tsx
@@ -3221,6 +3225,10 @@ msgstr "Completed"
 #: apps/remix/app/components/tables/admin-document-recipients-table.tsx
 msgid "Completed At"
 msgstr "Completed At"
+
+#: packages/lib/server-only/pdf/render-certificate.ts
+msgid "Completed At (UTC)"
+msgstr "Completed At (UTC)"
 
 #: packages/email/templates/document-completed.tsx
 #: packages/email/templates/document-self-signed.tsx
@@ -4707,6 +4715,10 @@ msgstr "Document ID (Legacy)"
 msgid "Document inbox"
 msgstr "Document inbox"
 
+#: packages/lib/server-only/pdf/render-certificate.ts
+msgid "Document Integrity & Cryptographic Verification"
+msgstr "Document Integrity & Cryptographic Verification"
+
 #: apps/remix/app/components/embed/authoring/configure-document-upload.tsx
 msgid "Document is already uploaded"
 msgstr "Document is already uploaded"
@@ -5782,6 +5794,7 @@ msgid "Envelope distributed"
 msgstr "Envelope distributed"
 
 #: apps/remix/app/routes/_internal+/[__htmltopdf]+/audit-log.tsx
+#: apps/remix/app/routes/_unauthenticated+/verify.tsx
 #: packages/lib/server-only/pdf/render-audit-logs.ts
 #: packages/lib/server-only/pdf/render-audit-logs.ts
 #: packages/lib/server-only/pdf/render-audit-logs.ts
@@ -5929,6 +5942,10 @@ msgstr "Error uploading file"
 #: apps/remix/app/components/general/app-command-menu.tsx
 msgid "esc"
 msgstr "esc"
+
+#: packages/lib/server-only/pdf/render-certificate.ts
+msgid "ESIGN Consent"
+msgstr "ESIGN Consent"
 
 #: apps/remix/app/components/general/webhook-logs-sheet.tsx
 #: apps/remix/app/components/tables/webhook-calls-table.tsx
@@ -8212,6 +8229,10 @@ msgstr "No results found"
 msgid "No results found."
 msgstr "No results found."
 
+#: apps/remix/app/routes/_unauthenticated+/verify.tsx
+msgid "No sealed cryptographic proof was found for the provided envelope identifier."
+msgstr "No sealed cryptographic proof was found for the provided envelope identifier."
+
 #: packages/ui/primitives/document-flow/missing-signature-field-dialog.tsx
 msgid "No signature field found"
 msgstr "No signature field found"
@@ -8289,6 +8310,10 @@ msgstr "Not found"
 #: apps/remix/app/routes/embed+/_v0+/_layout.tsx
 msgid "Not Found"
 msgstr "Not Found"
+
+#: packages/lib/server-only/pdf/render-certificate.ts
+msgid "Not recorded"
+msgstr "Not recorded"
 
 #: apps/remix/app/components/general/admin-global-settings-section.tsx
 msgid "Not set"
@@ -8483,10 +8508,6 @@ msgstr "Open menu"
 #: apps/remix/app/components/general/stack-avatars-with-tooltip.tsx
 msgid "Opened"
 msgstr "Opened"
-
-#: apps/remix/app/components/general/app-footer.tsx
-msgid "Oppulence Sign is based on Documenso, © Documenso, Inc. and Hill Technologies Inc., licensed under AGPL-3.0. <0>Source code</0>"
-msgstr "Oppulence Sign is based on Documenso, © Documenso, Inc. and Hill Technologies Inc., licensed under AGPL-3.0. <0>Source code</0>"
 
 #: apps/remix/app/components/dialogs/account-delete-dialog.tsx
 msgid "Oppulence Sign will delete <0>all of your documents</0>, along with all of your completed documents, signatures, and all other resources belonging to your Account."
@@ -8942,6 +8963,10 @@ msgstr "Pending invitations"
 msgid "Pending Organisation Invites"
 msgstr "Pending Organization Invites"
 
+#: packages/lib/server-only/pdf/render-certificate.ts
+msgid "Pending Seal"
+msgstr "Pending Seal"
+
 #: apps/remix/app/routes/_authenticated+/admin+/organisations.$id.tsx
 msgid "People with access to this organisation."
 msgstr "People with access to this organization."
@@ -9258,9 +9283,18 @@ msgstr "Pos X:"
 msgid "Pos Y:"
 msgstr "Pos Y:"
 
+#: apps/remix/app/routes/_unauthenticated+/verify.tsx
+msgid "Post-Seal PDF SHA-256"
+msgstr "Post-Seal PDF SHA-256"
+
 #: apps/remix/app/components/dialogs/template-bulk-send-dialog.tsx
 msgid "Pre-formatted CSV template with example data."
 msgstr "Pre-formatted CSV template with example data."
+
+#: apps/remix/app/routes/_unauthenticated+/verify.tsx
+#: packages/lib/server-only/pdf/render-certificate.ts
+msgid "Pre-Seal Document SHA-256"
+msgstr "Pre-Seal Document SHA-256"
 
 #: packages/lib/utils/settings-nav.ts
 #: packages/lib/utils/settings-nav.ts
@@ -10047,6 +10081,10 @@ msgstr "Resend Envelope"
 msgid "Resend verification"
 msgstr "Resend verification"
 
+#: apps/remix/app/components/general/document-signing/document-signing-otp-gate.tsx
+msgid "Resend verification code"
+msgstr "Resend verification code"
+
 #: apps/remix/app/components/forms/public-profile-form.tsx
 #: apps/remix/app/components/general/organisation-usage-reset-button.tsx
 #: apps/remix/app/routes/_authenticated+/t.$teamUrl+/documents._index.tsx
@@ -10270,9 +10308,21 @@ msgstr "Save failed"
 msgid "Save Template"
 msgstr "Save Template"
 
+#: packages/lib/server-only/pdf/render-certificate.ts
+msgid "Scan to Verify"
+msgstr "Scan to Verify"
+
 #: apps/remix/app/routes/_authenticated+/admin+/unsealed-documents._index.tsx
 msgid "Seal job triggered"
 msgstr "Seal job triggered"
+
+#: apps/remix/app/routes/_unauthenticated+/verify.tsx
+msgid "Sealed At (UTC)"
+msgstr "Sealed At (UTC)"
+
+#: apps/remix/app/routes/_unauthenticated+/verify.tsx
+msgid "Sealed Document Proof Verified"
+msgstr "Sealed Document Proof Verified"
 
 #: apps/remix/app/routes/_authenticated+/admin+/documents.$id.tsx
 msgid "Sealing job started"
@@ -10720,6 +10770,10 @@ msgstr "Send test"
 msgid "Send Test Email"
 msgstr "Send Test Email"
 
+#: apps/remix/app/components/general/document-signing/document-signing-otp-gate.tsx
+msgid "Send verification code"
+msgstr "Send verification code"
+
 #: apps/remix/app/components/tables/documents-table-sender-filter.tsx
 #: apps/remix/app/components/tables/documents-table.tsx
 #: apps/remix/app/components/tables/inbox-table.tsx
@@ -11150,6 +11204,10 @@ msgstr "Signing Certificate"
 msgid "Signing certificate provided by"
 msgstr "Signing certificate provided by"
 
+#: apps/remix/app/routes/_unauthenticated+/verify.tsx
+msgid "Signing Certificate SHA-256 Thumbprint"
+msgstr "Signing Certificate SHA-256 Thumbprint"
+
 #: packages/lib/jobs/definitions/emails/send-document-completed-emails.handler.ts
 #: packages/lib/jobs/definitions/emails/send-document-completed-emails.handler.ts
 msgid "Signing Complete!"
@@ -11463,6 +11521,7 @@ msgstr "Stats"
 #: apps/remix/app/routes/_authenticated+/admin+/documents._index.tsx
 #: apps/remix/app/routes/_authenticated+/t.$teamUrl+/settings.webhooks._index.tsx
 #: apps/remix/app/routes/_internal+/[__htmltopdf]+/audit-log.tsx
+#: apps/remix/app/routes/_unauthenticated+/verify.tsx
 #: packages/lib/server-only/pdf/render-audit-logs.ts
 msgid "Status"
 msgstr "Status"
@@ -12805,6 +12864,10 @@ msgstr "This document is signed in a set order and other recipients must sign be
 msgid "This document is using legacy field insertion, we recommend using the new field insertion method for more accurate results."
 msgstr "This document is using legacy field insertion, we recommend using the new field insertion method for more accurate results."
 
+#: apps/remix/app/components/general/document-signing/document-signing-otp-gate.tsx
+msgid "This document requires one-time verification for <0>{email}</0> before it can be viewed."
+msgstr "This document requires one-time verification for <0>{email}</0> before it can be viewed."
+
 #: apps/remix/app/components/general/envelope-signing/envelope-signing-complete-dialog.tsx
 msgid "This document was already signed and no further action was taken."
 msgstr "This document was already signed and no further action was taken."
@@ -13064,6 +13127,10 @@ msgstr "Time zone"
 #: packages/ui/primitives/template-flow/add-template-settings.tsx
 msgid "Time Zone"
 msgstr "Time Zone"
+
+#: apps/remix/app/routes/_unauthenticated+/verify.tsx
+msgid "Timestamp Authority"
+msgstr "Timestamp Authority"
 
 #: apps/remix/app/components/dialogs/envelope-rename-dialog.tsx
 #: apps/remix/app/components/embed/authoring/configure-document-view.tsx
@@ -13512,6 +13579,10 @@ msgstr "Unable to upload image"
 msgid "Unauthorized"
 msgstr "Unauthorized"
 
+#: packages/lib/server-only/pdf/render-certificate.ts
+msgid "Unavailable"
+msgstr "Unavailable"
+
 #: apps/remix/app/components/general/analytics/analytics-template-usage-card.tsx
 msgid "Unavailable template"
 msgstr "Unavailable template"
@@ -13543,6 +13614,7 @@ msgstr "Ungroup"
 #: apps/remix/app/routes/_internal+/[__htmltopdf]+/certificate.tsx
 #: apps/remix/app/routes/_internal+/[__htmltopdf]+/certificate.tsx
 #: apps/remix/app/routes/_internal+/[__htmltopdf]+/certificate.tsx
+#: packages/lib/server-only/pdf/render-certificate.ts
 #: packages/lib/server-only/pdf/render-certificate.ts
 #: packages/lib/server-only/pdf/render-certificate.ts
 #: packages/lib/server-only/pdf/render-certificate.ts
@@ -14007,6 +14079,10 @@ msgstr "Validation"
 msgid "Value"
 msgstr "Value"
 
+#: apps/remix/app/components/general/document-signing/document-signing-otp-gate.tsx
+msgid "Verification code"
+msgstr "Verification code"
+
 #: packages/email/template-components/template-access-auth-2fa.tsx
 msgid "Verification Code Required"
 msgstr "Verification Code Required"
@@ -14019,9 +14095,25 @@ msgstr "Verification Email Sent"
 msgid "Verification email sent successfully."
 msgstr "Verification email sent successfully."
 
+#: packages/lib/server-only/pdf/render-certificate.ts
+msgid "Verification Lookup"
+msgstr "Verification Lookup"
+
+#: apps/remix/app/routes/_unauthenticated+/verify.tsx
+msgid "Verification Record Not Found"
+msgstr "Verification Record Not Found"
+
+#: apps/remix/app/components/general/document-signing/document-signing-otp-gate.tsx
+msgid "Verification required"
+msgstr "Verification required"
+
 #: apps/remix/app/components/general/document-signing/access-auth-2fa-form.tsx
 msgid "Verify & Complete"
 msgstr "Verify & Complete"
+
+#: apps/remix/app/components/general/document-signing/document-signing-otp-gate.tsx
+msgid "Verify and view document"
+msgstr "Verify and view document"
 
 #: apps/remix/app/components/dialogs/organisation-email-domain-records-dialog.tsx
 msgid "Verify Domain"

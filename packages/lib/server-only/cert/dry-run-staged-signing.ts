@@ -52,7 +52,7 @@ export const dryRunSigningCertificate = async ({
 
   let pdfsigChecked = false;
   let pdfsigOutput: string | null = null;
-  let verified = signed.bytes.byteLength > 0;
+  let verified = false;
 
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'signing-cert-dry-run-'));
   const pdfPath = path.join(tmpDir, 'synthetic-signed.pdf');
@@ -67,13 +67,17 @@ export const dryRunSigningCertificate = async ({
       });
       pdfsigChecked = true;
       pdfsigOutput = stdout.trim();
-      verified = /Signature is Valid\./i.test(stdout);
+      const validationLines = stdout.split(/\r?\n/).filter((line) => /-\s*Signature Validation:/i.test(line));
+      verified = validationLines.length > 0 && validationLines.every((line) => /Signature is Valid\./i.test(line));
     } catch (error) {
       const err = error as NodeJS.ErrnoException & { stdout?: string; stderr?: string };
-      if (err.code !== 'ENOENT') {
+      verified = false;
+      if (err.code === 'ENOENT') {
+        pdfsigChecked = false;
+        pdfsigOutput = 'pdfsig binary is not installed; signature verification could not be completed';
+      } else {
         pdfsigChecked = true;
         pdfsigOutput = `${err.stdout ?? ''}${err.stderr ?? ''}`.trim();
-        verified = false;
       }
     }
   } finally {

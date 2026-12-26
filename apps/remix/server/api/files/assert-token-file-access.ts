@@ -3,6 +3,7 @@ import { verifyRecipientOtpSessionCookie } from '@documenso/lib/server-only/docu
 import { DocumentAccessAuth } from '@documenso/lib/types/document-auth';
 import { extractDocumentAuthMethods } from '@documenso/lib/utils/document-auth';
 import { prisma } from '@documenso/prisma';
+import { EnvelopeType } from '@prisma/client';
 import type { Context } from 'hono';
 
 import type { HonoEnv } from '../../router';
@@ -46,6 +47,7 @@ export const assertTokenFileAccess = async (c: Context<HonoEnv>, token: string):
       authOptions: true,
       envelope: {
         select: {
+          type: true,
           authOptions: true,
         },
       },
@@ -99,7 +101,12 @@ export const assertTokenFileAccess = async (c: Context<HonoEnv>, token: string):
 
   if (derivedRecipientAccessAuth.includes(DocumentAccessAuth.ACCOUNT)) {
     const session = await getOptionalSession(c);
-    if (!session.isAuthenticated || session.user.email.toLowerCase() !== recipient.email.toLowerCase()) {
+    const isDirectTemplate = recipient.envelope.type === EnvelopeType.TEMPLATE;
+
+    if (
+      !session.isAuthenticated ||
+      (!isDirectTemplate && session.user.email.toLowerCase() !== recipient.email.toLowerCase())
+    ) {
       c.header('Cache-Control', 'private, no-store');
       return {
         allowed: false,

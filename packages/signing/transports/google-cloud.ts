@@ -63,7 +63,7 @@ const ensureGoogleApplicationCredentialsFile = (): void => {
   if (googleAuthCredentials && googleAuthCredentialContents && !fs.existsSync(googleAuthCredentials)) {
     const contents = new Uint8Array(Buffer.from(googleAuthCredentialContents, 'base64'));
 
-    fs.writeFileSync(googleAuthCredentials, contents);
+    fs.writeFileSync(googleAuthCredentials, contents, { mode: 0o600 });
   }
 };
 

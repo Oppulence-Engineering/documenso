@@ -111,7 +111,7 @@ export const EnableAuthenticatorAppDialog = ({ onSuccess }: EnableAuthenticatorA
       });
 
       downloadFile({
-        filename: 'hill-sign-2FA-recovery-codes.txt',
+        filename: 'oppulence-sign-2FA-recovery-codes.txt',
         data: blob,
       });
     }

@@ -5,7 +5,7 @@ import { resolvePostMessageTargetOrigin } from '@documenso/lib/utils/embed-origi
  * verified concrete `targetOrigin` (never the wildcard `'*'`).
  */
 export const postEmbedParentMessage = (payload: unknown, allowedOrigins?: readonly string[] | null): boolean => {
-  if (typeof window === 'undefined' || !window.parent || window.parent === window) {
+  if (typeof window === 'undefined' || !window.parent) {
     return false;
   }
 

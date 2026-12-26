@@ -8,7 +8,7 @@ import { Stepper } from '@documenso/ui/primitives/stepper';
 import { useToast } from '@documenso/ui/primitives/use-toast';
 import { useLingui } from '@lingui/react';
 import { useLayoutEffect, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { useNavigate, useOutletContext, useSearchParams } from 'react-router';
 import { ConfigureDocumentProvider } from '~/components/embed/authoring/configure-document-context';
 import { ConfigureDocumentView } from '~/components/embed/authoring/configure-document-view';
 import type { TConfigureEmbedFormSchema } from '~/components/embed/authoring/configure-document-view.types';
@@ -21,6 +21,7 @@ export default function EmbeddingAuthoringTemplateCreatePage() {
   const { toast } = useToast();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const { embedAllowedOrigins } = useOutletContext<{ embedAllowedOrigins: string[] }>();
 
   const presignToken = searchParams.get('token') ?? undefined;
 
@@ -101,11 +102,14 @@ export default function EmbeddingAuthoringTemplateCreatePage() {
       });
 
       // Send a message to the parent window with the template details
-      postEmbedParentMessage({
-        type: 'template-created',
-        templateId: createResult.templateId,
-        externalId: metaWithExternalId.externalId,
-      });
+      postEmbedParentMessage(
+        {
+          type: 'template-created',
+          templateId: createResult.templateId,
+          externalId: metaWithExternalId.externalId,
+        },
+        embedAllowedOrigins,
+      );
 
       const hash = window.location.hash.slice(1);
 

@@ -169,7 +169,7 @@ test.describe('Document API V2', () => {
       });
 
       expect(res.ok()).toBeFalsy();
-      expect(res.status()).toBe(401);
+      expect(res.status()).toBe(404);
     });
 
     test('should allow authorized access to document delete endpoint', async ({ request }) => {
@@ -3471,7 +3471,7 @@ test.describe('Document API V2', () => {
         });
 
         expect(res.ok()).toBeFalsy();
-        expect(res.status()).toBe(401);
+        expect(res.status()).toBe(404);
       });
 
       test('should allow authorized access to envelope delete endpoint', async ({ request }) => {

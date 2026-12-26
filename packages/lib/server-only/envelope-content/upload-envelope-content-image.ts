@@ -67,7 +67,12 @@ export const uploadEnvelopeContentImage = async ({
     });
   }
 
-  const dataContent = await createDataContentImage({ file });
+  const dataContent = await createDataContentImage({
+    file,
+    tenant: {
+      teamId,
+    },
+  });
 
   const updatedContent = await prisma.$transaction(async (tx) => {
     await assertContentCanBeChanged(content.envelope, tx);

@@ -28,7 +28,10 @@ export type SigningCertificateStatus = {
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const CERT_STATUS_CACHE_TTL_MS = 60_000;
 
-const certStatusCache = new Map<string, { status: SigningCertificateStatus; cachedAtMs: number }>();
+const certStatusCache = new Map<
+  string,
+  { fingerprint: string; status: SigningCertificateStatus; cachedAtMs: number }
+>();
 
 export const clearCertificateStatusCache = (): void => {
   certStatusCache.clear();
@@ -110,15 +113,25 @@ export const getCertificateStatus = async (options?: {
   const configFingerprint =
     transport === 'gcloud-hsm'
       ? getGoogleCloudConfigFingerprint(slot)
-      : `${env('NEXT_PRIVATE_SIGNING_LOCAL_FILE_PATH') ?? ''}:${createHash('sha256')
-          .update(env('NEXT_PRIVATE_SIGNING_LOCAL_FILE_CONTENTS') ?? '', 'utf8')
-          .digest('hex')}`;
-  const cacheKey = `${transport}:${slot}:${configFingerprint}`;
+      : [
+          env('NEXT_PRIVATE_SIGNING_LOCAL_FILE_PATH') ?? '',
+          createHash('sha256')
+            .update(env('NEXT_PRIVATE_SIGNING_LOCAL_FILE_CONTENTS') ?? '', 'utf8')
+            .digest('hex'),
+          createHash('sha256')
+            .update(env('NEXT_PRIVATE_SIGNING_PASSPHRASE') ?? '', 'utf8')
+            .digest('hex'),
+        ].join(':');
+  const cacheKey = `${transport}:${slot}`;
   const useCache = !options?.bypassCache && !options?.now;
 
   if (useCache) {
     const cached = certStatusCache.get(cacheKey);
-    if (cached && now.getTime() - cached.cachedAtMs < CERT_STATUS_CACHE_TTL_MS) {
+    if (
+      cached &&
+      cached.fingerprint === configFingerprint &&
+      now.getTime() - cached.cachedAtMs < CERT_STATUS_CACHE_TTL_MS
+    ) {
       return cached.status;
     }
   }
@@ -173,6 +186,7 @@ export const getCertificateStatus = async (options?: {
 
   if (useCache) {
     certStatusCache.set(cacheKey, {
+      fingerprint: configFingerprint,
       status,
       cachedAtMs: now.getTime(),
     });

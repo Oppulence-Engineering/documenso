@@ -252,6 +252,9 @@ export const updateEmbeddingEnvelopeRoute = procedure
     const contentImageDataContents = await createEnvelopeContentImages({
       contents: contentsToSet ?? [],
       images: contentImages,
+      tenant: {
+        teamId: envelope.teamId,
+      },
     });
 
     if (envelopeItemIdsToDelete.length > 0) {

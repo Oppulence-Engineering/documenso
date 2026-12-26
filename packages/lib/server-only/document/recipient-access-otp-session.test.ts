@@ -86,6 +86,56 @@ describe('recipient-access-otp-session', () => {
     ).toBe(false);
   });
 
+  it('preserves prior valid envelope grants when minting a new grant for multisign', () => {
+    const now = 1_700_000_000_000;
+    const firstValue = createRecipientOtpSessionCookieValue({
+      envelopeId: 'env_1',
+      recipientId: 10,
+      nowMs: now,
+      secret,
+    });
+    const firstHeader = `${RECIPIENT_OTP_SESSION_COOKIE_NAME}=${encodeURIComponent(firstValue)}`;
+
+    const mergedValue = createRecipientOtpSessionCookieValue({
+      envelopeId: 'env_2',
+      recipientId: 20,
+      nowMs: now + 5_000,
+      secret,
+      existingCookieHeader: firstHeader,
+    });
+    const mergedHeader = `${RECIPIENT_OTP_SESSION_COOKIE_NAME}=${encodeURIComponent(mergedValue)}`;
+
+    expect(
+      verifyRecipientOtpSessionCookie({
+        cookieHeader: mergedHeader,
+        envelopeId: 'env_1',
+        recipientId: 10,
+        nowMs: now + 10_000,
+        secret,
+      }),
+    ).toBe(true);
+
+    expect(
+      verifyRecipientOtpSessionCookie({
+        cookieHeader: mergedHeader,
+        envelopeId: 'env_2',
+        recipientId: 20,
+        nowMs: now + 10_000,
+        secret,
+      }),
+    ).toBe(true);
+
+    expect(
+      verifyRecipientOtpSessionCookie({
+        cookieHeader: mergedHeader,
+        envelopeId: 'env_3',
+        recipientId: 30,
+        nowMs: now + 10_000,
+        secret,
+      }),
+    ).toBe(false);
+  });
+
   it('formats HttpOnly Set-Cookie header with Secure + SameSite=None in HTTPS', () => {
     const header = buildRecipientOtpSetCookieHeader('abc.def', { isSecure: true, ttlSeconds: 600 });
     expect(header).toContain('HttpOnly');

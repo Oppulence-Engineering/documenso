@@ -146,8 +146,9 @@ const agplSourceLinkHeaderMiddleware = async (
   }
 };
 
-// Apply cors and rate limits to API routes.
+// Apply cors, AGPL source header, and rate limits to API routes.
 app.use(`/api/v1/*`, cors());
+app.use('/api/v1/*', agplSourceLinkHeaderMiddleware);
 app.use('/api/v1/*', apiV1RateLimitMiddleware);
 app.use(`/api/v2/*`, cors());
 app.use('/api/v2/*', agplSourceLinkHeaderMiddleware);
@@ -203,5 +204,9 @@ jobsClient.startCron();
 void migrateDeletedAccountServiceAccount();
 void migrateLegacyServiceAccount();
 void migrateBrandingLogoDimensions().catch((err) => console.error('Branding logo dimension migration failed', err));
+
+export const closeBackgroundJobs = async () => {
+  await jobsClient.close();
+};
 
 export default app;

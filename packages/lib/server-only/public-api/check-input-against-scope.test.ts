@@ -121,13 +121,35 @@ describe('extractSecondaryReferences', () => {
     expect(
       extractSecondaryReferences({ ids: { type: 'envelopeId', ids: ['envelope_b'] } }, '/envelope/get-many'),
     ).toMatchObject({
-      envelopeIds: ['envelope_b'],
+      envelopeIds: [],
     });
 
     expect(
       extractSecondaryReferences({ payload: JSON.stringify({ envelopeId: 'envelope_c' }) }, '/envelope/use'),
     ).toMatchObject({
       envelopeIds: ['envelope_c'],
+    });
+
+    const formData = new FormData();
+    formData.append('payload', JSON.stringify({ envelopeId: 'envelope_fd', fieldId: ['5.0'] }));
+    expect(extractSecondaryReferences(formData, '/envelope/use')).toMatchObject({
+      envelopeIds: ['envelope_fd'],
+      fieldIds: [5],
+    });
+
+    expect(
+      extractSecondaryReferences(
+        {
+          documentId: '5.0',
+          templateId: [[7]],
+          fieldId: '+9',
+        },
+        '/envelope/field/update',
+      ),
+    ).toMatchObject({
+      numericDocumentIds: [5],
+      numericTemplateIds: [7],
+      fieldIds: [9],
     });
 
     expect(

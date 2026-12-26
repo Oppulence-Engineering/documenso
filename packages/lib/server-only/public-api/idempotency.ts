@@ -176,10 +176,24 @@ export const executeWithIdempotency = async ({
 
         existing = latest;
 
+        if (existing.requestHash !== requestHash) {
+          return {
+            kind: 'conflict',
+            reason: 'payload_mismatch',
+          };
+        }
+
         if (existing.status === 'COMPLETED') {
           break;
         }
       }
+    }
+
+    if (existing.requestHash !== requestHash) {
+      return {
+        kind: 'conflict',
+        reason: 'payload_mismatch',
+      };
     }
 
     if (existing.status === 'COMPLETED' && existing.responseStatus !== null && existing.responseBody !== null) {

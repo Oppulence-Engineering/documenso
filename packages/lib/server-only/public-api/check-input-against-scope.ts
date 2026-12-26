@@ -33,10 +33,64 @@ export type SecondaryReferences = {
   webhookIds: string[];
 };
 
+const normalizeFormDataInput = (rawInput: unknown): unknown => {
+  if (typeof FormData === 'undefined' || !(rawInput instanceof FormData)) {
+    return rawInput;
+  }
+
+  const record: Record<string, unknown> = {};
+
+  for (const [key, value] of rawInput.entries()) {
+    const existing = record[key];
+    if (existing === undefined) {
+      record[key] = value;
+    } else if (Array.isArray(existing)) {
+      existing.push(value);
+    } else {
+      record[key] = [existing, value];
+    }
+  }
+
+  return record;
+};
+
+const parseCoercedPositiveInt = (item: unknown): number | null => {
+  if (typeof item === 'number') {
+    return Number.isInteger(item) && item > 0 ? item : null;
+  }
+
+  if (typeof item === 'string') {
+    const trimmed = item.trim();
+    if (!trimmed) {
+      return null;
+    }
+
+    const parsed = Number(trimmed);
+    if (Number.isInteger(parsed) && parsed > 0) {
+      return parsed;
+    }
+  }
+
+  return null;
+};
+
 const readString = (input: Record<string, unknown>, key: string): string | null => {
   const value = input[key];
 
-  return typeof value === 'string' || typeof value === 'number' ? String(value) : null;
+  if (typeof value === 'number') {
+    return String(value);
+  }
+
+  if (typeof value === 'string') {
+    const coercedInt = parseCoercedPositiveInt(value);
+    return coercedInt !== null ? String(coercedInt) : value;
+  }
+
+  if (Array.isArray(value) && value.length === 1) {
+    return readString({ [key]: value[0] }, key);
+  }
+
+  return null;
 };
 
 /**
@@ -71,11 +125,13 @@ export const checkInputAgainstScope = (
     return { status: 403, message: 'This endpoint requires an INSTANCE-scoped API token' };
   }
 
-  if (typeof rawInput !== 'object' || rawInput === null || Array.isArray(rawInput)) {
+  const normalizedInput = normalizeFormDataInput(rawInput);
+
+  if (typeof normalizedInput !== 'object' || normalizedInput === null || Array.isArray(normalizedInput)) {
     return null;
   }
 
-  const input = rawInput as Record<string, unknown>;
+  const input = normalizedInput as Record<string, unknown>;
 
   for (const key of ORGANISATION_KEYS) {
     const value = readString(input, key);
@@ -102,11 +158,13 @@ export const checkInputAgainstScope = (
  * Every team reference present in the input, for the tRPC guard to validate.
  */
 export const readTeamReferences = (rawInput: unknown): string[] => {
-  if (typeof rawInput !== 'object' || rawInput === null || Array.isArray(rawInput)) {
+  const normalizedInput = normalizeFormDataInput(rawInput);
+
+  if (typeof normalizedInput !== 'object' || normalizedInput === null || Array.isArray(normalizedInput)) {
     return [];
   }
 
-  const input = rawInput as Record<string, unknown>;
+  const input = normalizedInput as Record<string, unknown>;
 
   return TEAM_REFERENCE_KEYS.map((key) => readString(input, key)).filter((value): value is string => value !== null);
 };
@@ -119,56 +177,41 @@ const addStringOrArray = (target: Set<string>, value: unknown) => {
 
   if (Array.isArray(value)) {
     for (const item of value) {
-      if (typeof item === 'string' && item.length > 0) {
-        target.add(item);
-      }
+      addStringOrArray(target, item);
     }
   }
 };
 
 const addPositiveIntOrArray = (target: Set<number>, value: unknown) => {
-  const push = (item: unknown) => {
-    if (typeof item === 'string' && /^\d+$/.test(item)) {
-      const parsed = Number(item);
-      if (Number.isInteger(parsed) && parsed > 0) {
-        target.add(parsed);
-      }
-    } else if (typeof item === 'number' && Number.isInteger(item) && item > 0) {
-      target.add(item);
-    }
-  };
-
   if (Array.isArray(value)) {
     for (const item of value) {
-      push(item);
+      addPositiveIntOrArray(target, item);
     }
-  } else {
-    push(value);
+    return;
+  }
+
+  const parsed = parseCoercedPositiveInt(value);
+  if (parsed !== null) {
+    target.add(parsed);
   }
 };
 
 const addTypedEnvelopeIdOrArray = (stringTarget: Set<string>, numericTarget: Set<number>, value: unknown) => {
-  const push = (item: unknown) => {
-    if (typeof item === 'string' && item.length > 0) {
-      if (/^\d+$/.test(item)) {
-        const parsed = Number(item);
-        if (Number.isInteger(parsed) && parsed > 0) {
-          numericTarget.add(parsed);
-        }
-      } else {
-        stringTarget.add(item);
-      }
-    } else if (typeof item === 'number' && Number.isInteger(item) && item > 0) {
-      numericTarget.add(item);
-    }
-  };
-
   if (Array.isArray(value)) {
     for (const item of value) {
-      push(item);
+      addTypedEnvelopeIdOrArray(stringTarget, numericTarget, item);
     }
-  } else {
-    push(value);
+    return;
+  }
+
+  const parsed = parseCoercedPositiveInt(value);
+  if (parsed !== null) {
+    numericTarget.add(parsed);
+    return;
+  }
+
+  if (typeof value === 'string' && value.length > 0) {
+    stringTarget.add(value);
   }
 };
 
@@ -207,14 +250,16 @@ export const extractSecondaryReferences = (rawInput: unknown, openapiPath = ''):
       return;
     }
 
-    if (typeof node !== 'object') {
+    const normalizedNode = normalizeFormDataInput(node);
+
+    if (typeof normalizedNode !== 'object' || normalizedNode === null) {
       return;
     }
 
-    const record = node as Record<string, unknown>;
+    const record = normalizedNode as Record<string, unknown>;
 
     // Multipart endpoints (e.g. POST /envelope/use, /envelope/item/create-many) arrive as
-    // `{ payload: "<json string>", files: ... }` before Zod's zfd.json() runs.
+    // `{ payload: "<json string>", files: ... }` or native `FormData` before Zod's zfd.json() runs.
     if (depth === 0 && typeof record.payload === 'string') {
       const trimmed = record.payload.trim();
       if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
@@ -223,24 +268,6 @@ export const extractSecondaryReferences = (rawInput: unknown, openapiPath = ''):
         } catch {
           // Malformed JSON will be rejected by downstream Zod validation.
         }
-      }
-    }
-
-    // Handle POST /envelope/get-many `{ ids: { type: 'envelopeId' | 'documentId' | 'templateId', ids: [...] } }`.
-    if (
-      record.ids &&
-      typeof record.ids === 'object' &&
-      !Array.isArray(record.ids) &&
-      typeof (record.ids as Record<string, unknown>).type === 'string' &&
-      Array.isArray((record.ids as Record<string, unknown>).ids)
-    ) {
-      const typedIds = record.ids as { type: string; ids: unknown[] };
-      if (typedIds.type === 'envelopeId') {
-        addStringOrArray(envelopeIds, typedIds.ids);
-      } else if (typedIds.type === 'documentId') {
-        addTypedEnvelopeIdOrArray(envelopeIds, numericDocumentIds, typedIds.ids);
-      } else if (typedIds.type === 'templateId') {
-        addTypedEnvelopeIdOrArray(envelopeIds, numericTemplateIds, typedIds.ids);
       }
     }
 

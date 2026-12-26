@@ -3,6 +3,7 @@ import { AppError, AppErrorCode } from '../../errors/app-error';
 import { DataContentType, ZDataContentMetaSchema } from '../../types/data-content-meta';
 import { generateDatabaseId } from '../../universal/id';
 import { putFileServerSide } from '../../universal/upload/put-file.server';
+import type { TenantKeyScope } from '../../universal/upload/tenant-key';
 import { getNormalizedImageFileName, type NormalizeImageOptions, normalizeImage } from './normalize-image';
 
 export type CreateDataContentImageOptions = {
@@ -11,9 +12,10 @@ export type CreateDataContentImageOptions = {
     arrayBuffer: () => Promise<ArrayBuffer>;
   };
   normalizeOptions?: NormalizeImageOptions;
+  tenant?: TenantKeyScope;
 };
 
-export const createDataContentImage = async ({ file, normalizeOptions }: CreateDataContentImageOptions) => {
+export const createDataContentImage = async ({ file, normalizeOptions, tenant }: CreateDataContentImageOptions) => {
   const normalized = await normalizeImage(Buffer.from(await file.arrayBuffer()), normalizeOptions);
 
   const fileName = getNormalizedImageFileName(file.name, normalized.mimeType);
@@ -35,11 +37,14 @@ export const createDataContentImage = async ({ file, normalizeOptions }: CreateD
     });
   }
 
-  const { type, data } = await putFileServerSide({
-    name: fileName,
-    type: normalized.mimeType,
-    arrayBuffer: async () => Promise.resolve(normalized.buffer),
-  });
+  const { type, data } = await putFileServerSide(
+    {
+      name: fileName,
+      type: normalized.mimeType,
+      arrayBuffer: async () => Promise.resolve(normalized.buffer),
+    },
+    tenant ? { tenant } : undefined,
+  );
 
   return await prisma.dataContent.create({
     data: {

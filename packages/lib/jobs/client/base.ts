@@ -26,4 +26,8 @@ export abstract class BaseJobProvider {
   public startCron(): void {
     // No-op by default — providers override if needed.
   }
+
+  public async close(): Promise<void> {
+    // No-op by default — providers override to drain in-flight jobs on shutdown.
+  }
 }

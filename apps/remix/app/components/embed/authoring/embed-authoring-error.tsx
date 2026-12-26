@@ -1,6 +1,7 @@
 import { Trans } from '@lingui/react/macro';
 import { match } from 'ts-pattern';
 
+import { AppFooter } from '~/components/general/app-footer';
 import { ZEmbedAuthoringErrorReasonSchema } from '~/utils/embed-authoring-error';
 
 export type EmbedAuthoringErrorProps = {
@@ -64,7 +65,7 @@ export const EmbedAuthoringError = ({ reason }: EmbedAuthoringErrorProps) => {
     .exhaustive();
 
   return (
-    <div className="flex min-h-[100dvh] items-center justify-center bg-background p-6">
+    <div className="flex min-h-[100dvh] flex-col items-center justify-center bg-background p-6">
       <div className="w-full max-w-lg">
         <p className="font-medium text-muted-foreground text-sm">
           <Trans>Embedded editor</Trans>
@@ -91,6 +92,7 @@ export const EmbedAuthoringError = ({ reason }: EmbedAuthoringErrorProps) => {
           </div>
         )}
       </div>
+      <AppFooter />
     </div>
   );
 };

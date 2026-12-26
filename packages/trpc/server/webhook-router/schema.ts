@@ -1,4 +1,8 @@
 import { isPrivateUrl } from '@documenso/lib/server-only/webhooks/is-private-url';
+import {
+  isValidWebhookV2Secret,
+  WEBHOOK_V2_SECRET_PREFIX,
+} from '@documenso/lib/server-only/webhooks/v2/sign-webhook-request';
 import { URL_PATTERN } from '@documenso/lib/types/name';
 import { WebhookTriggerEvents } from '@prisma/client';
 import { z } from 'zod';
@@ -22,7 +26,12 @@ export const ZCreateWebhookRequestSchema = z.object({
   eventTriggers: z
     .array(z.nativeEnum(WebhookTriggerEvents))
     .min(1, { message: 'At least one event trigger is required' }),
-  secret: z.string().nullable(),
+  secret: z
+    .string()
+    .nullable()
+    .refine((value) => !value || !value.startsWith(WEBHOOK_V2_SECRET_PREFIX) || isValidWebhookV2Secret(value), {
+      message: 'Standard Webhooks (whsec_) secrets must be valid base64 encoding at least 16 bytes',
+    }),
   enabled: z.boolean(),
 });
 

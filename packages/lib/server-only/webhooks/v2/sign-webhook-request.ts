@@ -36,6 +36,10 @@ const decodeWebhookV2Key = (secret: string): Buffer | null => {
   return key;
 };
 
+export const isValidWebhookV2Secret = (secret: string): boolean => {
+  return decodeWebhookV2Key(secret) !== null;
+};
+
 /**
  * Build the Standard Webhooks headers for a request, so receivers can verify it with an existing library.
  *

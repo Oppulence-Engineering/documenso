@@ -18,7 +18,7 @@ import { z } from 'zod';
 
 import type { HonoEnv } from '../../router';
 import { assertTokenFileAccess } from './assert-token-file-access';
-import { checkEnvelopeFileAccess, handleEnvelopeItemFileRequest, resolveFileUploadUserId } from './files.helpers';
+import { checkEnvelopeFileAccess, handleEnvelopeItemFileRequest, resolveFileUploadAuth } from './files.helpers';
 import {
   ZGetEnvelopeItemFileDownloadRequestParamsSchema,
   ZGetEnvelopeItemFileRequestParamsSchema,
@@ -40,9 +40,9 @@ export const filesRoute = new Hono<HonoEnv>()
    */
   .post('/upload-pdf', sValidator('form', ZUploadPdfRequestSchema), async (c) => {
     try {
-      const userId = await resolveFileUploadUserId(c);
+      const uploadAuth = await resolveFileUploadAuth(c);
 
-      if (!userId) {
+      if (!uploadAuth) {
         return c.json({ error: 'Unauthorized' }, 401);
       }
 
@@ -61,7 +61,16 @@ export const filesRoute = new Hono<HonoEnv>()
         return c.json({ error: 'File too large' }, 400);
       }
 
-      const { documentData } = await putNormalizedPdfFileServerSide(file);
+      const { documentData } = await putNormalizedPdfFileServerSide(
+        file,
+        uploadAuth.teamId
+          ? {
+              tenant: {
+                teamId: uploadAuth.teamId,
+              },
+            }
+          : undefined,
+      );
 
       // Parsed so the response cannot drift from the shape `putPdfFile` reads
       // on the client, and so the file bytes are stripped rather than sent back.
@@ -323,6 +332,7 @@ export const filesRoute = new Hono<HonoEnv>()
       const cookieValue = createRecipientOtpSessionCookieValue({
         envelopeId: recipient.envelopeId,
         recipientId: recipient.id,
+        existingCookieHeader: c.req.header('cookie'),
       });
 
       const isSecure = c.req.url.startsWith('https://') || c.req.header('x-forwarded-proto') === 'https';

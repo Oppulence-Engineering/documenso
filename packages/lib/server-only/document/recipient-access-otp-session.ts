@@ -4,12 +4,19 @@ import { env } from '../../utils/env';
 
 export const RECIPIENT_OTP_SESSION_COOKIE_NAME = 'documenso_recipient_otp_access';
 export const DEFAULT_RECIPIENT_OTP_SESSION_TTL_MS = 30 * 60 * 1000;
+const MAX_OTP_SESSION_GRANTS = 10;
 
-type RecipientOtpSessionPayload = {
+type RecipientOtpGrant = {
   envelopeId: string;
   recipientId: number;
   exp: number;
 };
+
+type RecipientOtpSessionPayload =
+  | RecipientOtpGrant
+  | {
+      grants: RecipientOtpGrant[];
+    };
 
 const deriveSigningKey = (secretOverride?: string): Buffer => {
   const baseSecret =
@@ -26,8 +33,68 @@ const signPayload = (encodedPayload: string, key: Buffer): string => {
   return createHmac('sha256', key).update(encodedPayload, 'utf8').digest('base64url');
 };
 
+const parseVerifiedGrants = ({
+  cookieHeader,
+  nowMs,
+  secret,
+}: {
+  cookieHeader: string | null | undefined;
+  nowMs: number;
+  secret?: string;
+}): RecipientOtpGrant[] => {
+  const rawToken = extractCookieValue(cookieHeader, RECIPIENT_OTP_SESSION_COOKIE_NAME);
+
+  if (!rawToken) {
+    return [];
+  }
+
+  const dotIndex = rawToken.indexOf('.');
+
+  if (dotIndex <= 0 || dotIndex === rawToken.length - 1) {
+    return [];
+  }
+
+  const encodedPayload = rawToken.slice(0, dotIndex);
+  const providedSig = rawToken.slice(dotIndex + 1);
+
+  let expectedSig: string;
+  try {
+    expectedSig = signPayload(encodedPayload, deriveSigningKey(secret));
+  } catch {
+    return [];
+  }
+
+  const providedBuf = Buffer.from(providedSig, 'utf8');
+  const expectedBuf = Buffer.from(expectedSig, 'utf8');
+
+  if (providedBuf.length !== expectedBuf.length || !timingSafeEqual(providedBuf, expectedBuf)) {
+    return [];
+  }
+
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(encodedPayload, 'base64url').toString('utf8'),
+    ) as Partial<RecipientOtpSessionPayload>;
+
+    const rawGrants =
+      'grants' in parsed && Array.isArray(parsed.grants) ? parsed.grants : [parsed as Partial<RecipientOtpGrant>];
+
+    return rawGrants.filter(
+      (grant): grant is RecipientOtpGrant =>
+        typeof grant?.envelopeId === 'string' &&
+        typeof grant?.recipientId === 'number' &&
+        typeof grant?.exp === 'number' &&
+        grant.exp > nowMs,
+    );
+  } catch {
+    return [];
+  }
+};
+
 /**
  * Creates a short-lived HMAC-signed cookie token bound strictly to `(envelopeId, recipientId)`.
+ * When `existingCookieHeader` is provided, valid unexpired grants for other envelopes are preserved
+ * (capped at 10 entries) so multi-envelope signing sessions do not overwrite prior OTP grants.
  */
 export const createRecipientOtpSessionCookieValue = ({
   envelopeId,
@@ -35,18 +102,31 @@ export const createRecipientOtpSessionCookieValue = ({
   ttlMs = DEFAULT_RECIPIENT_OTP_SESSION_TTL_MS,
   nowMs = Date.now(),
   secret,
+  existingCookieHeader,
 }: {
   envelopeId: string;
   recipientId: number;
   ttlMs?: number;
   nowMs?: number;
   secret?: string;
+  existingCookieHeader?: string | null;
 }): string => {
-  const payload: RecipientOtpSessionPayload = {
+  const existingGrants = existingCookieHeader
+    ? parseVerifiedGrants({
+        cookieHeader: existingCookieHeader,
+        nowMs,
+        secret,
+      }).filter((grant) => !(grant.envelopeId === envelopeId && grant.recipientId === recipientId))
+    : [];
+
+  const nextGrant: RecipientOtpGrant = {
     envelopeId,
     recipientId,
     exp: nowMs + ttlMs,
   };
+
+  const grants = [...existingGrants, nextGrant].slice(-MAX_OTP_SESSION_GRANTS);
+  const payload: RecipientOtpSessionPayload = grants.length === 1 ? nextGrant : { grants };
 
   const encodedPayload = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
   const signature = signPayload(encodedPayload, deriveSigningKey(secret));
@@ -91,53 +171,13 @@ export const verifyRecipientOtpSessionCookie = ({
   nowMs?: number;
   secret?: string;
 }): boolean => {
-  const rawToken = extractCookieValue(cookieHeader, RECIPIENT_OTP_SESSION_COOKIE_NAME);
+  const grants = parseVerifiedGrants({
+    cookieHeader,
+    nowMs,
+    secret,
+  });
 
-  if (!rawToken) {
-    return false;
-  }
-
-  const dotIndex = rawToken.indexOf('.');
-
-  if (dotIndex <= 0 || dotIndex === rawToken.length - 1) {
-    return false;
-  }
-
-  const encodedPayload = rawToken.slice(0, dotIndex);
-  const providedSig = rawToken.slice(dotIndex + 1);
-
-  let expectedSig: string;
-  try {
-    expectedSig = signPayload(encodedPayload, deriveSigningKey(secret));
-  } catch {
-    return false;
-  }
-
-  const providedBuf = Buffer.from(providedSig, 'utf8');
-  const expectedBuf = Buffer.from(expectedSig, 'utf8');
-
-  if (providedBuf.length !== expectedBuf.length || !timingSafeEqual(providedBuf, expectedBuf)) {
-    return false;
-  }
-
-  try {
-    const parsed = JSON.parse(
-      Buffer.from(encodedPayload, 'base64url').toString('utf8'),
-    ) as Partial<RecipientOtpSessionPayload>;
-
-    if (
-      parsed.envelopeId !== envelopeId ||
-      parsed.recipientId !== recipientId ||
-      typeof parsed.exp !== 'number' ||
-      parsed.exp <= nowMs
-    ) {
-      return false;
-    }
-
-    return true;
-  } catch {
-    return false;
-  }
+  return grants.some((grant) => grant.envelopeId === envelopeId && grant.recipientId === recipientId);
 };
 
 export const buildRecipientOtpSetCookieHeader = (

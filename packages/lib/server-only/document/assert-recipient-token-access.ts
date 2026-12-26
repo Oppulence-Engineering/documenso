@@ -1,4 +1,5 @@
 import { prisma } from '@documenso/prisma';
+import { EnvelopeType } from '@prisma/client';
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
 import { isRecipientAuthorized } from './is-recipient-authorized';
@@ -28,6 +29,7 @@ export const assertRecipientTokenAccess = async ({
       envelope: {
         select: {
           id: true,
+          type: true,
           authOptions: true,
         },
       },
@@ -53,6 +55,7 @@ export const assertRecipientTokenAccess = async ({
     recipient,
     userId,
     hasVerifiedAccess2FASession,
+    isDirectTemplate: recipient.envelope.type === EnvelopeType.TEMPLATE,
   });
 
   if (!isAuthorized) {

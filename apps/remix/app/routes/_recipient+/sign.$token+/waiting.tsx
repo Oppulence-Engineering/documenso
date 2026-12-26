@@ -38,10 +38,13 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     recipientId: recipient.id,
   });
 
+  // The waiting screen exposes no document contents or metadata — only "Waiting for your turn"
+  // and team branding — so out-of-turn sequential recipients must not 404 before OTP verification.
   const document = await getDocumentAndSenderByToken({
     token,
     userId: user?.id,
     hasVerifiedAccess2FASession,
+    requireAccessAuth: false,
   }).catch(() => null);
 
   if (!document) {

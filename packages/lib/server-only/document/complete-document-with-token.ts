@@ -18,7 +18,7 @@ import { DateTime } from 'luxon';
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
 import { jobs } from '../../jobs/client';
-import type { TRecipientAccessAuth } from '../../types/document-auth';
+import { DocumentAccessAuth, type TRecipientAccessAuth } from '../../types/document-auth';
 import { isTspEnvelope } from '../../types/signature-level';
 import { mapEnvelopeToWebhookDocumentPayload, ZWebhookDocumentSchema } from '../../types/webhook-payload';
 import { extractDocumentAuthMethods } from '../../utils/document-auth';
@@ -32,6 +32,7 @@ import { assertSenderNotDisabled } from '../user/assert-user-not-disabled';
 import { triggerWebhook } from '../webhooks/trigger/trigger-webhook';
 import { assertRecipientAccess2FA } from './assert-recipient-access-2fa';
 import { assertRecipientCanComplete } from './assert-recipient-can-complete';
+import { isRecipientAuthorized } from './is-recipient-authorized';
 
 export type CompleteDocumentWithTokenOptions = {
   token: string;
@@ -117,6 +118,28 @@ export const completeDocumentWithToken = async ({
       throw new AppError(AppErrorCode.RECIPIENT_OUT_OF_TURN, {
         message: `Recipient ${recipient.id} attempted to complete the document before it was their turn`,
         statusCode: 400,
+      });
+    }
+  }
+
+  const { derivedRecipientAccessAuth } = extractDocumentAuthMethods({
+    documentAuth: envelope.authOptions,
+    recipientAuth: recipient.authOptions,
+  });
+
+  if (derivedRecipientAccessAuth.includes(DocumentAccessAuth.ACCOUNT)) {
+    const isAccountAuthorized = await isRecipientAuthorized({
+      type: 'ACCESS',
+      documentAuthOptions: envelope.authOptions,
+      recipient,
+      userId,
+      hasVerifiedAccess2FASession: true,
+    });
+
+    if (!isAccountAuthorized) {
+      throw new AppError(AppErrorCode.UNAUTHORIZED, {
+        message: 'Account authentication required',
+        statusCode: 403,
       });
     }
   }

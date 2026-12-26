@@ -148,8 +148,79 @@ export class BullMQJobProvider extends BaseJobProvider {
     }
   }
 
+  private async waitForProducerReady(): Promise<void> {
+    if (this._producerConnection.status === 'ready') {
+      return;
+    }
+
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+
+      const cleanup = () => {
+        clearTimeout(timeoutHandle);
+        this._producerConnection.off('ready', onReady);
+        this._producerConnection.off('error', onError);
+        this._producerConnection.off('close', onClose);
+      };
+
+      const onReady = () => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        cleanup();
+        resolve();
+      };
+
+      const onError = (error: Error) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        cleanup();
+        reject(error);
+      };
+
+      const onClose = () => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        cleanup();
+        reject(new Error('[JOBS]: Redis producer connection closed before becoming ready'));
+      };
+
+      const timeoutHandle = setTimeout(() => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        cleanup();
+        reject(new Error(`[JOBS]: Redis producer connection not ready after ${PRODUCER_ENQUEUE_TIMEOUT_MS}ms`));
+      }, PRODUCER_ENQUEUE_TIMEOUT_MS);
+
+      this._producerConnection.once('ready', onReady);
+      this._producerConnection.once('error', onError);
+      this._producerConnection.once('close', onClose);
+    });
+  }
+
+  public override async close(): Promise<void> {
+    await Promise.allSettled([this._worker.close(), this._queue.close(), this._dlqQueue.close()]);
+    this._connection.disconnect();
+    this._producerConnection.disconnect();
+  }
+
   public async triggerJob(options: SimpleTriggerJobOptions) {
     const eligibleJobs = Object.values(this._jobDefinitions).filter((job) => job.trigger.name === options.name);
+
+    if (eligibleJobs.length === 0) {
+      return;
+    }
+
+    // Fail fast BEFORE creating BackgroundJob rows or calling _queue.add so a timed-out
+    // enqueue cannot sit inside BullMQ's waitUntilReady() and fire retroactively on reconnect.
+    await this.waitForProducerReady();
 
     await Promise.all(
       eligibleJobs.map(async (job) => {
@@ -189,6 +260,20 @@ export class BullMQJobProvider extends BaseJobProvider {
               }, PRODUCER_ENQUEUE_TIMEOUT_MS);
             }),
           ]);
+        } catch (error) {
+          await prisma.backgroundJob
+            .update({
+              where: {
+                id: backgroundJob.id,
+              },
+              data: {
+                status: BackgroundJobStatus.FAILED,
+                completedAt: new Date(),
+              },
+            })
+            .catch(() => null);
+
+          throw error;
         } finally {
           if (timeoutHandle) {
             clearTimeout(timeoutHandle);

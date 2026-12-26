@@ -2745,7 +2745,7 @@ msgid "By enabling 2FA, you will be required to enter a code from your authentic
 msgstr "Po włączeniu weryfikacji dwuetapowej konieczne będzie wpisanie kodu z aplikacji uwierzytelniającej przy każdym logowaniu za pomocą hasła."
 
 #: apps/remix/app/routes/_unauthenticated+/articles.signature-disclosure.tsx
-msgid "By proceeding to use the electronic signature service provided by Hill, you affirm that you have read and understood this disclosure. You agree to all terms and conditions related to the use of electronic signatures and electronic transactions as outlined herein."
+msgid "By proceeding to use the electronic signature service provided by Oppulence Sign, you affirm that you have read and understood this disclosure. You agree to all terms and conditions related to the use of electronic signatures and electronic transactions as outlined herein."
 msgstr ""
 
 #: apps/remix/app/components/general/document-signing/document-signing-disclosure.tsx
@@ -3183,6 +3183,10 @@ msgstr "Szczegóły firmy i strona internetowa w stopkach"
 msgid "Compare signing activity across organisations"
 msgstr ""
 
+#: apps/remix/app/routes/_unauthenticated+/verify.tsx
+msgid "Compare the SHA-256 checksums below against your sealed PDF and PAdES-B-LTA digital signature to confirm document integrity."
+msgstr ""
+
 #: apps/remix/app/components/embed/embed-direct-template-client-page.tsx
 #: apps/remix/app/components/embed/embed-direct-template-client-page.tsx
 #: apps/remix/app/components/embed/embed-document-signing-page-v1.tsx
@@ -3226,6 +3230,10 @@ msgstr "Zakończono"
 #: apps/remix/app/components/tables/admin-document-recipients-table.tsx
 msgid "Completed At"
 msgstr "Zakończono"
+
+#: packages/lib/server-only/pdf/render-certificate.ts
+msgid "Completed At (UTC)"
+msgstr ""
 
 #: packages/email/templates/document-completed.tsx
 #: packages/email/templates/document-self-signed.tsx
@@ -4712,6 +4720,10 @@ msgstr "Identyfikator dokumentu (starsza wersja)"
 msgid "Document inbox"
 msgstr "Skrzynka odbiorcza"
 
+#: packages/lib/server-only/pdf/render-certificate.ts
+msgid "Document Integrity & Cryptographic Verification"
+msgstr ""
+
 #: apps/remix/app/components/embed/authoring/configure-document-upload.tsx
 msgid "Document is already uploaded"
 msgstr "Dokument został już przesłany"
@@ -5787,6 +5799,7 @@ msgid "Envelope distributed"
 msgstr "Wysłano kopertę"
 
 #: apps/remix/app/routes/_internal+/[__htmltopdf]+/audit-log.tsx
+#: apps/remix/app/routes/_unauthenticated+/verify.tsx
 #: packages/lib/server-only/pdf/render-audit-logs.ts
 #: packages/lib/server-only/pdf/render-audit-logs.ts
 #: packages/lib/server-only/pdf/render-audit-logs.ts
@@ -5934,6 +5947,10 @@ msgstr "Wystąpił błąd podczas przesyłania pliku"
 #: apps/remix/app/components/general/app-command-menu.tsx
 msgid "esc"
 msgstr "esc"
+
+#: packages/lib/server-only/pdf/render-certificate.ts
+msgid "ESIGN Consent"
+msgstr ""
 
 #: apps/remix/app/components/general/webhook-logs-sheet.tsx
 #: apps/remix/app/components/tables/webhook-calls-table.tsx
@@ -8217,6 +8234,10 @@ msgstr "Nie znaleziono wyników"
 msgid "No results found."
 msgstr "Nie znaleziono wyników."
 
+#: apps/remix/app/routes/_unauthenticated+/verify.tsx
+msgid "No sealed cryptographic proof was found for the provided envelope identifier."
+msgstr ""
+
 #: packages/ui/primitives/document-flow/missing-signature-field-dialog.tsx
 msgid "No signature field found"
 msgstr "Nie znaleziono pola podpisu"
@@ -8294,6 +8315,10 @@ msgstr "Strona nie została znaleziona"
 #: apps/remix/app/routes/embed+/_v0+/_layout.tsx
 msgid "Not Found"
 msgstr "Nie znaleziono"
+
+#: packages/lib/server-only/pdf/render-certificate.ts
+msgid "Not recorded"
+msgstr ""
 
 #: apps/remix/app/components/general/admin-global-settings-section.tsx
 msgid "Not set"
@@ -8488,10 +8513,6 @@ msgstr "Otwórz menu"
 #: apps/remix/app/components/general/stack-avatars-with-tooltip.tsx
 msgid "Opened"
 msgstr "Otwarto"
-
-#: apps/remix/app/components/general/app-footer.tsx
-msgid "Oppulence Sign is based on Documenso, © Documenso, Inc. and Hill Technologies Inc., licensed under AGPL-3.0. <0>Source code</0>"
-msgstr ""
 
 #: apps/remix/app/components/dialogs/account-delete-dialog.tsx
 msgid "Oppulence Sign will delete <0>all of your documents</0>, along with all of your completed documents, signatures, and all other resources belonging to your Account."
@@ -8947,6 +8968,10 @@ msgstr "Oczekujące zaproszenia"
 msgid "Pending Organisation Invites"
 msgstr "Oczekujące zaproszenia do organizacji"
 
+#: packages/lib/server-only/pdf/render-certificate.ts
+msgid "Pending Seal"
+msgstr ""
+
 #: apps/remix/app/routes/_authenticated+/admin+/organisations.$id.tsx
 msgid "People with access to this organisation."
 msgstr "Użytkownicy z dostępem do organizacji."
@@ -9263,9 +9288,18 @@ msgstr "Pozycja X:"
 msgid "Pos Y:"
 msgstr "Pozycja Y:"
 
+#: apps/remix/app/routes/_unauthenticated+/verify.tsx
+msgid "Post-Seal PDF SHA-256"
+msgstr ""
+
 #: apps/remix/app/components/dialogs/template-bulk-send-dialog.tsx
 msgid "Pre-formatted CSV template with example data."
 msgstr "Wstępnie sformatowany szablon CSV z przykładowymi danymi."
+
+#: apps/remix/app/routes/_unauthenticated+/verify.tsx
+#: packages/lib/server-only/pdf/render-certificate.ts
+msgid "Pre-Seal Document SHA-256"
+msgstr ""
 
 #: packages/lib/utils/settings-nav.ts
 #: packages/lib/utils/settings-nav.ts
@@ -10052,6 +10086,10 @@ msgstr "Wyślij ponownie kopertę"
 msgid "Resend verification"
 msgstr "Wyślij ponownie wiadomość weryfikacyjną"
 
+#: apps/remix/app/components/general/document-signing/document-signing-otp-gate.tsx
+msgid "Resend verification code"
+msgstr ""
+
 #: apps/remix/app/components/forms/public-profile-form.tsx
 #: apps/remix/app/components/general/organisation-usage-reset-button.tsx
 #: apps/remix/app/routes/_authenticated+/t.$teamUrl+/documents._index.tsx
@@ -10275,9 +10313,21 @@ msgstr "Zapisywanie nie powiodło się"
 msgid "Save Template"
 msgstr "Zapisz szablon"
 
+#: packages/lib/server-only/pdf/render-certificate.ts
+msgid "Scan to Verify"
+msgstr ""
+
 #: apps/remix/app/routes/_authenticated+/admin+/unsealed-documents._index.tsx
 msgid "Seal job triggered"
 msgstr "Rozpoczęto zapieczętowanie dokumentu"
+
+#: apps/remix/app/routes/_unauthenticated+/verify.tsx
+msgid "Sealed At (UTC)"
+msgstr ""
+
+#: apps/remix/app/routes/_unauthenticated+/verify.tsx
+msgid "Sealed Document Proof Verified"
+msgstr ""
 
 #: apps/remix/app/routes/_authenticated+/admin+/documents.$id.tsx
 msgid "Sealing job started"
@@ -10725,6 +10775,10 @@ msgstr "Wyślij wiadomość testową"
 msgid "Send Test Email"
 msgstr "Wyślij wiadomość testową"
 
+#: apps/remix/app/components/general/document-signing/document-signing-otp-gate.tsx
+msgid "Send verification code"
+msgstr ""
+
 #: apps/remix/app/components/tables/documents-table-sender-filter.tsx
 #: apps/remix/app/components/tables/documents-table.tsx
 #: apps/remix/app/components/tables/inbox-table.tsx
@@ -11155,6 +11209,10 @@ msgstr "Certyfikat podpisu"
 msgid "Signing certificate provided by"
 msgstr "Certyfikat podpisu został dostarczony przez"
 
+#: apps/remix/app/routes/_unauthenticated+/verify.tsx
+msgid "Signing Certificate SHA-256 Thumbprint"
+msgstr ""
+
 #: packages/lib/jobs/definitions/emails/send-document-completed-emails.handler.ts
 #: packages/lib/jobs/definitions/emails/send-document-completed-emails.handler.ts
 msgid "Signing Complete!"
@@ -11468,6 +11526,7 @@ msgstr "Statystyki"
 #: apps/remix/app/routes/_authenticated+/admin+/documents._index.tsx
 #: apps/remix/app/routes/_authenticated+/t.$teamUrl+/settings.webhooks._index.tsx
 #: apps/remix/app/routes/_internal+/[__htmltopdf]+/audit-log.tsx
+#: apps/remix/app/routes/_unauthenticated+/verify.tsx
 #: packages/lib/server-only/pdf/render-audit-logs.ts
 msgid "Status"
 msgstr "Status"
@@ -12810,6 +12869,10 @@ msgstr "Dokument jest podpisywany zgodnie z ustaloną kolejnością. Gdy nadejdz
 msgid "This document is using legacy field insertion, we recommend using the new field insertion method for more accurate results."
 msgstr "Dokument używa starszej metody wstawiania pól. Zalecamy użycie nowej metody."
 
+#: apps/remix/app/components/general/document-signing/document-signing-otp-gate.tsx
+msgid "This document requires one-time verification for <0>{email}</0> before it can be viewed."
+msgstr ""
+
 #: apps/remix/app/components/general/envelope-signing/envelope-signing-complete-dialog.tsx
 msgid "This document was already signed and no further action was taken."
 msgstr "Dokument został już podpisany. Nie musisz nic więcej robić."
@@ -13069,6 +13132,10 @@ msgstr "Strefa czasowa"
 #: packages/ui/primitives/template-flow/add-template-settings.tsx
 msgid "Time Zone"
 msgstr "Strefa czasowa"
+
+#: apps/remix/app/routes/_unauthenticated+/verify.tsx
+msgid "Timestamp Authority"
+msgstr ""
 
 #: apps/remix/app/components/dialogs/envelope-rename-dialog.tsx
 #: apps/remix/app/components/embed/authoring/configure-document-view.tsx
@@ -13517,6 +13584,10 @@ msgstr "Nie można przesłać grafiki"
 msgid "Unauthorized"
 msgstr "Nieautoryzowany"
 
+#: packages/lib/server-only/pdf/render-certificate.ts
+msgid "Unavailable"
+msgstr ""
+
 #: apps/remix/app/components/general/analytics/analytics-template-usage-card.tsx
 msgid "Unavailable template"
 msgstr "Niedostępny szablon"
@@ -13548,6 +13619,7 @@ msgstr "Rozgrupuj"
 #: apps/remix/app/routes/_internal+/[__htmltopdf]+/certificate.tsx
 #: apps/remix/app/routes/_internal+/[__htmltopdf]+/certificate.tsx
 #: apps/remix/app/routes/_internal+/[__htmltopdf]+/certificate.tsx
+#: packages/lib/server-only/pdf/render-certificate.ts
 #: packages/lib/server-only/pdf/render-certificate.ts
 #: packages/lib/server-only/pdf/render-certificate.ts
 #: packages/lib/server-only/pdf/render-certificate.ts
@@ -14012,6 +14084,10 @@ msgstr "Walidacja"
 msgid "Value"
 msgstr "Wartość"
 
+#: apps/remix/app/components/general/document-signing/document-signing-otp-gate.tsx
+msgid "Verification code"
+msgstr ""
+
 #: packages/email/template-components/template-access-auth-2fa.tsx
 msgid "Verification Code Required"
 msgstr "Kod weryfikacyjny jest wymagany"
@@ -14024,9 +14100,25 @@ msgstr "Wiadomość weryfikacyjna została wysłana"
 msgid "Verification email sent successfully."
 msgstr "Wiadomość weryfikacyjna została wysłana."
 
+#: packages/lib/server-only/pdf/render-certificate.ts
+msgid "Verification Lookup"
+msgstr ""
+
+#: apps/remix/app/routes/_unauthenticated+/verify.tsx
+msgid "Verification Record Not Found"
+msgstr ""
+
+#: apps/remix/app/components/general/document-signing/document-signing-otp-gate.tsx
+msgid "Verification required"
+msgstr ""
+
 #: apps/remix/app/components/general/document-signing/access-auth-2fa-form.tsx
 msgid "Verify & Complete"
 msgstr "Zweryfikuj i zakończ"
+
+#: apps/remix/app/components/general/document-signing/document-signing-otp-gate.tsx
+msgid "Verify and view document"
+msgstr ""
 
 #: apps/remix/app/components/dialogs/organisation-email-domain-records-dialog.tsx
 msgid "Verify Domain"

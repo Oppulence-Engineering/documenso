@@ -20,6 +20,7 @@ import { data, isRouteErrorResponse } from 'react-router';
 import { match } from 'ts-pattern';
 
 import { SignInForm } from '~/components/forms/signin';
+import { AppFooter } from '~/components/general/app-footer';
 import { BrandingLogo } from '~/components/general/branding-logo';
 
 import type { Route } from './+types/popup';
@@ -369,6 +370,7 @@ const EmbedAuthPopupLayout = ({ children, isCsc = false }: { children: ReactNode
       </div>
 
       {children}
+      <AppFooter />
     </div>
   );
 };

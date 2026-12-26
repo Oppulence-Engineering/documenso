@@ -13,6 +13,7 @@ import {
 } from './get-multi-sign-document.types';
 
 export const getMultiSignDocumentRoute = maybeAuthenticatedProcedure
+  .meta({ allowEmbedSession: true })
   .input(ZGetMultiSignDocumentRequestSchema)
   .output(ZGetMultiSignDocumentResponseSchema)
   .query(async ({ input, ctx }) => {

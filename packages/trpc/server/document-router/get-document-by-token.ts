@@ -1,4 +1,5 @@
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
+import { assertRecipientTokenAccess } from '@documenso/lib/server-only/document/assert-recipient-token-access';
 import { prisma } from '@documenso/prisma';
 import { EnvelopeType } from '@prisma/client';
 
@@ -10,6 +11,12 @@ export const getDocumentByTokenRoute = authenticatedProcedure
   .output(ZGetDocumentByTokenResponseSchema)
   .query(async ({ input, ctx }) => {
     const { token } = input;
+
+    await assertRecipientTokenAccess({
+      token,
+      cookieHeader: ctx.req.headers.get('cookie'),
+      userId: ctx.user.id,
+    });
 
     const envelope = await prisma.envelope.findFirst({
       where: {

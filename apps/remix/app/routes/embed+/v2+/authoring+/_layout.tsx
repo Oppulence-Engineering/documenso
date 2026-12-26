@@ -15,6 +15,7 @@ import { OrganisationMemberRole, OrganisationType, TeamMemberRole } from '@prism
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { isRouteErrorResponse, Outlet, redirect, useLoaderData } from 'react-router';
 
+import { getEmbedAllowedOriginsForTeamId } from '~/../server/embed-csp';
 import { AppFooter } from '~/components/general/app-footer';
 import { TeamProvider } from '~/providers/team';
 import { injectCss } from '~/utils/css-vars';
@@ -39,20 +40,23 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
     throw redirect(getEmbedAuthoringErrorPath('v2', 'invalid-token'));
   }
 
-  const organisationClaim = await getOrganisationClaimByTeamId({
-    teamId: result.teamId,
-  });
-
-  const teamSettings = await getTeamSettings({
-    userId: result.userId,
-    teamId: result.teamId,
-  });
+  const [organisationClaim, teamSettings, embedAllowedOrigins] = await Promise.all([
+    getOrganisationClaimByTeamId({
+      teamId: result.teamId,
+    }),
+    getTeamSettings({
+      userId: result.userId,
+      teamId: result.teamId,
+    }),
+    getEmbedAllowedOriginsForTeamId(result.teamId),
+  ]);
 
   return {
     token,
     userId: result.userId,
     teamId: result.teamId,
     organisationClaim,
+    embedAllowedOrigins,
     preferences: {
       aiFeaturesEnabled: teamSettings.aiFeaturesEnabled,
     },
@@ -60,7 +64,7 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
 };
 
 export default function AuthoringLayout() {
-  const { token, teamId, organisationClaim, preferences } = useLoaderData<typeof loader>();
+  const { token, teamId, organisationClaim, embedAllowedOrigins, preferences } = useLoaderData<typeof loader>();
 
   const [hasFinishedInit, setHasFinishedInit] = useState(false);
 
@@ -150,7 +154,7 @@ export default function AuthoringLayout() {
           >
             {hasFinishedInit ? (
               <>
-                <Outlet />
+                <Outlet context={{ embedAllowedOrigins }} />
                 <AppFooter />
               </>
             ) : (
@@ -183,6 +187,7 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
         <Trans>An error occurred</Trans>
         {errorCode}
       </p>
+      <AppFooter />
     </div>
   );
 }

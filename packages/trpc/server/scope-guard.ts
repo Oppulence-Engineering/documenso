@@ -7,6 +7,7 @@ import {
 import type { ApiScope } from '@documenso/lib/server-only/public-api/resolve-api-token-scope';
 import type { ApiRequestMetadata } from '@documenso/lib/universal/extract-request-metadata';
 import { prisma } from '@documenso/prisma';
+import { EnvelopeType, TemplateType } from '@prisma/client';
 import { experimental_standaloneMiddleware } from '@trpc/server';
 
 import type { TrpcRouteMeta } from './trpc-instance';
@@ -191,26 +192,46 @@ export const enforceApiTokenScope = experimental_standaloneMiddleware<{
 
     const ownedEnvelopes = await prisma.envelope.findMany({
       where: {
-        OR: [
-          ...(secondaryRefs.envelopeIds.length > 0
-            ? [
-                {
-                  id: {
-                    in: secondaryRefs.envelopeIds,
-                  },
-                },
-              ]
-            : []),
+        AND: [
           {
-            secondaryId: {
-              in: candidateSecondaryIds,
-            },
+            OR: [
+              ...(secondaryRefs.envelopeIds.length > 0
+                ? [
+                    {
+                      id: {
+                        in: secondaryRefs.envelopeIds,
+                      },
+                    },
+                  ]
+                : []),
+              {
+                secondaryId: {
+                  in: candidateSecondaryIds,
+                },
+              },
+            ],
           },
+          scopedTeamId !== null
+            ? {
+                OR: [
+                  {
+                    teamId: scopedTeamId,
+                  },
+                  {
+                    type: EnvelopeType.TEMPLATE,
+                    templateType: TemplateType.ORGANISATION,
+                    team: {
+                      organisationId: scopedOrganisationId,
+                    },
+                  },
+                ],
+              }
+            : {
+                team: {
+                  organisationId: scopedOrganisationId,
+                },
+              },
         ],
-        team: {
-          organisationId: scopedOrganisationId,
-          ...(scopedTeamId !== null ? { id: scopedTeamId } : {}),
-        },
       },
       select: {
         id: true,

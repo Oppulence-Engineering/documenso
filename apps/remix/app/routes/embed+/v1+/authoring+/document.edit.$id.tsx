@@ -17,7 +17,7 @@ import { msg } from '@lingui/core/macro';
 import { useLingui } from '@lingui/react';
 import { DocumentDistributionMethod, DocumentSigningOrder, SigningStatus } from '@prisma/client';
 import { useLayoutEffect, useMemo, useState } from 'react';
-import { redirect, useLoaderData } from 'react-router';
+import { redirect, useLoaderData, useOutletContext } from 'react-router';
 import { ConfigureDocumentProvider } from '~/components/embed/authoring/configure-document-context';
 import { ConfigureDocumentView } from '~/components/embed/authoring/configure-document-view';
 import type { TConfigureEmbedFormSchema } from '~/components/embed/authoring/configure-document-view.types';
@@ -89,6 +89,7 @@ export default function EmbeddingAuthoringDocumentEditPage() {
   const { toast } = useToast();
 
   const { document, token } = useLoaderData<typeof loader>();
+  const { embedAllowedOrigins } = useOutletContext<{ embedAllowedOrigins: string[] }>();
 
   const [hasFinishedInit, setHasFinishedInit] = useState(false);
 
@@ -251,11 +252,14 @@ export default function EmbeddingAuthoringDocumentEditPage() {
       });
 
       // Send a message to the parent window with the document details
-      postEmbedParentMessage({
-        type: 'document-updated',
-        documentId: updateResult.documentId,
-        externalId: documentExternalId,
-      });
+      postEmbedParentMessage(
+        {
+          type: 'document-updated',
+          documentId: updateResult.documentId,
+          externalId: documentExternalId,
+        },
+        embedAllowedOrigins,
+      );
     } catch (err) {
       console.error('Error updating document:', err);
 

@@ -1,3 +1,4 @@
+import { assertRecipientTokenAccess } from '@documenso/lib/server-only/document/assert-recipient-token-access';
 import { createOrGetShareLink } from '@documenso/lib/server-only/share/create-or-get-share-link';
 
 import { procedure } from '../trpc';
@@ -17,6 +18,12 @@ export const shareDocumentRoute = procedure
     });
 
     if (token) {
+      await assertRecipientTokenAccess({
+        token,
+        cookieHeader: ctx.req.headers.get('cookie'),
+        userId: ctx.user?.id,
+      });
+
       return await createOrGetShareLink({ documentId, token });
     }
 

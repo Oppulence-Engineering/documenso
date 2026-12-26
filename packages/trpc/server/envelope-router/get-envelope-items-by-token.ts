@@ -1,3 +1,4 @@
+import { assertNotEmbedSession } from '@documenso/auth/server/lib/session/embed-session-restrictions';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { assertRecipientTokenAccess } from '@documenso/lib/server-only/document/assert-recipient-token-access';
 import { getEnvelopeWhereInput } from '@documenso/lib/server-only/envelope/get-envelope-by-id';
@@ -14,6 +15,7 @@ import {
 // Not intended for V2 API usage.
 // NOTE: THIS IS A PUBLIC PROCEDURE
 export const getEnvelopeItemsByTokenRoute = maybeAuthenticatedProcedure
+  .meta({ allowEmbedSession: true })
   .input(ZGetEnvelopeItemsByTokenRequestSchema)
   .output(ZGetEnvelopeItemsByTokenResponseSchema)
   .query(async ({ input, ctx }) => {
@@ -29,6 +31,8 @@ export const getEnvelopeItemsByTokenRoute = maybeAuthenticatedProcedure
     });
 
     if (access.type === 'user') {
+      assertNotEmbedSession(ctx.session);
+
       if (!user || !teamId) {
         throw new AppError(AppErrorCode.UNAUTHORIZED, {
           message: 'User not found',

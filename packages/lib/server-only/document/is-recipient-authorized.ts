@@ -38,6 +38,24 @@ type IsRecipientAuthorizedOptions = {
    * scoped strictly to `(recipient.envelopeId, recipient.id)`.
    */
   hasVerifiedAccess2FASession?: boolean;
+
+  /**
+   * Direct templates use a placeholder recipient email (`direct.link@documenso.com`),
+   * so ACCOUNT access auth only requires any authenticated user session.
+   */
+  isDirectTemplate?: boolean;
+};
+
+const getUserById = async (id: number) => {
+  return await prisma.user.findFirst({
+    where: {
+      id,
+    },
+    select: {
+      id: true,
+      email: true,
+    },
+  });
 };
 
 const getUserByEmail = async (email: string) => {
@@ -64,6 +82,7 @@ export const isRecipientAuthorized = async ({
   userId,
   authOptions,
   hasVerifiedAccess2FASession = false,
+  isDirectTemplate = false,
 }: IsRecipientAuthorizedOptions): Promise<boolean> => {
   const { derivedRecipientAccessAuth, derivedRecipientActionAuth } = extractDocumentAuthMethods({
     documentAuth: documentAuthOptions,
@@ -124,6 +143,10 @@ export const isRecipientAuthorized = async ({
         return false;
       }
 
+      if (isDirectTemplate) {
+        return true;
+      }
+
       const recipientUser = await getUserByEmail(recipient.email);
 
       if (!recipientUser) {
@@ -134,6 +157,12 @@ export const isRecipientAuthorized = async ({
     })
     .with({ type: DocumentAuth.PASSKEY }, async ({ authenticationResponse, tokenReference }) => {
       if (!userId) {
+        return false;
+      }
+
+      const user = await getUserById(userId);
+
+      if (!user || (!isDirectTemplate && user.email.toLowerCase() !== recipient.email.toLowerCase())) {
         return false;
       }
 
@@ -200,6 +229,12 @@ export const isRecipientAuthorized = async ({
     })
     .with({ type: DocumentAuth.PASSWORD }, async ({ password }) => {
       if (!userId) {
+        return false;
+      }
+
+      const user = await getUserById(userId);
+
+      if (!user || (!isDirectTemplate && user.email.toLowerCase() !== recipient.email.toLowerCase())) {
         return false;
       }
 

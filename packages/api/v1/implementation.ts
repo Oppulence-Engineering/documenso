@@ -401,7 +401,10 @@ export const ApiContractV1Implementation = tsr.router(ApiContractV1, {
 
       const fileName = body.title.endsWith('.pdf') ? body.title : `${body.title}.pdf`;
 
-      const { url, key } = await getPresignPostUrl(fileName, 'application/pdf');
+      const { url, key } = await getPresignPostUrl(fileName, 'application/pdf', {
+        teamId: team.id,
+        organisationId: team.organisationId,
+      });
 
       const documentData = await createDocumentData({
         data: key,
@@ -538,7 +541,10 @@ export const ApiContractV1Implementation = tsr.router(ApiContractV1, {
 
       const fileName = title?.endsWith('.pdf') ? title : `${title}.pdf`;
 
-      const { url, key } = await getPresignPostUrl(fileName, 'application/pdf');
+      const { url, key } = await getPresignPostUrl(fileName, 'application/pdf', {
+        teamId: team.id,
+        organisationId: team.organisationId,
+      });
 
       const templateDocumentData = await createDocumentData({
         data: key,
@@ -819,11 +825,19 @@ export const ApiContractV1Implementation = tsr.router(ApiContractV1, {
         formValues: body.formValues,
       });
 
-      const { documentData: newDocumentData } = await putNormalizedPdfFileServerSide({
-        name: fileName,
-        type: 'application/pdf',
-        arrayBuffer: async () => Promise.resolve(prefilled),
-      });
+      const { documentData: newDocumentData } = await putNormalizedPdfFileServerSide(
+        {
+          name: fileName,
+          type: 'application/pdf',
+          arrayBuffer: async () => Promise.resolve(prefilled),
+        },
+        {
+          tenant: {
+            teamId: team.id,
+            organisationId: team.organisationId,
+          },
+        },
+      );
 
       await prisma.envelopeItem.update({
         where: {
