@@ -274,6 +274,10 @@ export const DocumentSigningTextField = ({ field, onSignField, onUnsignField }: 
   };
 
   const onRemove = async () => {
+    if (isFormulaField) {
+      return;
+    }
+
     try {
       const payload: TRemovedSignedFieldWithTokenMutationSchema = {
         token: recipient.token,
@@ -333,6 +337,12 @@ export const DocumentSigningTextField = ({ field, onSignField, onUnsignField }: 
         parseAndRecomputeLineItemTableValue(lineItemTableConfig, field.customText, {
           allowExistingComputed: true,
         }),
+        {
+          noItemsSelected: _(msg`No items selected`),
+          subtotal: _(msg`Subtotal`),
+          tax: _(msg`Tax`),
+          total: _(msg`Total`),
+        },
       );
     } catch {
       insertedDisplayText = field.customText;

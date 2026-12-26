@@ -62,17 +62,35 @@ describe('sandboxed AST formula & calculated total fields (F013 / #45)', () => {
       },
       {
         id: 3,
+        externalId: 'alt_grouped',
+        inserted: true,
+        customText: '123456,789',
+        fieldMeta: { type: 'number', numberFormat: '123456,789.00' },
+      },
+      {
+        id: 4,
+        externalId: 'leading_comma',
+        inserted: true,
+        customText: ',5',
+        fieldMeta: { type: 'number' },
+      },
+      {
+        id: 5,
         externalId: 'total',
         inserted: false,
         customText: '',
         fieldMeta: {
           type: 'number',
-          formula: { expression: 'eu_amount + spoofed_text', precision: 2, outputMode: 'decimal' },
+          formula: {
+            expression: 'eu_amount + spoofed_text + alt_grouped + leading_comma',
+            precision: 2,
+            outputMode: 'decimal',
+          },
         },
       },
     ]);
 
-    expect(computed.get(3)).toBe('1500.25');
+    expect(computed.get(5)).toBe('123458289.75');
   });
 
   it('recomputes chained formula fields topologically and overwrites client-tampered values', () => {

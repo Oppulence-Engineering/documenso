@@ -440,7 +440,7 @@ export const createDocumentFromDirectTemplate = async ({
       }
 
       // The submitted value is ignored rather than rejected, so a client sending a stale or
-      // missing read only value can still complete. Typed formats are still validated/normalized.
+      // missing read only value can still complete. Typed formats are validated unconditionally.
       if (isReadOnlyField) {
         let readOnlyText = readOnlyValueByFieldId.get(templateField.id) ?? '';
         const parsedMeta = ZFieldMetaSchema.safeParse(templateField.fieldMeta);
@@ -449,8 +449,7 @@ export const createDocumentFromDirectTemplate = async ({
           parsedMeta.success &&
           parsedMeta.data &&
           (parsedMeta.data.type === 'text' || parsedMeta.data.type === 'number') &&
-          parsedMeta.data.typedFormat &&
-          readOnlyText.trim().length > 0
+          parsedMeta.data.typedFormat
         ) {
           const typedResult = validateTypedFieldValue(readOnlyText, parsedMeta.data.typedFormat);
 
@@ -469,7 +468,7 @@ export const createDocumentFromDirectTemplate = async ({
           customText: readOnlyText,
           derivedRecipientActionAuth,
           signature: null,
-          hasSubmittedValue: readOnlyText.length > 0,
+          hasSubmittedValue: readOnlyText.trim().length > 0,
         };
       }
 
@@ -490,10 +489,16 @@ export const createDocumentFromDirectTemplate = async ({
       const value = isValueTrimmed ? signedFieldValue.value?.trim() : signedFieldValue.value;
 
       if (isSignatureField) {
+        // Defer missing signature rejection until after conditional visibility evaluation so
+        // conditionally hidden signature fields submitted blank do not block completion.
         if (!value?.trim()) {
-          throw new AppError(AppErrorCode.INVALID_BODY, {
-            message: 'Signature field must have a signature',
-          });
+          return {
+            templateField,
+            customText: '',
+            derivedRecipientActionAuth,
+            signature: null,
+            hasSubmittedValue: false,
+          };
         }
 
         // Decided from the value, not the flag the client sends, since sealing embeds an image
@@ -542,15 +547,24 @@ export const createDocumentFromDirectTemplate = async ({
       if (!isEnvelopeV2) {
         const customText = value ?? '';
 
-        // Signing leaves an optional field blank by not inserting it, so blank skips the checks.
-        if (customText !== '' || isRequiredField(templateField)) {
-          assertLegacyFieldValueAllowed({
-            field: templateField,
-            value: customText,
-          });
+        // Blank values are deferred to post-visibility requiredness checks so hidden required
+        // fields submitted empty do not fail before conditional visibility is evaluated.
+        if (customText === '') {
+          return {
+            templateField,
+            customText: '',
+            derivedRecipientActionAuth,
+            signature: null,
+            hasSubmittedValue: false,
+          };
         }
 
-        const normalizedText = customText !== '' ? normalizeLegacyFieldValue(templateField, customText) : customText;
+        assertLegacyFieldValueAllowed({
+          field: templateField,
+          value: customText,
+        });
+
+        const normalizedText = normalizeLegacyFieldValue(templateField, customText);
 
         return {
           templateField,
@@ -614,9 +628,30 @@ export const createDocumentFromDirectTemplate = async ({
     const recomputedFormula = directSmartEval.recomputedFormulaValues.get(arg.templateField.id);
 
     if (recomputedFormula !== undefined) {
+      let finalFormulaValue = recomputedFormula;
+      const parsedFormulaMeta = ZFieldMetaSchema.safeParse(arg.templateField.fieldMeta);
+
+      if (
+        parsedFormulaMeta.success &&
+        parsedFormulaMeta.data &&
+        (parsedFormulaMeta.data.type === 'text' || parsedFormulaMeta.data.type === 'number') &&
+        parsedFormulaMeta.data.typedFormat
+      ) {
+        const typedResult = validateTypedFieldValue(finalFormulaValue, parsedFormulaMeta.data.typedFormat);
+
+        if (!typedResult.valid) {
+          throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+            message: `Invalid value for typed field ${arg.templateField.externalId ?? arg.templateField.id}: ${typedResult.errors.join('. ')}`,
+            statusCode: 422,
+          });
+        }
+
+        finalFormulaValue = typedResult.normalizedValue;
+      }
+
       return {
         ...arg,
-        customText: recomputedFormula,
+        customText: finalFormulaValue,
         hasSubmittedValue: true,
       };
     }

@@ -9,6 +9,8 @@ import {
   ZTextFieldMeta,
 } from '@documenso/lib/types/field-meta';
 import type { TTemplate } from '@documenso/lib/types/template';
+import { evaluateEnvelopeSmartFields } from '@documenso/lib/universal/conditional-fields';
+import { extractFormulaConfigFromMeta } from '@documenso/lib/universal/formula-ast';
 import {
   fieldsContainUnsignedRequiredField,
   isFieldUnsignedAndRequired,
@@ -88,9 +90,52 @@ export const DirectTemplateSigningForm = ({
   const [validateUninsertedFields, setValidateUninsertedFields] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const fieldsRequiringValidation = useMemo(() => {
-    return localFields.filter((field) => isFieldUnsignedAndRequired(field));
+  const evaluatedLocalFields = useMemo(() => {
+    try {
+      const smartEval = evaluateEnvelopeSmartFields(localFields, {
+        tolerateFormulaErrors: true,
+      });
+
+      return localFields
+        .filter((field) => smartEval.ruleStates.get(field.id)?.visible !== false)
+        .map((field) => {
+          const ruleState = smartEval.ruleStates.get(field.id);
+          const computed = smartEval.recomputedFormulaValues.get(field.id);
+          const isFormula = extractFormulaConfigFromMeta(field.fieldMeta) !== null;
+          const needsRequired = Boolean(ruleState?.required) && !field.fieldMeta?.required;
+          const needsReadOnly = isFormula && !field.fieldMeta?.readOnly;
+
+          if (computed === undefined && !needsRequired && !needsReadOnly) {
+            return field;
+          }
+
+          return {
+            ...field,
+            ...(computed !== undefined
+              ? {
+                  customText: computed,
+                  inserted: true,
+                }
+              : {}),
+            ...(field.fieldMeta && (needsRequired || needsReadOnly)
+              ? {
+                  fieldMeta: {
+                    ...field.fieldMeta,
+                    ...(needsRequired ? { required: true } : {}),
+                    ...(needsReadOnly ? { readOnly: true } : {}),
+                  },
+                }
+              : {}),
+          };
+        });
+    } catch {
+      return localFields;
+    }
   }, [localFields]);
+
+  const fieldsRequiringValidation = useMemo(() => {
+    return evaluatedLocalFields.filter((field) => isFieldUnsignedAndRequired(field));
+  }, [evaluatedLocalFields]);
 
   const { currentStep, totalSteps, previousStep } = useStep();
 
@@ -149,7 +194,7 @@ export const DirectTemplateSigningForm = ({
 
   const uninsertedFields = useMemo(() => {
     return sortFieldsByPosition(fieldsRequiringValidation);
-  }, [localFields]);
+  }, [fieldsRequiringValidation]);
 
   const fieldsValidated = () => {
     setValidateUninsertedFields(true);
@@ -168,7 +213,10 @@ export const DirectTemplateSigningForm = ({
     setIsSubmitting(true);
 
     try {
-      await onSubmit(localFields, nextSigner, esignConsent);
+      const submittableFields = evaluatedLocalFields.filter(
+        (field) => extractFormulaConfigFromMeta(field.fieldMeta) === null,
+      );
+      await onSubmit(submittableFields, nextSigner, esignConsent);
     } catch {
       setIsSubmitting(false);
     }
@@ -180,6 +228,10 @@ export const DirectTemplateSigningForm = ({
     const updatedFields = [...localFields];
 
     localFields.forEach((field) => {
+      if (extractFormulaConfigFromMeta(field.fieldMeta) !== null) {
+        return;
+      }
+
       const index = updatedFields.findIndex((f) => f.id === field.id);
       let value = '';
 
@@ -187,7 +239,7 @@ export const DirectTemplateSigningForm = ({
         .with(FieldType.TEXT, () => {
           const meta = field.fieldMeta ? ZTextFieldMeta.safeParse(field.fieldMeta) : null;
 
-          if (meta?.success) {
+          if (meta?.success && !meta.data.lineItemTable) {
             value = meta.data.text ?? '';
           }
         })
@@ -252,7 +304,7 @@ export const DirectTemplateSigningForm = ({
             </FieldToolTip>
           )}
 
-          {localFields.map((field) =>
+          {evaluatedLocalFields.map((field) =>
             match(field.type)
               .with(FieldType.SIGNATURE, () => (
                 <DocumentSigningSignatureField
@@ -428,7 +480,7 @@ export const DirectTemplateSigningForm = ({
               handleSubmit(nextSigner, esignConsent)
             }
             documentTitle={template.title}
-            isComplete={!fieldsContainUnsignedRequiredField(localFields)}
+            isComplete={!fieldsContainUnsignedRequiredField(evaluatedLocalFields)}
             fieldsValidated={fieldsValidated}
             recipient={directRecipient}
             allowDictateNextSigner={Boolean(nextRecipient && template.templateMeta?.allowDictateNextSigner)}

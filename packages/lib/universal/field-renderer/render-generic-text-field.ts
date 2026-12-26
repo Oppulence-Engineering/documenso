@@ -107,9 +107,12 @@ const upsertFieldText = (field: FieldToRender, options: RenderFieldElementOption
         const computed = parseAndRecomputeLineItemTableValue(fieldMeta.lineItemTable, field.customText, {
           allowExistingComputed: true,
         });
-        textToRender = formatLineItemTableSummaryText(computed);
+        textToRender = formatLineItemTableSummaryText(computed, options.lineItemSummaryLabels);
       } catch {
-        textToRender = formatLineItemTableSummaryText(computeLineItemTableTotals(fieldMeta.lineItemTable));
+        textToRender = formatLineItemTableSummaryText(
+          computeLineItemTableTotals(fieldMeta.lineItemTable),
+          options.lineItemSummaryLabels,
+        );
       }
     }
 

@@ -1,6 +1,7 @@
 import { AppErrorCode } from '@documenso/lib/errors/app-error';
 import { completeDocumentWithToken } from '@documenso/lib/server-only/document/complete-document-with-token';
 import { createEnvelopeFields } from '@documenso/lib/server-only/field/create-envelope-fields';
+import { signFieldWithToken } from '@documenso/lib/server-only/field/sign-field-with-token';
 import { extractStructuredFieldValues } from '@documenso/lib/types/envelope-metadata';
 import { extractFieldInsertionValues } from '@documenso/lib/utils/envelope-signing';
 import { AUDIT_LOG_REDACTED_PLACEHOLDER } from '@documenso/lib/utils/redact-audit-field';
@@ -108,73 +109,47 @@ test.describe('Wave 4 Contracts — Typed Fields, Sandboxed AST Formulas, Condit
       }),
     ]);
 
-    expect(() =>
-      extractFieldInsertionValues({
-        field: routingField,
-        fieldValue: {
-          type: FieldType.TEXT,
-          value: '021000022',
-        },
-        documentMeta: {
-          timezone: 'UTC',
-          dateFormat: 'yyyy-MM-dd',
-          typedSignatureEnabled: true,
-        },
+    await expect(
+      signFieldWithToken({
+        token: recipient.token,
+        fieldId: routingField.id,
+        value: '021000022',
       }),
-    ).toThrow(/ABA bank routing/i);
+    ).rejects.toMatchObject({
+      code: AppErrorCode.UNPROCESSABLE_ENTITY,
+      statusCode: 422,
+    });
 
-    expect(() =>
-      extractFieldInsertionValues({
-        field: ibanField,
-        fieldValue: {
-          type: FieldType.TEXT,
-          value: 'DE89370400440532013001',
-        },
-        documentMeta: {
-          timezone: 'UTC',
-          dateFormat: 'yyyy-MM-dd',
-          typedSignatureEnabled: true,
-        },
+    await expect(
+      signFieldWithToken({
+        token: recipient.token,
+        fieldId: ibanField.id,
+        value: 'DE89370400440532013001',
       }),
-    ).toThrow(/IBAN/i);
-
-    const validRouting = extractFieldInsertionValues({
-      field: routingField,
-      fieldValue: {
-        type: FieldType.TEXT,
-        value: '021000021',
-      },
-      documentMeta: {
-        timezone: 'UTC',
-        dateFormat: 'yyyy-MM-dd',
-        typedSignatureEnabled: true,
-      },
-    });
-    const validAmount = extractFieldInsertionValues({
-      field: amountField,
-      fieldValue: {
-        type: FieldType.NUMBER,
-        value: '25000',
-      },
-      documentMeta: {
-        timezone: 'UTC',
-        dateFormat: 'yyyy-MM-dd',
-        typedSignatureEnabled: true,
-      },
+    ).rejects.toMatchObject({
+      code: AppErrorCode.UNPROCESSABLE_ENTITY,
+      statusCode: 422,
     });
 
-    await prisma.field.update({
-      where: {
-        id: routingField.id,
-      },
-      data: validRouting,
+    await signFieldWithToken({
+      token: recipient.token,
+      fieldId: routingField.id,
+      value: '021000021',
     });
-    await prisma.field.update({
-      where: {
-        id: amountField.id,
-      },
-      data: validAmount,
+
+    await signFieldWithToken({
+      token: recipient.token,
+      fieldId: amountField.id,
+      value: '25000',
     });
+
+    const auditLogs = await prisma.documentAuditLog.findMany({
+      where: {
+        envelopeId: envelope.id,
+      },
+    });
+    expect(auditLogs.length).toBeGreaterThan(0);
+    expect(JSON.stringify(auditLogs)).not.toContain('021000021');
 
     const updatedFields = await prisma.field.findMany({
       where: {

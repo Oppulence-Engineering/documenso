@@ -25,6 +25,7 @@ import { ZFieldMetaSchema } from '../../types/field-meta';
 import { isTspEnvelope } from '../../types/signature-level';
 import { mapEnvelopeToWebhookDocumentPayload, ZWebhookDocumentSchema } from '../../types/webhook-payload';
 import { evaluateEnvelopeSmartFields } from '../../universal/conditional-fields';
+import { extractFormulaConfigFromMeta, extractFormulaDependencies, parseFormulaAst } from '../../universal/formula-ast';
 import { validateTypedFieldValue } from '../../universal/typed-fields';
 import { extractDocumentAuthMethods } from '../../utils/document-auth';
 import type { EnvelopeIdOptions } from '../../utils/envelope';
@@ -493,14 +494,33 @@ export const completeDocumentWithToken = async ({
         },
         select: {
           id: true,
+          email: true,
+          name: true,
           role: true,
           signingStatus: true,
         },
       });
 
+      const recipientMetaById = new Map(allEnvelopeRecipients.map((rec) => [rec.id, rec]));
+
       const skippedRecipientIds = new Set(
         allEnvelopeRecipients
           .filter((rec) => rec.signingStatus === SigningStatus.SKIPPED_BY_CONDITION)
+          .map((rec) => rec.id),
+      );
+
+      const signedRecipientIds = new Set(
+        allEnvelopeRecipients.filter((rec) => rec.signingStatus === SigningStatus.SIGNED).map((rec) => rec.id),
+      );
+
+      const unsignedOtherRecipientIds = new Set(
+        allEnvelopeRecipients
+          .filter(
+            (rec) =>
+              rec.id !== lockedRecipient.id &&
+              rec.role !== RecipientRole.CC &&
+              rec.signingStatus === SigningStatus.NOT_SIGNED,
+          )
           .map((rec) => rec.id),
       );
 
@@ -520,10 +540,67 @@ export const completeDocumentWithToken = async ({
         },
       });
 
+      const activeFieldByExternalId = new Map(
+        activeEnvelopeFields
+          .filter((field): field is typeof field & { externalId: string } => Boolean(field.externalId))
+          .map((field) => [field.externalId, field]),
+      );
+
+      const formulaDependsOnUnsignedOther = (
+        field: (typeof activeEnvelopeFields)[number],
+        visited = new Set<string>(),
+      ): boolean => {
+        const config = extractFormulaConfigFromMeta(field.fieldMeta);
+
+        if (!config) {
+          return false;
+        }
+
+        const deps = extractFormulaDependencies(parseFormulaAst(config.expression));
+
+        for (const depExtId of deps) {
+          if (visited.has(depExtId)) {
+            continue;
+          }
+
+          visited.add(depExtId);
+          const depField = activeFieldByExternalId.get(depExtId);
+
+          if (!depField) {
+            continue;
+          }
+
+          if (unsignedOtherRecipientIds.has(depField.recipientId)) {
+            return true;
+          }
+
+          if (formulaDependsOnUnsignedOther(depField, visited)) {
+            return true;
+          }
+        }
+
+        return false;
+      };
+
+      const shouldEvaluateFormulaForCurrentStep = (field: (typeof activeEnvelopeFields)[number]): boolean => {
+        if (field.recipientId === lockedRecipient.id) {
+          return true;
+        }
+
+        // Recompute formulas owned by already-SIGNED peers once all of their dependencies belong
+        // to signed recipients or the completing signer (prevents stale downstream rules/routing
+        // without triggering division-by-zero on still-unsigned future signers or parallel 409s).
+        if (signedRecipientIds.has(field.recipientId)) {
+          return !formulaDependsOnUnsignedOther(field);
+        }
+
+        return false;
+      };
+
       // Preliminary visibility pass so recipient identity derivation and V2 DATE auto-insertion
       // skip conditionally hidden fields before the authoritative smart-field pass runs.
       const preDateEval = evaluateEnvelopeSmartFields(activeEnvelopeFields, {
-        shouldEvaluateFormula: (field) => field.recipientId === lockedRecipient.id,
+        shouldEvaluateFormula: shouldEvaluateFormulaForCurrentStep,
         tolerateFormulaErrors: true,
       });
 
@@ -629,10 +706,10 @@ export const completeDocumentWithToken = async ({
         activeEnvelopeFields = applyDateUpdate(activeEnvelopeFields);
       }
 
-      // Single-pass topological evaluation scoped to this recipient's formulas so earlier
-      // sequential signers never hit div-by-zero on later signers' fields or mutate peers' snapshots.
+      // Single-pass topological evaluation covering this recipient and eligible already-signed peers
+      // so cross-recipient formulas stay fresh for conditional rules and sequential routing.
       const smartEval = evaluateEnvelopeSmartFields(activeEnvelopeFields, {
-        shouldEvaluateFormula: (field) => field.recipientId === lockedRecipient.id,
+        shouldEvaluateFormula: shouldEvaluateFormulaForCurrentStep,
       });
       const fieldRuleStates = smartEval.ruleStates;
 
@@ -713,7 +790,7 @@ export const completeDocumentWithToken = async ({
       }
 
       for (const [formulaFieldId, computedValue] of smartEval.recomputedFormulaValues.entries()) {
-        const target = fields.find((field) => field.id === formulaFieldId);
+        const target = activeEnvelopeFields.find((field) => field.id === formulaFieldId);
 
         if (target && (!target.inserted || target.customText !== computedValue)) {
           recipientSmartUpdates.set(formulaFieldId, computedValue);
@@ -724,10 +801,32 @@ export const completeDocumentWithToken = async ({
         const auditEntries = [];
 
         for (const [updatedFieldId, updatedValue] of recipientSmartUpdates.entries()) {
-          const target = fields.find((field) => field.id === updatedFieldId);
+          const target = activeEnvelopeFields.find((field) => field.id === updatedFieldId);
 
           if (!target) {
             continue;
+          }
+
+          let finalUpdatedValue = updatedValue;
+          const parsedTargetMeta = ZFieldMetaSchema.safeParse(target.fieldMeta);
+
+          if (
+            parsedTargetMeta.success &&
+            parsedTargetMeta.data &&
+            (parsedTargetMeta.data.type === 'text' || parsedTargetMeta.data.type === 'number') &&
+            parsedTargetMeta.data.typedFormat
+          ) {
+            const typedResult = validateTypedFieldValue(finalUpdatedValue, parsedTargetMeta.data.typedFormat);
+
+            if (!typedResult.valid) {
+              throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+                message: `Invalid value for typed field ${target.externalId ?? target.id}: ${typedResult.errors.join('. ')}`,
+                statusCode: 422,
+              });
+            }
+
+            finalUpdatedValue = typedResult.normalizedValue;
+            recipientSmartUpdates.set(updatedFieldId, finalUpdatedValue);
           }
 
           await tx.field.update({
@@ -735,10 +834,12 @@ export const completeDocumentWithToken = async ({
               id: updatedFieldId,
             },
             data: {
-              customText: updatedValue,
+              customText: finalUpdatedValue,
               inserted: true,
             },
           });
+
+          const fieldOwner = recipientMetaById.get(target.recipientId);
 
           auditEntries.push(
             createDocumentAuditLogData({
@@ -750,15 +851,15 @@ export const completeDocumentWithToken = async ({
               },
               requestMetadata,
               data: {
-                recipientEmail: recipientEmail,
-                recipientId: lockedRecipient.id,
-                recipientName: recipientName,
-                recipientRole: lockedRecipient.role,
+                recipientEmail: fieldOwner?.email ?? recipientEmail,
+                recipientId: target.recipientId,
+                recipientName: fieldOwner?.name ?? recipientName,
+                recipientRole: fieldOwner?.role ?? lockedRecipient.role,
                 fieldId: target.secondaryId,
                 field: redactAuditFieldValue({
                   fieldId: target.secondaryId,
                   fieldType: target.type,
-                  value: updatedValue,
+                  value: finalUpdatedValue,
                 }),
               },
             }),
@@ -974,15 +1075,22 @@ export const completeDocumentWithToken = async ({
       if (pendingRecipients.length > 0 && envelope.documentMeta?.signingOrder === DocumentSigningOrder.SEQUENTIAL) {
         const sequencing = { strictlySequential: isTspEnvelope(envelope) };
 
-        const allEnvelopeFields = await tx.field.findMany({
-          where: {
-            envelopeId: envelope.id,
-          },
-          select: {
-            externalId: true,
-            customText: true,
-            inserted: true,
-          },
+        // Evaluate sequential routing conditions against active recipients' visible fields only
+        // (excluding skipped recipients and masking conditionally hidden fields).
+        const routingFields = activeEnvelopeFields.map((field) => {
+          if (fieldRuleStates.get(field.id)?.visible === false) {
+            return {
+              externalId: field.externalId,
+              customText: '',
+              inserted: false,
+            };
+          }
+
+          return {
+            externalId: field.externalId,
+            customText: field.customText,
+            inserted: field.inserted,
+          };
         });
 
         while (pendingRecipients.length > 0) {
@@ -1002,7 +1110,7 @@ export const completeDocumentWithToken = async ({
               continue;
             }
 
-            const evaluation = evaluateRecipientRoutingCondition(candidate.routingConditionJson, allEnvelopeFields);
+            const evaluation = evaluateRecipientRoutingCondition(candidate.routingConditionJson, routingFields);
 
             if (!evaluation.matched && evaluation.condition) {
               const matchedCondition = evaluation.condition;

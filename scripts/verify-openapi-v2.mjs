@@ -72,6 +72,7 @@ for (const keyword of ['Idempotency-Key', 'whsec_', 'sealProof', 'normalized_0_1
 }
 
 const serialized = JSON.stringify(openApiDocument);
+const serializedBytes = Buffer.byteLength(serialized, 'utf8');
 const forbiddenPkg = ['packages', 'ee'].join('/');
 const forbiddenScope = ['@documenso', 'ee'].join('/');
 
@@ -79,4 +80,14 @@ if (serialized.includes(forbiddenPkg) || serialized.includes(forbiddenScope)) {
   fail('OpenAPI specification references removed commercial package');
 }
 
-console.log(`[verify-openapi-v2] PASS: OpenAPI ${openApiDocument.openapi} verified with ${paths.length} paths.`);
+if (!openApiDocument.components?.schemas?.FieldConditionRule) {
+  fail('Expected hoisted components.schemas.FieldConditionRule schema');
+}
+
+if (serializedBytes > 2_000_000) {
+  fail(`OpenAPI specification exceeds 2 MB size budget (${(serializedBytes / 1024).toFixed(1)} KB)`);
+}
+
+console.log(
+  `[verify-openapi-v2] PASS: OpenAPI ${openApiDocument.openapi} verified with ${paths.length} paths (${(serializedBytes / 1024).toFixed(1)} KB).`,
+);

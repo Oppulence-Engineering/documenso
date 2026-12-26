@@ -177,5 +177,26 @@ describe('live-validated typed field primitives (F012 / #44)', () => {
       sensitive: false,
     });
     expect(validMasked.valid).toBe(true);
+
+    // Linear-time Thompson NFA guarantees zero ReDoS backtracking on previously exponential inputs
+    const redosPatterns: Array<{ pattern: string; input: string }> = [
+      { pattern: `${'a?'.repeat(22)}a+b`, input: `${'a'.repeat(23)}!` },
+      { pattern: 'a+a+a+a+b', input: `${'a'.repeat(200)}!` },
+      { pattern: `${'(a|aa)'.repeat(22)}b`, input: `${'a'.repeat(30)}!` },
+      { pattern: `${'a{1,50}'.repeat(5)}b`, input: `${'a'.repeat(100)}!` },
+    ];
+
+    const start = Date.now();
+
+    for (const entry of redosPatterns) {
+      const res = validateTypedFieldValue(entry.input, {
+        kind: 'regex_masked',
+        pattern: entry.pattern,
+        sensitive: false,
+      });
+      expect(res.valid).toBe(false);
+    }
+
+    expect(Date.now() - start).toBeLessThan(200);
   });
 });

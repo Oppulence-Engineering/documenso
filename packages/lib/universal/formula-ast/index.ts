@@ -17,6 +17,7 @@ const IDENTIFIER_PART_RE = /^[A-Za-z0-9_.]$/;
 const NUMBER_FORMAT_SEPARATORS: Record<string, { group: string; decimal: string }> = {
   '123,456,789.00': { group: ',', decimal: '.' },
   '123.456.789,00': { group: '.', decimal: ',' },
+  '123456,789.00': { group: ',', decimal: '.' },
   '123 456 789,00': { group: ' ', decimal: ',' },
   "123'456'789.00": { group: "'", decimal: '.' },
 };
@@ -753,7 +754,7 @@ export const extractNumericFixedFromField = (field: FormulaFieldNodeInput): bigi
     }
   }
 
-  if (/^[+-]?\d+,\d+$/.test(trimmed)) {
+  if (/^[+-]?\d*,\d+$/.test(trimmed)) {
     const parsedCommaDecimal = parseDecimalToFixed(trimmed.replace(',', '.'));
 
     if (parsedCommaDecimal !== null) {

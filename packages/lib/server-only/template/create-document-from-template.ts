@@ -204,6 +204,13 @@ const getUpdatedFieldMeta = (field: Field, prefillField?: TFieldMetaPrefillField
 
       let normalizedText = prefill.value;
 
+      if (existingTextMeta.typedFormat && prefill.value.length > 0 && prefill.value.trim().length === 0) {
+        throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+          message: 'Value cannot be whitespace only',
+          statusCode: 422,
+        });
+      }
+
       if (existingTextMeta.typedFormat && prefill.value.trim().length > 0) {
         const typedResult = validateTypedFieldValue(prefill.value, existingTextMeta.typedFormat);
 
@@ -244,6 +251,13 @@ const getUpdatedFieldMeta = (field: Field, prefillField?: TFieldMetaPrefillField
         existingMeta && typeof existingMeta === 'object' ? (existingMeta as Partial<TNumberFieldMeta>) : {};
 
       let normalizedValue = prefill.value;
+
+      if (existingNumberMeta.typedFormat && prefill.value.length > 0 && prefill.value.trim().length === 0) {
+        throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+          message: 'Value cannot be whitespace only',
+          statusCode: 422,
+        });
+      }
 
       if (existingNumberMeta.typedFormat && prefill.value.trim().length > 0) {
         const typedResult = validateTypedFieldValue(prefill.value, existingNumberMeta.typedFormat);

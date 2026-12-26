@@ -263,7 +263,9 @@ export const EnvelopeSigningProvider = ({
   );
 
   const smartFieldEval = useMemo(() => {
-    const allFields = envelope.recipients.flatMap((r) => r.fields);
+    const allFields = envelope.recipients
+      .filter((r) => r.signingStatus !== SigningStatus.SKIPPED_BY_CONDITION)
+      .flatMap((r) => r.fields);
 
     try {
       return evaluateEnvelopeSmartFields(allFields, {

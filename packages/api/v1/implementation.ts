@@ -1646,55 +1646,59 @@ export const ApiContractV1Implementation = tsr.router(ApiContractV1, {
       };
     }
 
-    const { fields } = await updateEnvelopeFields({
-      userId: user.id,
-      teamId: team.id,
-      id: {
-        type: 'documentId',
-        id: legacyDocumentId,
-      },
-      fields: [
-        {
-          id: Number(fieldId),
-          type,
-          pageNumber,
-          pageX,
-          pageY,
-          width: pageWidth,
-          height: pageHeight,
-          fieldMeta: fieldMeta ? ZFieldMetaSchema.parse(fieldMeta) : undefined,
+    try {
+      const { fields } = await updateEnvelopeFields({
+        userId: user.id,
+        teamId: team.id,
+        id: {
+          type: 'documentId',
+          id: legacyDocumentId,
         },
-      ],
-      requestMetadata: {
-        requestMetadata: metadata.requestMetadata,
-        source: 'apiV1',
-        auth: 'api',
-        auditUser: {
-          id: team.id,
-          email: team.name,
-          name: team.name,
+        fields: [
+          {
+            id: Number(fieldId),
+            type,
+            pageNumber,
+            pageX,
+            pageY,
+            width: pageWidth,
+            height: pageHeight,
+            fieldMeta: fieldMeta ? ZFieldMetaSchema.parse(fieldMeta) : undefined,
+          },
+        ],
+        requestMetadata: {
+          requestMetadata: metadata.requestMetadata,
+          source: 'apiV1',
+          auth: 'api',
+          auditUser: {
+            id: team.id,
+            email: team.name,
+            name: team.name,
+          },
         },
-      },
-    });
+      });
 
-    const updatedField = fields[0];
+      const updatedField = fields[0];
 
-    return {
-      status: 200,
-      body: {
-        id: updatedField.id,
-        documentId: legacyDocumentId,
-        recipientId: updatedField.recipientId ?? -1,
-        type: updatedField.type,
-        pageNumber: updatedField.page,
-        pageX: Number(updatedField.positionX),
-        pageY: Number(updatedField.positionY),
-        pageWidth: Number(updatedField.width),
-        pageHeight: Number(updatedField.height),
-        customText: updatedField.customText,
-        inserted: updatedField.inserted,
-      },
-    };
+      return {
+        status: 200,
+        body: {
+          id: updatedField.id,
+          documentId: legacyDocumentId,
+          recipientId: updatedField.recipientId ?? -1,
+          type: updatedField.type,
+          pageNumber: updatedField.page,
+          pageX: Number(updatedField.positionX),
+          pageY: Number(updatedField.positionY),
+          pageWidth: Number(updatedField.width),
+          pageHeight: Number(updatedField.height),
+          customText: updatedField.customText,
+          inserted: updatedField.inserted,
+        },
+      };
+    } catch (err) {
+      return AppError.toRestAPIError(err);
+    }
   }),
 
   deleteField: authenticatedMiddleware(async (args, user, team, { logger, metadata }) => {

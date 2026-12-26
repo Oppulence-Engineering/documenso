@@ -174,6 +174,65 @@ describe('acyclic declarative conditional field visibility & requirement rules (
     });
   });
 
+  it('handles unlabeled default V2 CHECKBOX/RADIO selections and V1 bracketed checkbox labels safely', () => {
+    const fields = [
+      {
+        id: 1,
+        type: 'CHECKBOX',
+        externalId: 'unlabeled_check',
+        inserted: true,
+        customText: '[0]',
+        fieldMeta: {
+          type: 'checkbox',
+          values: [{ id: 1, checked: false, value: '' }],
+        },
+      },
+      {
+        id: 2,
+        type: 'RADIO',
+        externalId: 'unlabeled_radio',
+        inserted: true,
+        customText: '0',
+        fieldMeta: {
+          type: 'radio',
+          values: [{ id: 1, checked: false, value: '' }],
+        },
+      },
+      {
+        id: 3,
+        type: 'CHECKBOX',
+        externalId: 'bracket_v1',
+        inserted: true,
+        customText: '[Option A]',
+        fieldMeta: {
+          type: 'checkbox',
+          values: [{ id: 1, checked: false, value: '[Option A]' }],
+        },
+      },
+      {
+        id: 4,
+        type: 'TEXT',
+        externalId: 'dependent_field',
+        inserted: false,
+        customText: '',
+        fieldMeta: {
+          type: 'text',
+          visibilityRule: {
+            all: [
+              { fieldExternalId: 'unlabeled_check', op: 'checked', value: true },
+              { fieldExternalId: 'unlabeled_radio', op: 'checked', value: true },
+              { fieldExternalId: 'bracket_v1', op: 'checked', value: '[Option A]' },
+            ],
+          },
+        },
+      },
+    ];
+
+    const result = evaluateEnvelopeSmartFields(fields);
+
+    expect(result.ruleStates.get(4)?.visible).toBe(true);
+  });
+
   it('rejects circular conditional rules (self, 2-node, 3-node, and mixed rule+formula cycles) with 422', () => {
     // Self-reference
     expect(() =>

@@ -2,6 +2,7 @@ import { useAnalytics } from '@documenso/lib/client-only/hooks/use-analytics';
 import { RECIPIENT_ROLES_DESCRIPTION } from '@documenso/lib/constants/recipient-roles';
 import { AppError } from '@documenso/lib/errors/app-error';
 import type { TTemplate } from '@documenso/lib/types/template';
+import { extractFormulaConfigFromMeta } from '@documenso/lib/universal/formula-ast';
 import { isRequiredField } from '@documenso/lib/utils/advanced-fields-helpers';
 import { getDocumentDataUrlForPdfViewer } from '@documenso/lib/utils/envelope-download';
 import { trpc } from '@documenso/trpc/react';
@@ -103,19 +104,22 @@ export const DirectTemplatePageView = ({
         directRecipientName: fullName,
         directRecipientEmail: recipient.email,
         templateUpdatedAt: template.updatedAt,
-        signedFieldValues: fields.map((field) => {
-          if (isRequiredField(field) && !field.signedValue) {
-            throw new Error('Invalid configuration');
-          }
+        signedFieldValues: fields
+          .filter((field) => extractFormulaConfigFromMeta(field.fieldMeta) === null)
+          .filter((field) => Boolean(field.signedValue) || isRequiredField(field))
+          .map((field) => {
+            if (isRequiredField(field) && !field.signedValue) {
+              throw new Error('Invalid configuration');
+            }
 
-          return {
-            token: field.signedValue?.token ?? '',
-            fieldId: field.signedValue?.fieldId ?? 0,
-            value: field.signedValue?.value,
-            isBase64: field.signedValue?.isBase64,
-            authOptions: field.signedValue?.authOptions,
-          };
-        }),
+            return {
+              token: field.signedValue?.token ?? '',
+              fieldId: field.signedValue?.fieldId ?? field.id,
+              value: field.signedValue?.value,
+              isBase64: field.signedValue?.isBase64,
+              authOptions: field.signedValue?.authOptions,
+            };
+          }),
       });
 
       const redirectUrl = template.templateMeta?.redirectUrl;

@@ -217,6 +217,10 @@ export const DocumentSigningNumberField = ({ field, onSignField, onUnsignField }
   };
 
   const onRemove = async () => {
+    if (isFormulaField) {
+      return;
+    }
+
     try {
       const payload: TRemovedSignedFieldWithTokenMutationSchema = {
         token: recipient.token,

@@ -159,13 +159,554 @@ export const formatCurrencyMinorDisplay = (amountMinor: number, currency: string
   return `${upper} ${isNegative ? '-' : ''}${whole}.${frac}`;
 };
 
-const MAX_REGEX_INPUT_LENGTH = 512;
+const MAX_REGEX_INPUT_LENGTH = 256;
+const MAX_REGEX_QUANTIFIER_BOUND = 64;
+const MAX_NFA_STATES = 512;
 const MAX_UNBOUNDED_QUANTIFIERS = 4;
 
+type CharPredicate = (ch: string) => boolean;
+
+type RegexAst =
+  | { kind: 'empty' }
+  | { kind: 'char'; predicate: CharPredicate }
+  | { kind: 'concat'; parts: RegexAst[] }
+  | { kind: 'alt'; branches: RegexAst[] }
+  | { kind: 'repeat'; inner: RegexAst; min: number; max: number | null };
+
+type NfaState =
+  | { kind: 'match' }
+  | { kind: 'split'; out1: number; out2: number }
+  | { kind: 'char'; predicate: CharPredicate; out: number };
+
+const isWordChar = (ch: string): boolean => {
+  const code = ch.charCodeAt(0);
+
+  return (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95;
+};
+
+const isWhitespaceChar = (ch: string): boolean => {
+  return ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f' || ch === '\v';
+};
+
+const isDigitChar = (ch: string): boolean => {
+  const code = ch.charCodeAt(0);
+
+  return code >= 48 && code <= 57;
+};
+
+const escapeClassPredicate = (esc: string): CharPredicate | null => {
+  switch (esc) {
+    case 'd':
+      return isDigitChar;
+    case 'D':
+      return (ch) => !isDigitChar(ch);
+    case 'w':
+      return isWordChar;
+    case 'W':
+      return (ch) => !isWordChar(ch);
+    case 's':
+      return isWhitespaceChar;
+    case 'S':
+      return (ch) => !isWhitespaceChar(ch);
+    case 't':
+      return (ch) => ch === '\t';
+    case 'n':
+      return (ch) => ch === '\n';
+    case 'r':
+      return (ch) => ch === '\r';
+    default:
+      if (esc >= '1' && esc <= '9') {
+        return null;
+      }
+
+      return (ch) => ch === esc;
+  }
+};
+
+const compileLinearRegex = (pattern: string): { states: NfaState[]; start: number } | null => {
+  if (!pattern || pattern.length > 200) {
+    return null;
+  }
+
+  let body = pattern;
+
+  if (body.startsWith('^')) {
+    body = body.slice(1);
+  }
+
+  // Strip a single unescaped trailing '$' since regex_masked always matches the full input string.
+  if (body.endsWith('$')) {
+    let slashCount = 0;
+
+    for (let k = body.length - 2; k >= 0 && body[k] === '\\'; k -= 1) {
+      slashCount += 1;
+    }
+
+    if (slashCount % 2 === 0) {
+      body = body.slice(0, -1);
+    }
+  }
+
+  let pos = 0;
+
+  const parseCharClass = (): CharPredicate | null => {
+    pos += 1;
+    let negated = false;
+
+    if (pos < body.length && body[pos] === '^') {
+      negated = true;
+      pos += 1;
+    }
+
+    const matchers: CharPredicate[] = [];
+    let isFirst = true;
+
+    while (pos < body.length) {
+      const ch = body[pos];
+
+      if (ch === ']' && !isFirst) {
+        pos += 1;
+        return (inputCh: string) => {
+          const matched = matchers.some((fn) => fn(inputCh));
+          return negated ? !matched : matched;
+        };
+      }
+
+      isFirst = false;
+
+      const readAtom = (): { literal: string | null; pred: CharPredicate } | null => {
+        if (pos >= body.length) {
+          return null;
+        }
+
+        if (body[pos] === '\\') {
+          pos += 1;
+
+          if (pos >= body.length) {
+            return null;
+          }
+
+          const esc = body[pos];
+          pos += 1;
+          const pred = escapeClassPredicate(esc);
+
+          if (!pred) {
+            return null;
+          }
+
+          const isShorthand = esc === 'd' || esc === 'D' || esc === 'w' || esc === 'W' || esc === 's' || esc === 'S';
+          const literalChar = esc === 't' ? '\t' : esc === 'n' ? '\n' : esc === 'r' ? '\r' : esc;
+
+          return {
+            literal: isShorthand ? null : literalChar,
+            pred,
+          };
+        }
+
+        const c = body[pos];
+        pos += 1;
+
+        return {
+          literal: c,
+          pred: (inputCh) => inputCh === c,
+        };
+      };
+
+      const startAtom = readAtom();
+
+      if (!startAtom) {
+        return null;
+      }
+
+      if (startAtom.literal !== null && pos + 1 < body.length && body[pos] === '-' && body[pos + 1] !== ']') {
+        pos += 1;
+        const endAtom = readAtom();
+
+        if (!endAtom || endAtom.literal === null) {
+          return null;
+        }
+
+        const startCode = startAtom.literal.charCodeAt(0);
+        const endCode = endAtom.literal.charCodeAt(0);
+
+        if (startCode > endCode) {
+          return null;
+        }
+
+        matchers.push((inputCh) => {
+          const code = inputCh.charCodeAt(0);
+          return code >= startCode && code <= endCode;
+        });
+      } else {
+        matchers.push(startAtom.pred);
+      }
+    }
+
+    return null;
+  };
+
+  const parseAtom = (depth: number): RegexAst | null => {
+    if (depth > 16 || pos >= body.length) {
+      return null;
+    }
+
+    const ch = body[pos];
+
+    if (ch === ')' || ch === '|' || ch === '*' || ch === '+' || ch === '?' || ch === '^' || ch === '$') {
+      return null;
+    }
+
+    if (ch === '(') {
+      pos += 1;
+
+      if (body[pos] === '?') {
+        if (body[pos + 1] !== ':') {
+          return null;
+        }
+
+        pos += 2;
+      }
+
+      const inner = parseAlternation(depth + 1);
+
+      if (!inner || pos >= body.length || body[pos] !== ')') {
+        return null;
+      }
+
+      pos += 1;
+      return inner;
+    }
+
+    if (ch === '[') {
+      const pred = parseCharClass();
+
+      if (!pred) {
+        return null;
+      }
+
+      return { kind: 'char', predicate: pred };
+    }
+
+    if (ch === '.') {
+      pos += 1;
+      return { kind: 'char', predicate: (c) => c !== '\n' && c !== '\r' };
+    }
+
+    if (ch === '\\') {
+      pos += 1;
+
+      if (pos >= body.length) {
+        return null;
+      }
+
+      const esc = body[pos];
+      pos += 1;
+      const pred = escapeClassPredicate(esc);
+
+      if (!pred) {
+        return null;
+      }
+
+      return { kind: 'char', predicate: pred };
+    }
+
+    pos += 1;
+    return { kind: 'char', predicate: (c) => c === ch };
+  };
+
+  const parseQuantified = (depth: number): RegexAst | null => {
+    const atom = parseAtom(depth);
+
+    if (!atom) {
+      return null;
+    }
+
+    if (pos >= body.length) {
+      return atom;
+    }
+
+    const next = body[pos];
+
+    if (next === '?') {
+      pos += 1;
+      return { kind: 'repeat', inner: atom, min: 0, max: 1 };
+    }
+
+    if (next === '*') {
+      pos += 1;
+      return { kind: 'repeat', inner: atom, min: 0, max: null };
+    }
+
+    if (next === '+') {
+      pos += 1;
+      return { kind: 'repeat', inner: atom, min: 1, max: null };
+    }
+
+    if (next === '{') {
+      const closeIdx = body.indexOf('}', pos + 1);
+
+      if (closeIdx === -1) {
+        return null;
+      }
+
+      const rangeText = body.slice(pos + 1, closeIdx);
+      const rangeMatch = /^(\d+)(?:,(\d*))?$/.exec(rangeText);
+
+      if (!rangeMatch) {
+        return null;
+      }
+
+      const min = Number(rangeMatch[1]);
+      const hasComma = rangeMatch[2] !== undefined;
+      const max = !hasComma ? min : rangeMatch[2] === '' ? null : Number(rangeMatch[2]);
+
+      if (min > MAX_REGEX_QUANTIFIER_BOUND || (max !== null && (max > MAX_REGEX_QUANTIFIER_BOUND || max < min))) {
+        return null;
+      }
+
+      pos = closeIdx + 1;
+      return { kind: 'repeat', inner: atom, min, max };
+    }
+
+    return atom;
+  };
+
+  const parseConcat = (depth: number): RegexAst | null => {
+    const parts: RegexAst[] = [];
+
+    while (pos < body.length && body[pos] !== ')' && body[pos] !== '|') {
+      const item = parseQuantified(depth);
+
+      if (!item) {
+        return null;
+      }
+
+      parts.push(item);
+    }
+
+    if (parts.length === 0) {
+      return { kind: 'empty' };
+    }
+
+    return parts.length === 1 ? parts[0] : { kind: 'concat', parts };
+  };
+
+  const parseAlternation = (depth: number): RegexAst | null => {
+    const first = parseConcat(depth);
+
+    if (!first) {
+      return null;
+    }
+
+    const branches: RegexAst[] = [first];
+
+    while (pos < body.length && body[pos] === '|') {
+      pos += 1;
+      const next = parseConcat(depth);
+
+      if (!next) {
+        return null;
+      }
+
+      branches.push(next);
+    }
+
+    return branches.length === 1 ? branches[0] : { kind: 'alt', branches };
+  };
+
+  const ast = parseAlternation(0);
+
+  if (!ast || pos !== body.length) {
+    return null;
+  }
+
+  const states: NfaState[] = [];
+  let overflow = false;
+
+  const pushState = (state: NfaState): number => {
+    if (states.length >= MAX_NFA_STATES) {
+      overflow = true;
+      return 0;
+    }
+
+    states.push(state);
+    return states.length - 1;
+  };
+
+  type Frag = { start: number; outs: Array<{ stateId: number; slot: 'out' | 'out1' | 'out2' }> };
+
+  const patch = (outs: Frag['outs'], target: number): void => {
+    for (const ref of outs) {
+      const state = states[ref.stateId];
+
+      if (state.kind === 'char' && ref.slot === 'out') {
+        state.out = target;
+      } else if (state.kind === 'split' && ref.slot === 'out1') {
+        state.out1 = target;
+      } else if (state.kind === 'split' && ref.slot === 'out2') {
+        state.out2 = target;
+      }
+    }
+  };
+
+  const build = (node: RegexAst): Frag => {
+    if (overflow) {
+      return { start: 0, outs: [] };
+    }
+
+    switch (node.kind) {
+      case 'empty': {
+        const s = pushState({ kind: 'split', out1: -1, out2: -1 });
+        return { start: s, outs: [{ stateId: s, slot: 'out1' }] };
+      }
+
+      case 'char': {
+        const s = pushState({ kind: 'char', predicate: node.predicate, out: -1 });
+        return { start: s, outs: [{ stateId: s, slot: 'out' }] };
+      }
+
+      case 'concat': {
+        let current = build(node.parts[0]);
+
+        for (let i = 1; i < node.parts.length; i += 1) {
+          const next = build(node.parts[i]);
+          patch(current.outs, next.start);
+          current = { start: current.start, outs: next.outs };
+        }
+
+        return current;
+      }
+
+      case 'alt': {
+        let current = build(node.branches[0]);
+
+        for (let i = 1; i < node.branches.length; i += 1) {
+          const right = build(node.branches[i]);
+          const splitId = pushState({ kind: 'split', out1: current.start, out2: right.start });
+          current = { start: splitId, outs: [...current.outs, ...right.outs] };
+        }
+
+        return current;
+      }
+
+      case 'repeat': {
+        const parts: Frag[] = [];
+
+        for (let i = 0; i < node.min; i += 1) {
+          parts.push(build(node.inner));
+        }
+
+        if (node.max === null) {
+          const bodyFrag = build(node.inner);
+          const loopSplit = pushState({ kind: 'split', out1: bodyFrag.start, out2: -1 });
+          patch(bodyFrag.outs, loopSplit);
+          parts.push({ start: loopSplit, outs: [{ stateId: loopSplit, slot: 'out2' }] });
+        } else {
+          for (let i = node.min; i < node.max; i += 1) {
+            const optFrag = build(node.inner);
+            const optSplit = pushState({ kind: 'split', out1: optFrag.start, out2: -1 });
+            parts.push({
+              start: optSplit,
+              outs: [...optFrag.outs, { stateId: optSplit, slot: 'out2' }],
+            });
+          }
+        }
+
+        if (parts.length === 0) {
+          return build({ kind: 'empty' });
+        }
+
+        let current = parts[0];
+
+        for (let i = 1; i < parts.length; i += 1) {
+          patch(current.outs, parts[i].start);
+          current = { start: current.start, outs: parts[i].outs };
+        }
+
+        return current;
+      }
+    }
+  };
+
+  const frag = build(ast);
+  const matchId = pushState({ kind: 'match' });
+
+  if (overflow) {
+    return null;
+  }
+
+  patch(frag.outs, matchId);
+
+  return { states, start: frag.start };
+};
+
+const matchLinearRegex = (pattern: string, input: string): boolean => {
+  const compiled = compileLinearRegex(pattern);
+
+  if (!compiled) {
+    return false;
+  }
+
+  const { states, start } = compiled;
+
+  const epsilonClosure = (seeds: number[]): number[] => {
+    const visited = new Uint8Array(states.length);
+    const stack = [...seeds];
+    const result: number[] = [];
+
+    while (stack.length > 0) {
+      const id = stack.pop() as number;
+
+      if (id < 0 || id >= states.length || visited[id]) {
+        continue;
+      }
+
+      visited[id] = 1;
+      const state = states[id];
+
+      if (state.kind === 'split') {
+        if (state.out1 >= 0 && !visited[state.out1]) {
+          stack.push(state.out1);
+        }
+
+        if (state.out2 >= 0 && !visited[state.out2]) {
+          stack.push(state.out2);
+        }
+      } else {
+        result.push(id);
+      }
+    }
+
+    return result;
+  };
+
+  let active = epsilonClosure([start]);
+
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i];
+    const nextSeeds: number[] = [];
+
+    for (const id of active) {
+      const state = states[id];
+
+      if (state.kind === 'char' && state.predicate(ch)) {
+        nextSeeds.push(state.out);
+      }
+    }
+
+    if (nextSeeds.length === 0) {
+      return false;
+    }
+
+    active = epsilonClosure(nextSeeds);
+  }
+
+  return active.some((id) => states[id].kind === 'match');
+};
+
 /**
- * Rejects regex patterns that can exhibit catastrophic or polynomial backtracking (ReDoS):
- * nested quantifiers, alternation inside quantified groups, excessive unbounded quantifiers,
- * backreferences, and lookarounds.
+ * Validates that a `regex_masked` pattern compiles to a bounded linear-time Thompson NFA
+ * and rejects nested quantifiers, backreferences, lookarounds, and excessive state graphs.
  */
 export const isSafeRegexPattern = (pattern: string): boolean => {
   if (!pattern || pattern.length > 200) {
@@ -176,7 +717,6 @@ export const isSafeRegexPattern = (pattern: string): boolean => {
     return false;
   }
 
-  // Reject consecutive quantifiers (e.g., a++, a*+, a{1,5}+) and quantified groups containing quantifiers or alternation.
   if (/[+*?]\s*[+*?{]/.test(pattern) || /\}\s*[+*?{]/.test(pattern)) {
     return false;
   }
@@ -262,13 +802,7 @@ export const isSafeRegexPattern = (pattern: string): boolean => {
     return false;
   }
 
-  try {
-    // eslint-disable-next-line no-new
-    new RegExp(pattern);
-    return true;
-  } catch {
-    return false;
-  }
+  return compileLinearRegex(pattern) !== null;
 };
 
 export const isValidIsoDateString = (value: string): boolean => {
@@ -775,9 +1309,7 @@ export const validateTypedFieldValue = (rawValue: string, format: TypedFieldForm
     };
   }
 
-  const regex = new RegExp(`^(?:${format.pattern})$`);
-
-  if (!regex.test(trimmed)) {
+  if (!matchLinearRegex(format.pattern, trimmed)) {
     return {
       valid: false,
       errors: [format.mask ? `Value must match format ${format.mask}` : 'Value does not match required pattern'],

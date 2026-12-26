@@ -1,7 +1,6 @@
 import { z } from 'zod';
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
-import { parseCheckboxCustomText } from '../../utils/fields';
 import {
   evaluateFormulaAst,
   extractFormulaConfigFromMeta,
@@ -356,45 +355,72 @@ const buildFieldSnapshot = (
 
   if (fieldType === 'CHECKBOX') {
     let selectedValues: string[] = [];
+    let hasSelection = false;
 
     if (trimmed.startsWith('[')) {
-      const indices = parseCheckboxCustomText(trimmed);
-      selectedValues = indices.map((idx) => options[idx]?.value ?? String(idx)).filter((val) => val.length > 0);
+      let parsedIndices: number[] | null = null;
+
+      try {
+        const rawParsed = JSON.parse(trimmed) as unknown;
+
+        if (
+          Array.isArray(rawParsed) &&
+          rawParsed.every((item) => typeof item === 'number' && Number.isInteger(item) && item >= 0)
+        ) {
+          parsedIndices = rawParsed;
+        }
+      } catch {
+        parsedIndices = null;
+      }
+
+      if (parsedIndices !== null) {
+        hasSelection = parsedIndices.length > 0;
+        selectedValues = parsedIndices.map((idx) => options[idx]?.value ?? String(idx)).filter((val) => val.length > 0);
+      } else {
+        selectedValues = trimmed
+          .split(',')
+          .map((item) => item.trim())
+          .filter((item) => item.length > 0);
+        hasSelection = selectedValues.length > 0;
+      }
     } else if (trimmed.length > 0) {
       selectedValues = trimmed
         .split(',')
         .map((item) => item.trim())
         .filter((item) => item.length > 0);
+      hasSelection = selectedValues.length > 0;
     }
 
     return {
-      inserted: selectedValues.length > 0,
+      inserted: hasSelection,
       rawText: selectedValues.join(','),
       selectedValues,
-      isChecked: selectedValues.length > 0,
+      isChecked: hasSelection,
       numericFixed: null,
     };
   }
 
   if (fieldType === 'RADIO') {
     let resolvedValue = trimmed;
+    let matchedOptionIndex = false;
 
     if (/^\d+$/.test(trimmed) && options.length > 0) {
       const idx = Number(trimmed);
 
-      if (options[idx]) {
+      if (options[idx] !== undefined) {
         resolvedValue = options[idx].value;
+        matchedOptionIndex = true;
       }
     }
 
-    const hasSelection = resolvedValue.length > 0;
+    const hasSelection = matchedOptionIndex || resolvedValue.length > 0;
 
     return {
       inserted: hasSelection,
       rawText: resolvedValue,
-      selectedValues: hasSelection ? [resolvedValue] : [],
+      selectedValues: resolvedValue.length > 0 ? [resolvedValue] : [],
       isChecked: hasSelection,
-      numericFixed: hasSelection ? parseDecimalToFixed(resolvedValue) : null,
+      numericFixed: resolvedValue.length > 0 ? parseDecimalToFixed(resolvedValue) : null,
     };
   }
 

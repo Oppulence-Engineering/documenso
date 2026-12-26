@@ -57,6 +57,13 @@ export const assertLegacyFieldValueAllowed = ({
     const parsedMeta = ZNumberFieldMeta.parse(fieldMeta);
 
     if (parsedMeta.typedFormat) {
+      if (value.trim().length === 0) {
+        throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+          message: 'Value is required',
+          statusCode: 422,
+        });
+      }
+
       assertNoErrors(validateNumberField(value, parsedMeta, true), true);
     } else if (!fieldMeta.readOnly) {
       assertNoErrors(validateNumberField(value, parsedMeta, true), false);
@@ -71,6 +78,13 @@ export const assertLegacyFieldValueAllowed = ({
         allowExistingComputed: false,
       });
     } else {
+      if (parsedMeta.typedFormat && value.trim().length === 0) {
+        throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+          message: 'Value is required',
+          statusCode: 422,
+        });
+      }
+
       assertNoErrors(validateTextField(value, parsedMeta, true), Boolean(parsedMeta.typedFormat));
     }
   }

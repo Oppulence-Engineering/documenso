@@ -867,12 +867,27 @@ const extractFieldAutoInsertValues = (
     return null;
   }
 
-  // Auto insert text fields with prefilled values.
+  // Auto insert text fields with prefilled values (never auto-insert raw text onto lineItemTable fields).
   if (field.type === FieldType.TEXT) {
-    const { text, typedFormat } = ZTextFieldMeta.parse(field.fieldMeta);
+    const { text, typedFormat, lineItemTable } = ZTextFieldMeta.parse(field.fieldMeta);
+
+    if (lineItemTable) {
+      return null;
+    }
 
     if (text) {
-      if (typedFormat && text.trim().length > 0) {
+      if (text.trim().length === 0) {
+        if (typedFormat) {
+          throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+            message: 'Value cannot be whitespace only',
+            statusCode: 422,
+          });
+        }
+
+        return null;
+      }
+
+      if (typedFormat) {
         const typedResult = validateTypedFieldValue(text, typedFormat);
 
         if (!typedResult.valid) {
@@ -900,7 +915,18 @@ const extractFieldAutoInsertValues = (
     const { value, typedFormat } = ZNumberFieldMeta.parse(field.fieldMeta);
 
     if (value) {
-      if (typedFormat && value.trim().length > 0) {
+      if (value.trim().length === 0) {
+        if (typedFormat) {
+          throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+            message: 'Value cannot be whitespace only',
+            statusCode: 422,
+          });
+        }
+
+        return null;
+      }
+
+      if (typedFormat) {
         const typedResult = validateTypedFieldValue(value, typedFormat);
 
         if (!typedResult.valid) {

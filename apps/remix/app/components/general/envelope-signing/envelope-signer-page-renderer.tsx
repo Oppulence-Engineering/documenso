@@ -286,6 +286,12 @@ export const EnvelopeSignerPageRenderer = ({ pageData }: { pageData: PageRenderD
     const isValidating = isFieldHighlightedAsPending(fieldToRender.id);
 
     const color = getSigningFieldColor(fieldToRender);
+    const lineItemSummaryLabels = {
+      noItemsSelected: t`No items selected`,
+      subtotal: t`Subtotal`,
+      tax: t`Tax`,
+      total: t`Total`,
+    };
 
     const { fieldGroup } = renderField({
       scale,
@@ -301,6 +307,7 @@ export const EnvelopeSignerPageRenderer = ({ pageData }: { pageData: PageRenderD
         signature: unparsedField.signature,
       },
       translations: getClientSideFieldTranslations(i18n),
+      lineItemSummaryLabels,
       pageWidth: unscaledViewport.width,
       pageHeight: unscaledViewport.height,
       color,
@@ -601,6 +608,12 @@ export const EnvelopeSignerPageRenderer = ({ pageData }: { pageData: PageRenderD
             fieldMeta: field.fieldMeta,
           },
           translations: getClientSideFieldTranslations(i18n),
+          lineItemSummaryLabels: {
+            noItemsSelected: t`No items selected`,
+            subtotal: t`Subtotal`,
+            tax: t`Tax`,
+            total: t`Total`,
+          },
           pageWidth: unscaledViewport.width,
           pageHeight: unscaledViewport.height,
           color: 'readOnly',

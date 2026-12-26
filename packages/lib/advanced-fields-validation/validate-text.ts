@@ -18,7 +18,7 @@ export const validateTextField = (
     errors.push(`Value length (${value.length}) exceeds the character limit (${characterLimit})`);
   }
 
-  if (readOnly && value.length < 1) {
+  if (readOnly && value.trim().length === 0) {
     errors.push('A read-only field must have text');
   }
 
@@ -34,7 +34,9 @@ export const validateTextField = (
     const defErrors = validateTypedFieldFormatDefinition(typedFormat);
     errors.push(...defErrors);
 
-    if (defErrors.length === 0 && value.trim().length > 0) {
+    if (defErrors.length === 0 && value.length > 0 && value.trim().length === 0) {
+      errors.push('Value cannot be whitespace only');
+    } else if (defErrors.length === 0 && value.trim().length > 0) {
       const typedResult = validateTypedFieldValue(value, typedFormat);
 
       if (!typedResult.valid) {
