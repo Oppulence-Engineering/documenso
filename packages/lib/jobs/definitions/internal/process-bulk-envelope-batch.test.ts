@@ -80,6 +80,23 @@ describe('bulk envelope batch orchestration helpers (F104b / #40)', () => {
       succeededItems: 0,
       failedItems: 1,
     });
+
+    expect(
+      computeEnvelopeBatchSummary([
+        { status: EnvelopeBatchItemStatus.SUCCEEDED },
+        { status: EnvelopeBatchItemStatus.PROCESSING },
+      ]),
+    ).toEqual({
+      status: EnvelopeBatchStatus.PROCESSING,
+      succeededItems: 1,
+      failedItems: 0,
+    });
+
+    expect(computeEnvelopeBatchSummary([{ status: EnvelopeBatchItemStatus.PENDING }])).toEqual({
+      status: EnvelopeBatchStatus.PROCESSING,
+      succeededItems: 0,
+      failedItems: 0,
+    });
   });
 
   it('clamps per-org concurrency within safe bounds', () => {

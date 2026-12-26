@@ -74,6 +74,7 @@ export const verifyEmbeddingPresignToken = async ({
           id: true,
           name: true,
           email: true,
+          disabled: true,
         },
       },
     },
@@ -88,6 +89,12 @@ export const verifyEmbeddingPresignToken = async ({
   if (apiToken.expires && apiToken.expires < new Date()) {
     throw new AppError(AppErrorCode.UNAUTHORIZED, {
       message: 'Invalid presign token: API token has expired',
+    });
+  }
+
+  if (apiToken.user?.disabled) {
+    throw new AppError(AppErrorCode.UNAUTHORIZED, {
+      message: 'User is disabled',
     });
   }
 
@@ -147,6 +154,11 @@ export const verifyEmbeddingPresignToken = async ({
         organisationId: true,
         organisation: {
           select: {
+            owner: {
+              select: {
+                disabled: true,
+              },
+            },
             organisationGlobalSettings: {
               select: {
                 embedAllowedOrigins: true,
@@ -160,6 +172,12 @@ export const verifyEmbeddingPresignToken = async ({
     if (!team) {
       throw new AppError(AppErrorCode.UNAUTHORIZED, {
         message: 'Invalid presign token: team not found',
+      });
+    }
+
+    if (team.organisation.owner.disabled) {
+      throw new AppError(AppErrorCode.UNAUTHORIZED, {
+        message: 'User is disabled',
       });
     }
 
@@ -185,6 +203,7 @@ export const verifyEmbeddingPresignToken = async ({
                 id: true,
                 name: true,
                 email: true,
+                disabled: true,
               },
             },
             organisationGlobalSettings: {
@@ -200,6 +219,12 @@ export const verifyEmbeddingPresignToken = async ({
     if (!team) {
       throw new AppError(AppErrorCode.UNAUTHORIZED, {
         message: 'Invalid presign token: target team not found',
+      });
+    }
+
+    if (team.organisation.owner.disabled) {
+      throw new AppError(AppErrorCode.UNAUTHORIZED, {
+        message: 'User is disabled',
       });
     }
 

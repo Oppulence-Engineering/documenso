@@ -1,3 +1,6 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+
 import { completeDocumentWithToken } from '@documenso/lib/server-only/document/complete-document-with-token';
 import {
   evaluateFieldValidationResponse,
@@ -122,7 +125,7 @@ test.describe('Wave 2 Contract — Synchronous field.validate Hook (#19)', () =>
     }
   });
 
-  test('fails closed on 5xx upstream errors and blocks private IP SSRF targets', async () => {
+  test('fails closed on 5xx upstream errors, enforces <= 5s timeout on hanging validator, and blocks private IP SSRF targets', async () => {
     const { owner, team } = await seedTeam();
     const envelope = await seedPendingDocument(owner, team.id, ['signer-5xx@test.documenso.com']);
     const recipient = await prisma.recipient.findFirstOrThrow({
@@ -132,6 +135,7 @@ test.describe('Wave 2 Contract — Synchronous field.validate Hook (#19)', () =>
     });
 
     if (canDeliverToWebhookReceiver) {
+      // 1. Upstream HTTP 502 fails closed with 503 and leaves recipient NOT_SIGNED.
       const receiver = await startWebhookReceiver();
       receiver.respondWith({
         status: 502,
@@ -157,6 +161,61 @@ test.describe('Wave 2 Contract — Synchronous field.validate Hook (#19)', () =>
           },
         });
 
+        await expect(
+          completeDocumentWithToken({
+            token: recipient.token,
+            id: { type: 'envelopeId', id: envelope.id },
+          }),
+        ).rejects.toMatchObject({
+          code: FIELD_VALIDATION_UNAVAILABLE_CODE,
+          statusCode: 503,
+        });
+
+        const refreshedRecipient = await prisma.recipient.findUniqueOrThrow({
+          where: {
+            id: recipient.id,
+          },
+        });
+        expect(refreshedRecipient.signingStatus).toBe(SigningStatus.NOT_SIGNED);
+      } finally {
+        await receiver.close();
+      }
+
+      // 2. Hanging validator exceeding 5s aborts within <= 5s timeout, fails closed with 503, and keeps recipient NOT_SIGNED.
+      let hangTimer: ReturnType<typeof setTimeout> | null = null;
+      const slowServer = createServer((_req, res) => {
+        hangTimer = setTimeout(() => {
+          if (!res.writableEnded) {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ valid: true }));
+          }
+        }, FIELD_VALIDATE_TIMEOUT_MS + 1500);
+      });
+
+      await new Promise<void>((resolve) => {
+        slowServer.listen(0, '127.0.0.1', resolve);
+      });
+
+      const { port } = slowServer.address() as AddressInfo;
+
+      try {
+        const slowWebhook = await seedWebhookV2({
+          webhookUrl: `http://127.0.0.1:${port}/hang`,
+          events: [WEBHOOK_V2_EVENT_TYPE.FIELD_VALIDATE],
+          userId: owner.id,
+          teamId: team.id,
+        });
+
+        await prisma.envelope.update({
+          where: {
+            id: envelope.id,
+          },
+          data: {
+            validationWebhookId: slowWebhook.id,
+            validationFailMode: ValidationFailMode.FAIL_CLOSED,
+          },
+        });
+
         const startedAt = Date.now();
         await expect(
           completeDocumentWithToken({
@@ -167,7 +226,9 @@ test.describe('Wave 2 Contract — Synchronous field.validate Hook (#19)', () =>
           code: FIELD_VALIDATION_UNAVAILABLE_CODE,
           statusCode: 503,
         });
-        expect(Date.now() - startedAt).toBeLessThan(FIELD_VALIDATE_TIMEOUT_MS + 1500);
+        const elapsedMs = Date.now() - startedAt;
+        expect(elapsedMs).toBeGreaterThanOrEqual(FIELD_VALIDATE_TIMEOUT_MS - 250);
+        expect(elapsedMs).toBeLessThan(FIELD_VALIDATE_TIMEOUT_MS + 1500);
 
         const refreshedRecipient = await prisma.recipient.findUniqueOrThrow({
           where: {
@@ -176,7 +237,13 @@ test.describe('Wave 2 Contract — Synchronous field.validate Hook (#19)', () =>
         });
         expect(refreshedRecipient.signingStatus).toBe(SigningStatus.NOT_SIGNED);
       } finally {
-        await receiver.close();
+        if (hangTimer) {
+          clearTimeout(hangTimer);
+        }
+        slowServer.closeAllConnections?.();
+        await new Promise<void>((resolve) => {
+          slowServer.close(() => resolve());
+        });
       }
     }
 

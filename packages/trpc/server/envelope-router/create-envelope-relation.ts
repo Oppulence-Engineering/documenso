@@ -115,21 +115,19 @@ export const createEnvelopeRelationRoute = authenticatedProcedure
           const lockKey = `envelope_relation:${team.id}:${relationType}`;
           await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
 
-          // Indexed recursive reachability check from targetEnvelopeId -> sourceEnvelopeId
-          // without loading the team's full relation table into Node.js memory.
+          // UNION (not UNION ALL) deduplicates visited vertices globally in PostgreSQL's work-table
+          // hash set, giving O(V + E) cycle detection on diamond DAGs at arbitrary depth.
           const cycleRows = await tx.$queryRaw<Array<{ found: number }>>`
-            WITH RECURSIVE reachable(node_id, path) AS (
-              SELECT ${targetEnvelope.id}::text, ARRAY[${targetEnvelope.id}::text]
-              UNION ALL
-              SELECT er."targetEnvelopeId", r.path || er."targetEnvelopeId"
+            WITH RECURSIVE reachable(node_id) AS (
+              SELECT ${targetEnvelope.id}::text
+              UNION
+              SELECT er."targetEnvelopeId"
               FROM reachable r
               JOIN "EnvelopeRelation" er
                 ON er."sourceEnvelopeId" = r.node_id
                AND er."teamId" = ${team.id}
                AND er."organisationId" = ${team.organisationId}
                AND er."relationType" = ${relationType}::"EnvelopeRelationType"
-              WHERE NOT (er."targetEnvelopeId" = ANY(r.path))
-                AND array_length(r.path, 1) < 100
             )
             SELECT 1 AS found
             FROM reachable

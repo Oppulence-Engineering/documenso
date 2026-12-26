@@ -580,6 +580,23 @@ export const sendDocument = async ({ id, userId, teamId, sendEmail, requestMetad
     teamId,
   });
 
+  const allNonCcRecipientsCompleteOrSkipped = updatedEnvelope.recipients.every(
+    (rec) =>
+      rec.role === RecipientRole.CC ||
+      rec.signingStatus === SigningStatus.SIGNED ||
+      rec.signingStatus === SigningStatus.SKIPPED_BY_CONDITION,
+  );
+
+  if (allNonCcRecipientsCompleteOrSkipped) {
+    await jobs.triggerJob({
+      name: 'internal.seal-document',
+      payload: {
+        documentId: legacyDocumentId,
+        requestMetadata: requestMetadata?.requestMetadata,
+      },
+    });
+  }
+
   return updatedEnvelope;
 };
 

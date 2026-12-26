@@ -26,6 +26,7 @@ import { findSmsOtpWebhook, maskSmsDestination, verifySmsOtpCode } from '@docume
 import { assertSenderNotDisabled } from '@documenso/lib/server-only/user/assert-user-not-disabled';
 import { DOCUMENT_AUDIT_LOG_TYPE } from '@documenso/lib/types/document-audit-logs';
 import { DocumentAuth } from '@documenso/lib/types/document-auth';
+import { getStorageProvider } from '@documenso/lib/universal/upload/providers';
 import { putFileServerSide, putNormalizedPdfFileServerSide } from '@documenso/lib/universal/upload/put-file.server';
 import { createDocumentAuditLogData } from '@documenso/lib/utils/document-audit-logs';
 import { extractDocumentAuthMethods } from '@documenso/lib/utils/document-auth';
@@ -33,6 +34,7 @@ import { isRecipientExpired } from '@documenso/lib/utils/recipients';
 import { prisma } from '@documenso/prisma';
 import { sValidator } from '@hono/standard-validator';
 import {
+  DocumentDataType,
   DocumentSigningOrder,
   DocumentStatus,
   EnvelopeType,
@@ -503,7 +505,7 @@ export const filesRoute = new Hono<HonoEnv>()
       } catch (error) {
         if (error instanceof AppError) {
           const { status, body } = AppError.toRestAPIError(error);
-          return c.json({ error: body.message, code: error.code }, status);
+          return c.json({ error: body.message, code: error.code }, error.statusCode === 413 ? 413 : status);
         }
 
         return c.json({ error: 'Service temporarily unavailable' }, 503);
@@ -598,7 +600,7 @@ export const filesRoute = new Hono<HonoEnv>()
       } catch (error) {
         if (error instanceof AppError) {
           const { status, body } = AppError.toRestAPIError(error);
-          return c.json({ error: body.message, code: error.code }, status);
+          return c.json({ error: body.message, code: error.code }, error.statusCode === 413 ? 413 : status);
         }
 
         return c.json({ error: 'Forbidden' }, 403);
@@ -646,6 +648,36 @@ export const filesRoute = new Hono<HonoEnv>()
 
         await assertSignerAttachmentParseable(validated);
 
+        // Fast-fail quota pre-check before uploading bytes to object storage; re-verified under lockEnvelope below.
+        const preCheckStats = await prisma.envelopeSignerAttachment.aggregate({
+          where: {
+            envelopeId: recipient.envelope.id,
+          },
+          _count: {
+            id: true,
+          },
+          _sum: {
+            byteLength: true,
+          },
+        });
+
+        if (preCheckStats._count.id >= SIGNER_ATTACHMENT_MAX_COUNT_PER_ENVELOPE) {
+          throw new AppError(AppErrorCode.INVALID_BODY, {
+            message: `Maximum of ${SIGNER_ATTACHMENT_MAX_COUNT_PER_ENVELOPE} signer attachments per envelope exceeded`,
+            statusCode: 400,
+          });
+        }
+
+        if (
+          (preCheckStats._sum.byteLength ?? 0) + validated.byteLength >
+          SIGNER_ATTACHMENT_MAX_TOTAL_BYTES_PER_ENVELOPE
+        ) {
+          throw new AppError(AppErrorCode.INVALID_BODY, {
+            message: 'Total signer attachment size limit for this envelope exceeded',
+            statusCode: 413,
+          });
+        }
+
         const tenantPrefixOverride = buildSignerAttachmentTenantPrefix({
           organisationId: recipient.envelope.team.organisationId,
           teamId: recipient.envelope.teamId,
@@ -666,77 +698,91 @@ export const filesRoute = new Hono<HonoEnv>()
           },
         );
 
-        const created = await prisma.$transaction(async (tx) => {
-          const lockedEnvelope = await lockEnvelope(tx, recipient.envelope.id);
-          const lockedRecipient = await tx.recipient.findFirst({
-            where: {
-              id: recipient.id,
-              envelopeId: recipient.envelope.id,
-            },
-            select: {
-              id: true,
-              signingStatus: true,
-              expiresAt: true,
-            },
-          });
+        let created;
 
-          if (
-            !lockedRecipient ||
-            lockedEnvelope.deletedAt !== null ||
-            lockedEnvelope.status !== DocumentStatus.PENDING ||
-            lockedRecipient.signingStatus !== SigningStatus.NOT_SIGNED ||
-            isRecipientExpired(lockedRecipient)
-          ) {
-            throw new AppError(AppErrorCode.FORBIDDEN, {
-              message: 'Envelope is no longer accepting signer uploads',
-              statusCode: 403,
+        try {
+          created = await prisma.$transaction(async (tx) => {
+            const lockedEnvelope = await lockEnvelope(tx, recipient.envelope.id);
+            const lockedRecipient = await tx.recipient.findFirst({
+              where: {
+                id: recipient.id,
+                envelopeId: recipient.envelope.id,
+              },
+              select: {
+                id: true,
+                signingStatus: true,
+                expiresAt: true,
+              },
             });
+
+            if (
+              !lockedRecipient ||
+              lockedEnvelope.deletedAt !== null ||
+              lockedEnvelope.status !== DocumentStatus.PENDING ||
+              lockedRecipient.signingStatus !== SigningStatus.NOT_SIGNED ||
+              isRecipientExpired(lockedRecipient)
+            ) {
+              throw new AppError(AppErrorCode.FORBIDDEN, {
+                message: 'Envelope is no longer accepting signer uploads',
+                statusCode: 403,
+              });
+            }
+
+            const existingStats = await tx.envelopeSignerAttachment.aggregate({
+              where: {
+                envelopeId: recipient.envelope.id,
+              },
+              _count: {
+                id: true,
+              },
+              _sum: {
+                byteLength: true,
+              },
+            });
+
+            const existingCount = existingStats._count.id;
+            const existingBytes = existingStats._sum.byteLength ?? 0;
+
+            if (existingCount >= SIGNER_ATTACHMENT_MAX_COUNT_PER_ENVELOPE) {
+              throw new AppError(AppErrorCode.INVALID_BODY, {
+                message: `Maximum of ${SIGNER_ATTACHMENT_MAX_COUNT_PER_ENVELOPE} signer attachments per envelope exceeded`,
+                statusCode: 400,
+              });
+            }
+
+            if (existingBytes + validated.byteLength > SIGNER_ATTACHMENT_MAX_TOTAL_BYTES_PER_ENVELOPE) {
+              throw new AppError(AppErrorCode.INVALID_BODY, {
+                message: 'Total signer attachment size limit for this envelope exceeded',
+                statusCode: 413,
+              });
+            }
+
+            return await tx.envelopeSignerAttachment.create({
+              data: {
+                envelopeId: recipient.envelope.id,
+                recipientId: recipient.id,
+                label,
+                fileName: validated.fileName,
+                mimeType: validated.mimeType,
+                byteLength: validated.byteLength,
+                sha256: validated.sha256,
+                storageType: stored.type,
+                storageKey: stored.data,
+                mergeIntoSealedPdf,
+              },
+            });
+          });
+        } catch (txError) {
+          if (stored.type === DocumentDataType.S3_PATH) {
+            await getStorageProvider()
+              .deleteFile(stored.data)
+              .catch(() => {
+                // Best-effort orphan cleanup when persistence transaction fails.
+              });
           }
 
-          const existingStats = await tx.envelopeSignerAttachment.aggregate({
-            where: {
-              envelopeId: recipient.envelope.id,
-            },
-            _count: {
-              id: true,
-            },
-            _sum: {
-              byteLength: true,
-            },
-          });
-
-          const existingCount = existingStats._count.id;
-          const existingBytes = existingStats._sum.byteLength ?? 0;
-
-          if (existingCount >= SIGNER_ATTACHMENT_MAX_COUNT_PER_ENVELOPE) {
-            throw new AppError(AppErrorCode.INVALID_BODY, {
-              message: `Maximum of ${SIGNER_ATTACHMENT_MAX_COUNT_PER_ENVELOPE} signer attachments per envelope exceeded`,
-              statusCode: 400,
-            });
-          }
-
-          if (existingBytes + validated.byteLength > SIGNER_ATTACHMENT_MAX_TOTAL_BYTES_PER_ENVELOPE) {
-            throw new AppError(AppErrorCode.INVALID_BODY, {
-              message: 'Total signer attachment size limit for this envelope exceeded',
-              statusCode: 413,
-            });
-          }
-
-          return await tx.envelopeSignerAttachment.create({
-            data: {
-              envelopeId: recipient.envelope.id,
-              recipientId: recipient.id,
-              label,
-              fileName: validated.fileName,
-              mimeType: validated.mimeType,
-              byteLength: validated.byteLength,
-              sha256: validated.sha256,
-              storageType: stored.type,
-              storageKey: stored.data,
-              mergeIntoSealedPdf,
-            },
-          });
-        });
+          throw txError;
+        }
 
         return c.json(
           {
@@ -758,7 +804,7 @@ export const filesRoute = new Hono<HonoEnv>()
       } catch (error) {
         if (error instanceof AppError) {
           const { status, body } = AppError.toRestAPIError(error);
-          return c.json({ error: body.message, code: error.code }, status);
+          return c.json({ error: body.message, code: error.code }, error.statusCode === 413 ? 413 : status);
         }
 
         return c.json({ error: 'Attachment upload failed' }, 500);

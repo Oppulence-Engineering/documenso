@@ -113,18 +113,23 @@ export const computeEnvelopeBatchSummary = (
 } => {
   let succeededItems = 0;
   let failedItems = 0;
+  let inFlightItems = 0;
 
   for (const item of items) {
     if (item.status === EnvelopeBatchItemStatus.SUCCEEDED) {
       succeededItems += 1;
     } else if (item.status === EnvelopeBatchItemStatus.FAILED) {
       failedItems += 1;
+    } else {
+      inFlightItems += 1;
     }
   }
 
   let status: EnvelopeBatchStatus;
 
-  if (failedItems === 0) {
+  if (inFlightItems > 0) {
+    status = EnvelopeBatchStatus.PROCESSING;
+  } else if (failedItems === 0) {
     status = EnvelopeBatchStatus.COMPLETED;
   } else if (succeededItems === 0) {
     status = EnvelopeBatchStatus.FAILED;

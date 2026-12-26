@@ -90,7 +90,7 @@ test.describe('Wave 2 Contract — Delta Sync (#20), Relations (#39) & Batch Ide
     });
     expect(unredactedRes.status()).toBe(200);
     const unredactedBody = await unredactedRes.json();
-    expect(unredactedBody.fields[0].value).toBe('secret-pii@example.com');
+    expect(unredactedBody.values[0].value).toBe('secret-pii@example.com');
 
     const redactedRes = await request.get(`${API_V2}/envelope/${env1.id}/structured-values?redactPii=true`, {
       headers: {
@@ -99,7 +99,7 @@ test.describe('Wave 2 Contract — Delta Sync (#20), Relations (#39) & Batch Ide
     });
     expect(redactedRes.status()).toBe(200);
     const redactedBody = await redactedRes.json();
-    expect(redactedBody.fields[0].value).toBe('[redacted]');
+    expect(redactedBody.values[0].value).toBe('[redacted]');
 
     // Force identical updatedAt timestamps across all 3 envelopes in org A to exercise (updatedAt, id) tie-breaking.
     const sharedTimestamp = new Date('2026-12-26T12:00:00.000Z');
@@ -243,10 +243,18 @@ test.describe('Wave 2 Contract — Delta Sync (#20), Relations (#39) & Batch Ide
     });
     expect(getRelRes.status()).toBe(200);
     const relBody = await getRelRes.json();
-    expect(relBody.outgoing).toEqual(
+    expect(relBody.data).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ targetEnvelopeId: envA2.id, relationType: 'PARENT_OF' }),
-        expect.objectContaining({ targetEnvelopeId: envA2.id, relationType: 'SUPERSEDES' }),
+        expect.objectContaining({
+          direction: 'outgoing',
+          targetEnvelopeId: envA2.id,
+          relationType: 'PARENT_OF',
+        }),
+        expect.objectContaining({
+          direction: 'outgoing',
+          targetEnvelopeId: envA2.id,
+          relationType: 'SUPERSEDES',
+        }),
       ]),
     );
   });

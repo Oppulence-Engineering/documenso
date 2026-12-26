@@ -113,22 +113,6 @@ export const batchUseEnvelopeRoute = authenticatedProcedure
       throw error;
     });
 
-    const activeOrgBatchCount = await prisma.envelopeBatchJob.count({
-      where: {
-        organisationId: verifiedTeam.organisationId,
-        status: {
-          in: [EnvelopeBatchStatus.QUEUED, EnvelopeBatchStatus.PROCESSING],
-        },
-      },
-    });
-
-    if (activeOrgBatchCount >= MAX_ACTIVE_BATCHES_PER_ORGANISATION) {
-      throw new AppError(AppErrorCode.TOO_MANY_REQUESTS, {
-        message: 'Maximum concurrent bulk envelope batches for this organisation reached. Please retry shortly.',
-        statusCode: 429,
-      });
-    }
-
     const indexedItems = items.map((item, itemIndex) => ({
       ...item,
       itemIndex,
@@ -142,9 +126,9 @@ export const batchUseEnvelopeRoute = authenticatedProcedure
 
     try {
       const result = await prisma.$transaction(async (tx) => {
-        // Serialize batch admission per team so concurrent overlapping itemIdempotencyKeys
-        // never race into P2002 or produce duplicate envelopes.
-        const lockKey = `envelope_batch_admit:${verifiedTeam.id}`;
+        // Serialize batch admission per organisation so both active-batch caps and
+        // overlapping itemIdempotencyKeys are enforced atomically without races.
+        const lockKey = `envelope_batch_admit:${verifiedTeam.organisationId}`;
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
 
         if (rawIdempotencyKey) {
@@ -194,6 +178,24 @@ export const batchUseEnvelopeRoute = authenticatedProcedure
         );
 
         const { uniqueNewItems } = partitionBatchItemsByIdempotency(indexedItems, existingKeySet);
+
+        if (uniqueNewItems.length > 0) {
+          const activeOrgBatchCount = await tx.envelopeBatchJob.count({
+            where: {
+              organisationId: verifiedTeam.organisationId,
+              status: {
+                in: [EnvelopeBatchStatus.QUEUED, EnvelopeBatchStatus.PROCESSING],
+              },
+            },
+          });
+
+          if (activeOrgBatchCount >= MAX_ACTIVE_BATCHES_PER_ORGANISATION) {
+            throw new AppError(AppErrorCode.TOO_MANY_REQUESTS, {
+              message: 'Maximum concurrent bulk envelope batches for this organisation reached. Please retry shortly.',
+              statusCode: 429,
+            });
+          }
+        }
 
         await tx.envelopeBatchJob.create({
           data: {

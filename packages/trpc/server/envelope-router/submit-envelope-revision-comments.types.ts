@@ -7,6 +7,7 @@ import { z } from 'zod';
 import type { TrpcRouteMeta } from '../trpc-instance';
 
 export const submitEnvelopeRevisionCommentsMeta: TrpcRouteMeta = {
+  allowEmbedSession: true,
   openapi: {
     method: 'POST',
     path: '/envelope/revision-comments/submit',

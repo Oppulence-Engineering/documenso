@@ -25,6 +25,11 @@ export type EnvelopeSignerRevisionCommentDialogProps = {
   trigger?: ReactNode;
 };
 
+type RevisionFormError = {
+  field: 'page' | 'comment' | 'form';
+  message: string;
+};
+
 export const EnvelopeSignerRevisionCommentDialog = ({ trigger }: EnvelopeSignerRevisionCommentDialogProps) => {
   const { envelope, recipient, isDirectTemplate } = useRequiredEnvelopeSigningContext();
   const { currentEnvelopeItem } = useCurrentEnvelopeRender();
@@ -39,7 +44,7 @@ export const EnvelopeSignerRevisionCommentDialog = ({ trigger }: EnvelopeSignerR
   const [isOpen, setIsOpen] = useState(false);
   const [pageInput, setPageInput] = useState('1');
   const [commentText, setCommentText] = useState('');
-  const [formError, setFormError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<RevisionFormError | null>(null);
 
   const { mutateAsync: submitRevisionComments, isPending } = trpc.envelope.revisionComment.submit.useMutation();
 
@@ -48,15 +53,12 @@ export const EnvelopeSignerRevisionCommentDialog = ({ trigger }: EnvelopeSignerR
   }
 
   const handleOpenChange = (open: boolean) => {
-    if (!open) {
-      setFormError(null);
-    }
-
+    setFormError(null);
     setIsOpen(open);
   };
 
-  const announceError = (message: string) => {
-    setFormError(message);
+  const announceError = (field: RevisionFormError['field'], message: string) => {
+    setFormError({ field, message });
     requestAnimationFrame(() => {
       errorAlertRef.current?.focus();
     });
@@ -69,14 +71,14 @@ export const EnvelopeSignerRevisionCommentDialog = ({ trigger }: EnvelopeSignerR
     const parsedPage = Number.parseInt(pageInput.trim(), 10);
 
     if (!Number.isInteger(parsedPage) || parsedPage < 1) {
-      announceError(t`Please enter a valid page number of 1 or greater.`);
+      announceError('page', t`Please enter a valid page number of 1 or greater.`);
       return;
     }
 
     const trimmed = commentText.trim();
 
     if (!trimmed) {
-      announceError(t`Please describe the revision you are requesting.`);
+      announceError('comment', t`Please describe the revision you are requesting.`);
       return;
     }
 
@@ -117,7 +119,7 @@ export const EnvelopeSignerRevisionCommentDialog = ({ trigger }: EnvelopeSignerR
             ? t`Please verify your access before submitting a revision comment.`
             : t`An error occurred while submitting your comment. Please try again.`;
 
-      announceError(localizedError);
+      announceError('form', localizedError);
     }
   };
 
@@ -157,7 +159,7 @@ export const EnvelopeSignerRevisionCommentDialog = ({ trigger }: EnvelopeSignerR
             >
               {formError && (
                 <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-red-700 text-sm dark:text-red-200">
-                  {formError}
+                  {formError.message}
                 </div>
               )}
             </div>
@@ -179,7 +181,8 @@ export const EnvelopeSignerRevisionCommentDialog = ({ trigger }: EnvelopeSignerR
                     setPageInput(String(parsed));
                   }
                 }}
-                aria-invalid={Boolean(formError)}
+                aria-invalid={formError?.field === 'page'}
+                aria-describedby={formError?.field === 'page' ? errorAlertId : undefined}
               />
             </div>
 
@@ -194,14 +197,14 @@ export const EnvelopeSignerRevisionCommentDialog = ({ trigger }: EnvelopeSignerR
                 value={commentText}
                 onChange={(e) => setCommentText(e.target.value)}
                 placeholder={t`Describe the clause or field that needs revision...`}
-                aria-invalid={Boolean(formError)}
-                aria-describedby={formError ? errorAlertId : undefined}
+                aria-invalid={formError?.field === 'comment'}
+                aria-describedby={formError?.field === 'comment' ? errorAlertId : undefined}
                 required
               />
             </div>
 
             <DialogFooter className="gap-2">
-              <Button type="button" variant="secondary" className="min-h-11" onClick={() => setIsOpen(false)}>
+              <Button type="button" variant="secondary" className="min-h-11" onClick={() => handleOpenChange(false)}>
                 <Trans>Cancel</Trans>
               </Button>
               <Button type="submit" className="min-h-11" loading={isPending}>

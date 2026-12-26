@@ -1,5 +1,5 @@
 import { prisma } from '@documenso/prisma';
-import { EnvelopeBatchItemStatus, EnvelopeBatchStatus, WebhookScope } from '@prisma/client';
+import { DocumentStatus, EnvelopeBatchItemStatus, EnvelopeBatchStatus, WebhookScope } from '@prisma/client';
 import { z } from 'zod';
 
 import { sendDocument } from '../../../server-only/document/send-document';
@@ -34,6 +34,9 @@ const ZStoredBatchItemPayloadSchema = z.object({
   manifestSha256: ZEnvelopeManifestSha256Schema.nullish(),
 });
 
+// A worker that crashed mid-item leaves status=PROCESSING; reclaim after 5 minutes on BullMQ retry.
+const STALE_PROCESSING_LEASE_MS = 5 * 60 * 1000;
+
 export const run = async ({ payload, io }: { payload: TProcessBulkEnvelopeBatchJobDefinition; io: JobRunIO }) => {
   const { batchId, requestMetadata } = payload;
 
@@ -50,13 +53,14 @@ export const run = async ({ payload, io }: { payload: TProcessBulkEnvelopeBatchJ
     },
   });
 
-  if (!batch) {
+  if (!batch || batch.completedAt !== null) {
     return;
   }
 
-  await prisma.envelopeBatchJob.update({
+  await prisma.envelopeBatchJob.updateMany({
     where: {
       id: batch.id,
+      completedAt: null,
     },
     data: {
       status: EnvelopeBatchStatus.PROCESSING,
@@ -69,80 +73,115 @@ export const run = async ({ payload, io }: { payload: TProcessBulkEnvelopeBatchJ
     requestMetadata: requestMetadata ?? {},
   };
 
-  const pendingItems = batch.items.filter((item) => item.status === EnvelopeBatchItemStatus.PENDING);
+  const staleLeaseCutoff = new Date(Date.now() - STALE_PROCESSING_LEASE_MS);
+  const claimableItems = batch.items.filter(
+    (item) =>
+      item.status === EnvelopeBatchItemStatus.PENDING ||
+      (item.status === EnvelopeBatchItemStatus.PROCESSING && item.updatedAt < staleLeaseCutoff),
+  );
   const concurrency = resolveOrgBatchConcurrency(env('NEXT_PRIVATE_ENVELOPE_BATCH_ORG_CONCURRENCY'));
 
   await io.runTask(`process-batch-${batch.id}`, async () => {
-    await runWithBoundedConcurrency(pendingItems, concurrency, async (item) => {
-      // Atomically claim PENDING -> PROCESSING so concurrent retries never double-create envelopes.
-      const claimed = await prisma.envelopeBatchItem.updateMany({
-        where: {
-          id: item.id,
-          status: EnvelopeBatchItemStatus.PENDING,
-        },
-        data: {
-          status: EnvelopeBatchItemStatus.PROCESSING,
-        },
-      });
+    await runWithBoundedConcurrency(claimableItems, concurrency, async (item) => {
+      // Atomically claim PENDING -> PROCESSING, or reclaim a stale PROCESSING lease after a worker crash.
+      const claimed =
+        item.status === EnvelopeBatchItemStatus.PENDING
+          ? await prisma.envelopeBatchItem.updateMany({
+              where: {
+                id: item.id,
+                status: EnvelopeBatchItemStatus.PENDING,
+              },
+              data: {
+                status: EnvelopeBatchItemStatus.PROCESSING,
+              },
+            })
+          : await prisma.envelopeBatchItem.updateMany({
+              where: {
+                id: item.id,
+                status: EnvelopeBatchItemStatus.PROCESSING,
+                updatedAt: item.updatedAt,
+              },
+              data: {
+                status: EnvelopeBatchItemStatus.PROCESSING,
+                updatedAt: new Date(),
+              },
+            });
 
       if (claimed.count !== 1) {
         return;
       }
 
       try {
-        const parsedPayload = ZStoredBatchItemPayloadSchema.safeParse(item.payloadJson);
+        let envelopeId = item.envelopeId;
 
-        if (!parsedPayload.success) {
-          const message = parsedPayload.error.issues.map((issue) => issue.message).join('; ');
+        if (!envelopeId) {
+          const parsedPayload = ZStoredBatchItemPayloadSchema.safeParse(item.payloadJson);
+
+          if (!parsedPayload.success) {
+            const message = parsedPayload.error.issues.map((issue) => issue.message).join('; ');
+            await prisma.envelopeBatchItem.update({
+              where: {
+                id: item.id,
+              },
+              data: {
+                status: EnvelopeBatchItemStatus.FAILED,
+                errorMessage: message.slice(0, 500),
+              },
+            });
+            return;
+          }
+
+          const createdEnvelope = await createDocumentFromTemplate({
+            id: {
+              type: 'envelopeId',
+              id: batch.templateEnvelopeId,
+            },
+            externalId: item.externalId ?? undefined,
+            userId: batch.userId,
+            teamId: batch.teamId,
+            recipients: parsedPayload.data.recipients,
+            folderId: parsedPayload.data.folderId,
+            prefillFields: parsedPayload.data.prefillFields,
+            metadata: parsedPayload.data.metadata,
+            manifestSha256: parsedPayload.data.manifestSha256,
+            requestMetadata: apiRequestMetadata,
+          });
+
+          envelopeId = createdEnvelope.id;
+
+          // Persist envelopeId before distribution so even if email dispatch fails, the created
+          // envelope is recorded and never duplicated on retry.
           await prisma.envelopeBatchItem.update({
             where: {
               id: item.id,
             },
             data: {
-              status: EnvelopeBatchItemStatus.FAILED,
-              errorMessage: message.slice(0, 500),
+              envelopeId,
             },
           });
-          return;
         }
 
-        const createdEnvelope = await createDocumentFromTemplate({
-          id: {
-            type: 'envelopeId',
-            id: batch.templateEnvelopeId,
-          },
-          externalId: item.externalId ?? undefined,
-          userId: batch.userId,
-          teamId: batch.teamId,
-          recipients: parsedPayload.data.recipients,
-          folderId: parsedPayload.data.folderId,
-          prefillFields: parsedPayload.data.prefillFields,
-          metadata: parsedPayload.data.metadata,
-          manifestSha256: parsedPayload.data.manifestSha256,
-          requestMetadata: apiRequestMetadata,
-        });
-
-        // Persist envelopeId before distribution so even if email dispatch fails, the created
-        // envelope is recorded and never duplicated on retry.
-        await prisma.envelopeBatchItem.update({
-          where: {
-            id: item.id,
-          },
-          data: {
-            envelopeId: createdEnvelope.id,
-          },
-        });
-
         if (batch.distributeDocument) {
-          await sendDocument({
-            id: {
-              type: 'envelopeId',
-              id: createdEnvelope.id,
+          const currentEnvelope = await prisma.envelope.findUnique({
+            where: {
+              id: envelopeId,
             },
-            userId: batch.userId,
-            teamId: batch.teamId,
-            requestMetadata: apiRequestMetadata,
+            select: {
+              status: true,
+            },
           });
+
+          if (currentEnvelope?.status === DocumentStatus.DRAFT) {
+            await sendDocument({
+              id: {
+                type: 'envelopeId',
+                id: envelopeId,
+              },
+              userId: batch.userId,
+              teamId: batch.teamId,
+              requestMetadata: apiRequestMetadata,
+            });
+          }
         }
 
         await prisma.envelopeBatchItem.update({
@@ -151,7 +190,7 @@ export const run = async ({ payload, io }: { payload: TProcessBulkEnvelopeBatchJ
           },
           data: {
             status: EnvelopeBatchItemStatus.SUCCEEDED,
-            envelopeId: createdEnvelope.id,
+            envelopeId,
             errorMessage: null,
           },
         });
@@ -182,9 +221,27 @@ export const run = async ({ payload, io }: { payload: TProcessBulkEnvelopeBatchJ
 
   const summary = computeEnvelopeBatchSummary(finalizedItems);
 
-  await prisma.envelopeBatchJob.update({
+  // Never mark the batch terminal or fire the completion webhook while sibling items are still in flight.
+  if (summary.status === EnvelopeBatchStatus.PROCESSING) {
+    await prisma.envelopeBatchJob.updateMany({
+      where: {
+        id: batch.id,
+        completedAt: null,
+      },
+      data: {
+        status: EnvelopeBatchStatus.PROCESSING,
+        succeededItems: summary.succeededItems,
+        failedItems: summary.failedItems,
+      },
+    });
+    return;
+  }
+
+  // Atomically claim terminal finalization so concurrent deliveries never emit duplicate webhooks.
+  const finalized = await prisma.envelopeBatchJob.updateMany({
     where: {
       id: batch.id,
+      completedAt: null,
     },
     data: {
       status: summary.status,
@@ -193,6 +250,10 @@ export const run = async ({ payload, io }: { payload: TProcessBulkEnvelopeBatchJ
       completedAt: new Date(),
     },
   });
+
+  if (finalized.count !== 1) {
+    return;
+  }
 
   const receivers = await prisma.webhook.findMany({
     where: {

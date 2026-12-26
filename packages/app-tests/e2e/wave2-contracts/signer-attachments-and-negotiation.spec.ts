@@ -12,6 +12,7 @@ import { seedTeam } from '@documenso/prisma/seed/teams';
 import { expect, test } from '@playwright/test';
 import { DocumentStatus } from '@prisma/client';
 
+import { WEBAPP_ORIGIN_HEADERS } from '../fixtures/authentication';
 import {
   canDeliverToWebhookReceiver,
   expectValidWebhookSignature,
@@ -36,6 +37,7 @@ test.describe('Wave 2 Contract — Signer Uploads (#17) & Inline Negotiation (#1
 
     // 1. Renamed SVG / HTML polyglot fails closed with 400 Invalid file signature.
     const polyglotRes = await request.post(`${WEBAPP_BASE_URL}/api/files/token/${recipient.token}/signer-attachments`, {
+      headers: WEBAPP_ORIGIN_HEADERS,
       multipart: {
         file: {
           name: 'malicious.pdf',
@@ -57,6 +59,7 @@ test.describe('Wave 2 Contract — Signer Uploads (#17) & Inline Negotiation (#1
     const oversizedRes = await request.post(
       `${WEBAPP_BASE_URL}/api/files/token/${recipient.token}/signer-attachments`,
       {
+        headers: WEBAPP_ORIGIN_HEADERS,
         multipart: {
           file: {
             name: 'oversized.pdf',
@@ -75,6 +78,7 @@ test.describe('Wave 2 Contract — Signer Uploads (#17) & Inline Negotiation (#1
     const validPdfBytes = Buffer.from(await pdfDoc.save());
 
     const okRes = await request.post(`${WEBAPP_BASE_URL}/api/files/token/${recipient.token}/signer-attachments`, {
+      headers: WEBAPP_ORIGIN_HEADERS,
       multipart: {
         file: {
           name: 'certificate-of-insurance.pdf',
@@ -118,6 +122,7 @@ test.describe('Wave 2 Contract — Signer Uploads (#17) & Inline Negotiation (#1
 
     // Disabled by default -> HTTP 403 over real V2 endpoint.
     const blockedRes = await request.post(`${API_V2}/envelope/revision-comments/submit`, {
+      headers: WEBAPP_ORIGIN_HEADERS,
       data: {
         token: recipient.token,
         comments: [
@@ -153,6 +158,7 @@ test.describe('Wave 2 Contract — Signer Uploads (#17) & Inline Negotiation (#1
 
     try {
       const okRes = await request.post(`${API_V2}/envelope/revision-comments/submit`, {
+        headers: WEBAPP_ORIGIN_HEADERS,
         data: {
           token: recipient.token,
           comments: [
@@ -187,7 +193,7 @@ test.describe('Wave 2 Contract — Signer Uploads (#17) & Inline Negotiation (#1
         expect(receiver.requests).toHaveLength(1);
         expectValidWebhookSignature(receiver.requests[0], webhook.secret!);
         const parsedWebhookBody = JSON.parse(receiver.requests[0].body);
-        expect(parsedWebhookBody.event).toBe(WEBHOOK_V2_EVENT_TYPE.ENVELOPE_REVISION_REQUESTED);
+        expect(parsedWebhookBody.type).toBe(WEBHOOK_V2_EVENT_TYPE.ENVELOPE_REVISION_REQUESTED);
       }
     } finally {
       if (receiver) {
