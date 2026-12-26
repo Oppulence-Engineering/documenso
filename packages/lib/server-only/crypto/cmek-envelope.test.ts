@@ -179,7 +179,7 @@ describe('per-organisation CMEK AES-256-GCM envelope encryption (F027 / #23)', (
       }),
     ).rejects.toMatchObject({ statusCode: 503 });
 
-    // GovCloud ARN validation succeeds when region matches and fails when mismatched
+    // GovCloud & AWS China partition validation and endpoint DNS resolution
     expect(() =>
       validateKmsKeyArnAndRegion({
         kmsKeyArn: 'arn:aws-us-gov:kms:us-gov-west-1:123456789012:key/gov-key-1',
@@ -189,9 +189,30 @@ describe('per-organisation CMEK AES-256-GCM envelope encryption (F027 / #23)', (
 
     expect(() =>
       validateKmsKeyArnAndRegion({
+        kmsKeyArn: 'arn:aws-cn:kms:cn-north-1:123456789012:key/cn-key-1',
+        kmsRegion: 'cn-north-1',
+      }),
+    ).not.toThrow();
+
+    expect(() =>
+      validateKmsKeyArnAndRegion({
         kmsKeyArn: 'arn:aws-us-gov:kms:us-gov-west-1:123456789012:key/gov-key-1',
         kmsRegion: 'us-east-1',
       }),
     ).toThrow(/does not match/i);
+
+    expect(() =>
+      validateKmsKeyArnAndRegion({
+        kmsKeyArn: 'arn:aws:kms:cn-north-1:123456789012:key/wrong-partition',
+        kmsRegion: 'cn-north-1',
+      }),
+    ).toThrow(/incompatible/i);
+
+    await awsWrapper.generateDataKey({
+      kmsKeyArn: 'arn:aws-cn:kms:cn-north-1:123456789012:key/cn-key-1',
+      kmsRegion: 'cn-north-1',
+      encryptionContext: { organisationId: 'org_cn', envelopeId: 'env_cn' },
+    });
+    expect(capturedRequests[capturedRequests.length - 1]?.url).toBe('https://kms.cn-north-1.amazonaws.com.cn/');
   });
 });

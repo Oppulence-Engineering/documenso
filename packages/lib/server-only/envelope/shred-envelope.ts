@@ -181,9 +181,25 @@ export const shredEnvelope = async ({
       }
     }
 
+    // Atomically claim the envelope for shredding before releasing the lock so concurrent
+    // setEnvelopeLegalHold(enabled: true) and PDF/attachment writes are blocked before Phase 2 deletes blobs.
+    const claimedShreddedAt = envelope.shreddedAt ?? new Date();
+
+    if (envelope.shreddedAt === null) {
+      await tx.envelope.update({
+        where: {
+          id: envelope.id,
+        },
+        data: {
+          shreddedAt: claimedShreddedAt,
+        },
+      });
+    }
+
     return {
       kind: 'PROCEED' as const,
       objectKeys: Array.from(objectKeySet),
+      shreddedAt: claimedShreddedAt,
     };
   });
 
@@ -299,7 +315,7 @@ export const shredEnvelope = async ({
       };
     }
 
-    const shreddedAt = new Date();
+    const shreddedAt = envelope.shreddedAt ?? precheck.shreddedAt;
     const objectKeys = precheck.objectKeys;
 
     for (const item of envelope.envelopeItems) {

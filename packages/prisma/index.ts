@@ -77,6 +77,40 @@ const basePrisma = remember(
     }),
 );
 
+const wrapWithTxAuditBuffer = <T extends object>(client: T): T => {
+  return new Proxy(client, {
+    get(target, prop) {
+      if (prop === '$transaction') {
+        const originalTx = Reflect.get(target, prop, target);
+
+        return async (arg: unknown, options?: unknown) => {
+          if (typeof arg === 'function') {
+            const txBuffer: AuditLogWriteEvent[] = [];
+
+            const result = await txAuditBufferStorage.run(txBuffer, async () => {
+              // eslint-disable-next-line @typescript-eslint/no-explicit-any
+              return await (originalTx as any).call(target, arg, options);
+            });
+
+            for (const event of txBuffer) {
+              flushAuditLogListeners(event);
+            }
+
+            return result;
+          }
+
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          return await (originalTx as any).call(target, arg, options);
+        };
+      }
+
+      const value = Reflect.get(target, prop, target);
+
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+};
+
 const prisma = remember('prisma', () => {
   const extendedPrisma = basePrisma.$extends({
     query: {
@@ -140,37 +174,7 @@ const prisma = remember('prisma', () => {
   });
 
   // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
-  return new Proxy(extendedPrisma, {
-    get(target, prop) {
-      if (prop === '$transaction') {
-        const originalTx = Reflect.get(target, prop, target);
-
-        return async (arg: unknown, options?: unknown) => {
-          if (typeof arg === 'function') {
-            const txBuffer: AuditLogWriteEvent[] = [];
-
-            const result = await txAuditBufferStorage.run(txBuffer, async () => {
-              // eslint-disable-next-line @typescript-eslint/no-explicit-any
-              return await (originalTx as any).call(target, arg, options);
-            });
-
-            for (const event of txBuffer) {
-              flushAuditLogListeners(event);
-            }
-
-            return result;
-          }
-
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          return await (originalTx as any).call(target, arg, options);
-        };
-      }
-
-      const value = Reflect.get(target, prop, target);
-
-      return typeof value === 'function' ? value.bind(target) : value;
-    },
-  }) as unknown as PrismaClient;
+  return wrapWithTxAuditBuffer(extendedPrisma) as unknown as PrismaClient;
 });
 
 export const kyselyPrisma = remember('kyselyPrisma', () =>
@@ -232,13 +236,16 @@ export const prismaWithReplicas = remember('prismaWithReplicas', () => {
 
   // !: Nasty hack, means we can't do any fancy $primary/$replica queries
   // !: but it is acceptable since not all setups will have replicas anyway.
+  // Re-apply wrapWithTxAuditBuffer AFTER readReplicas so $transaction buffering stays active with replicas.
   // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
-  return prisma.$extends(
-    readReplicas({
-      url: replicaUrls,
-    }),
+  return wrapWithTxAuditBuffer(
+    prisma.$extends(
+      readReplicas({
+        url: replicaUrls,
+      }),
+    ),
   ) as unknown as typeof prisma;
 });
 
 export { sql } from 'kysely';
-export { prismaWithReplicas as prisma };
+export { basePrisma as prismaPrimary, prismaWithReplicas as prisma };

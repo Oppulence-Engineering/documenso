@@ -1089,6 +1089,7 @@ export const filesRoute = new Hono<HonoEnv>()
               type: true,
               status: true,
               deletedAt: true,
+              shreddedAt: true,
               teamId: true,
               documentMeta: {
                 select: {
@@ -1105,7 +1106,12 @@ export const filesRoute = new Hono<HonoEnv>()
         },
       });
 
-      if (!recipient || recipient.envelope.type !== EnvelopeType.DOCUMENT || recipient.envelope.deletedAt !== null) {
+      if (
+        !recipient ||
+        recipient.envelope.type !== EnvelopeType.DOCUMENT ||
+        recipient.envelope.deletedAt !== null ||
+        recipient.envelope.shreddedAt !== null
+      ) {
         return c.json({ error: 'Envelope not found' }, 404);
       }
 
@@ -1248,6 +1254,7 @@ export const filesRoute = new Hono<HonoEnv>()
             if (
               !lockedRecipient ||
               lockedEnvelope.deletedAt !== null ||
+              lockedEnvelope.shreddedAt !== null ||
               lockedEnvelope.status !== DocumentStatus.PENDING ||
               lockedRecipient.signingStatus !== SigningStatus.NOT_SIGNED ||
               isRecipientExpired(lockedRecipient)

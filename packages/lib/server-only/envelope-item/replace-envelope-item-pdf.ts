@@ -6,6 +6,7 @@ import { createDocumentAuditLogData } from '@documenso/lib/utils/document-audit-
 import { prisma } from '@documenso/prisma';
 import { type Envelope, type EnvelopeContent, EnvelopeType, type Field, type Recipient } from '@prisma/client';
 
+import { AppError, AppErrorCode } from '../../errors/app-error';
 import { assertEnvelopeMutable } from '../envelope/assert-envelope-mutable';
 import { assertEnvelopeNotUnderLegalHold } from '../envelope/legal-hold';
 import { lockEnvelope } from '../envelope/lock-envelope';
@@ -122,6 +123,13 @@ export const UNSAFE_replaceEnvelopeItemPdf = async ({
         legalHoldBlocked: true as const,
         legalHoldReason: lockedEnvelope.legalHoldReason,
       };
+    }
+
+    if (lockedEnvelope.shreddedAt !== null) {
+      throw new AppError(AppErrorCode.FORBIDDEN, {
+        message: 'Envelope has been shredded and cannot be modified',
+        statusCode: 403,
+      });
     }
 
     await assertContentCanBeChanged(envelope, tx);

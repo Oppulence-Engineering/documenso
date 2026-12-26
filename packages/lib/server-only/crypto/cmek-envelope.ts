@@ -11,7 +11,7 @@ const GCM_IV_BYTES = 12;
 const GCM_AUTH_TAG_BYTES = 16;
 const DEK_BYTES = 32;
 const AWS_KMS_TIMEOUT_MS = 10_000;
-const AWS_KMS_ARN_RE = /^arn:aws(?:-[a-z0-9-]+)?:kms:([a-z0-9-]+):(\d{12}):(key|alias)\/[A-Za-z0-9/_-]+$/;
+const AWS_KMS_ARN_RE = /^arn:(aws|aws-us-gov|aws-cn):kms:([a-z0-9-]+):(\d{12}):(key|alias)\/[A-Za-z0-9/_-]+$/;
 
 export type KmsGenerateDataKeyResult = {
   plaintextDek: Buffer;
@@ -72,11 +72,24 @@ export const validateKmsKeyArnAndRegion = ({
     });
   }
 
-  const arnRegion = match[1];
+  const arnPartition = match[1];
+  const arnRegion = match[2];
 
   if (arnRegion !== kmsRegion) {
     throw new AppError(AppErrorCode.INVALID_BODY, {
       message: `KMS key ARN region (${arnRegion}) does not match kmsRegion (${kmsRegion})`,
+      statusCode: 400,
+    });
+  }
+
+  const isPartitionRegionValid =
+    (arnPartition === 'aws-cn' && kmsRegion.startsWith('cn-')) ||
+    (arnPartition === 'aws-us-gov' && kmsRegion.startsWith('us-gov-')) ||
+    (arnPartition === 'aws' && !kmsRegion.startsWith('cn-') && !kmsRegion.startsWith('us-gov-'));
+
+  if (!isPartitionRegionValid) {
+    throw new AppError(AppErrorCode.INVALID_BODY, {
+      message: `KMS key ARN partition (${arnPartition}) is incompatible with kmsRegion (${kmsRegion})`,
       statusCode: 400,
     });
   }
@@ -357,7 +370,8 @@ export const createAwsKmsKeyWrapper = ({
       });
     }
 
-    const host = `kms.${kmsRegion}.amazonaws.com`;
+    const dnsSuffix = kmsRegion.startsWith('cn-') ? 'amazonaws.com.cn' : 'amazonaws.com';
+    const host = `kms.${kmsRegion}.${dnsSuffix}`;
     const target = `TrentService.${action}`;
     const body = JSON.stringify(payload);
     const now = new Date();

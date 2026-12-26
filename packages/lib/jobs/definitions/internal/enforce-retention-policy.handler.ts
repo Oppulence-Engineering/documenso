@@ -13,6 +13,68 @@ export const run = async () => {
 
   // BullMQ scheduled cron jobs do not create a BackgroundJob row, so this handler
   // runs directly without `io.runTask` to avoid a foreign-key violation on BackgroundJobTask.
+  // First resume any interrupted shreds where Phase 1 claimed `shreddedAt` but Phase 2/3 failed transiently.
+  while (totalProcessed < MAX_SHREDS_PER_SWEEP) {
+    const remainingBudget = Math.min(RETENTION_BATCH_SIZE, MAX_SHREDS_PER_SWEEP - totalProcessed);
+    const excludeIds = Array.from(attemptedIds);
+
+    const interruptedShreds = await prisma.envelope.findMany({
+      where: {
+        type: EnvelopeType.DOCUMENT,
+        legalHold: false,
+        shreddedAt: {
+          not: null,
+        },
+        shredCertificate: {
+          is: null,
+        },
+        ...(excludeIds.length > 0
+          ? {
+              id: {
+                notIn: excludeIds,
+              },
+            }
+          : {}),
+      },
+      take: remainingBudget,
+      orderBy: [
+        {
+          shreddedAt: 'asc',
+        },
+        {
+          id: 'asc',
+        },
+      ],
+      select: {
+        id: true,
+        team: {
+          select: {
+            organisationId: true,
+          },
+        },
+      },
+    });
+
+    if (interruptedShreds.length === 0) {
+      break;
+    }
+
+    for (const envRow of interruptedShreds) {
+      attemptedIds.add(envRow.id);
+      totalProcessed += 1;
+
+      try {
+        await shredEnvelope({
+          envelopeId: envRow.id,
+          organisationId: envRow.team.organisationId,
+          executedBy: 'RETENTION_WORKER',
+        });
+      } catch (err) {
+        console.error(`[RETENTION]: Failed to resume interrupted crypto-shred for envelope ${envRow.id}`, err);
+      }
+    }
+  }
+
   while (totalProcessed < MAX_SHREDS_PER_SWEEP) {
     const remainingBudget = Math.min(RETENTION_BATCH_SIZE, MAX_SHREDS_PER_SWEEP - totalProcessed);
     const excludeIds = Array.from(attemptedIds);

@@ -24,7 +24,7 @@ import { seedPendingDocument } from '@documenso/prisma/seed/documents';
 import { seedTeam } from '@documenso/prisma/seed/teams';
 import { expect, test } from '@playwright/test';
 import { EncryptionKeyStatus, IdvVerificationStatus, SigningStatus } from '@prisma/client';
-import { exportJWK, SignJWT } from 'jose';
+import { SignJWT } from 'jose';
 
 test.describe('Wave 3 Contracts — Enterprise Identity, CMEK, Access Policy, Legal Hold, Shred & SIEM', () => {
   test('#21 counsel-gated step-up assertion blocks unverified/replayed completion and accepts fresh single-use receipt', async () => {
@@ -108,15 +108,13 @@ test.describe('Wave 3 Contracts — Enterprise Identity, CMEK, Access Policy, Le
 
   test('#21 OIDC_JWT rejects stale auth_time (> 300s) and blocks cross-envelope replay with 401', async () => {
     const previousFlag = process.env.NEXT_PRIVATE_STEP_UP_AUTH_COUNSEL_CLEARED;
-    const previousJwks = process.env.NEXT_PRIVATE_STEP_UP_OIDC_JWKS_JSON;
+    const previousPublicKeyPem = process.env.NEXT_PRIVATE_STEP_UP_OIDC_PUBLIC_KEY_PEM;
+    const previousAlg = process.env.NEXT_PRIVATE_STEP_UP_OIDC_ALG;
     const previousIssuer = process.env.NEXT_PRIVATE_STEP_UP_OIDC_ISSUER;
     const previousAudience = process.env.NEXT_PRIVATE_STEP_UP_OIDC_AUDIENCE;
 
     const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-    const publicJwk = await exportJWK(publicKey);
-    publicJwk.kid = 'wave3-test-kid';
-    publicJwk.alg = 'RS256';
-    publicJwk.use = 'sig';
+    const publicKeyPem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
 
     const { owner, team } = await seedTeam();
     const signerEmail = 'oidc-replay-signer@test.documenso.com';
@@ -149,7 +147,8 @@ test.describe('Wave 3 Contracts — Enterprise Identity, CMEK, Access Policy, Le
 
     try {
       process.env.NEXT_PRIVATE_STEP_UP_AUTH_COUNSEL_CLEARED = 'true';
-      process.env.NEXT_PRIVATE_STEP_UP_OIDC_JWKS_JSON = JSON.stringify({ keys: [publicJwk] });
+      process.env.NEXT_PRIVATE_STEP_UP_OIDC_PUBLIC_KEY_PEM = publicKeyPem;
+      process.env.NEXT_PRIVATE_STEP_UP_OIDC_ALG = 'RS256';
       process.env.NEXT_PRIVATE_STEP_UP_OIDC_ISSUER = 'https://idp.test.documenso.internal';
       process.env.NEXT_PRIVATE_STEP_UP_OIDC_AUDIENCE = 'documenso-step-up';
 
@@ -157,9 +156,10 @@ test.describe('Wave 3 Contracts — Enterprise Identity, CMEK, Access Policy, Le
 
       const staleJwt = await new SignJWT({
         email: signerEmail,
+        email_verified: true,
         auth_time: nowSec - 600,
       })
-        .setProtectedHeader({ alg: 'RS256', kid: 'wave3-test-kid' })
+        .setProtectedHeader({ alg: 'RS256' })
         .setIssuer('https://idp.test.documenso.internal')
         .setAudience('documenso-step-up')
         .setSubject('user-oidc-1')
@@ -176,13 +176,17 @@ test.describe('Wave 3 Contracts — Enterprise Identity, CMEK, Access Policy, Le
             assertion: staleJwt,
           },
         }),
-      ).rejects.toMatchObject({ statusCode: 401 });
+      ).rejects.toMatchObject({
+        statusCode: 401,
+        message: 'Step-up authentication expired',
+      });
 
       const freshJwt = await new SignJWT({
         email: signerEmail,
+        email_verified: true,
         auth_time: nowSec - 10,
       })
-        .setProtectedHeader({ alg: 'RS256', kid: 'wave3-test-kid' })
+        .setProtectedHeader({ alg: 'RS256' })
         .setIssuer('https://idp.test.documenso.internal')
         .setAudience('documenso-step-up')
         .setSubject('user-oidc-1')
@@ -209,17 +213,25 @@ test.describe('Wave 3 Contracts — Enterprise Identity, CMEK, Access Policy, Le
             assertion: freshJwt,
           },
         }),
-      ).rejects.toMatchObject({ statusCode: 401 });
+      ).rejects.toMatchObject({
+        statusCode: 401,
+        message: 'Step-up assertion has already been used',
+      });
     } finally {
       if (previousFlag === undefined) {
         delete process.env.NEXT_PRIVATE_STEP_UP_AUTH_COUNSEL_CLEARED;
       } else {
         process.env.NEXT_PRIVATE_STEP_UP_AUTH_COUNSEL_CLEARED = previousFlag;
       }
-      if (previousJwks === undefined) {
-        delete process.env.NEXT_PRIVATE_STEP_UP_OIDC_JWKS_JSON;
+      if (previousPublicKeyPem === undefined) {
+        delete process.env.NEXT_PRIVATE_STEP_UP_OIDC_PUBLIC_KEY_PEM;
       } else {
-        process.env.NEXT_PRIVATE_STEP_UP_OIDC_JWKS_JSON = previousJwks;
+        process.env.NEXT_PRIVATE_STEP_UP_OIDC_PUBLIC_KEY_PEM = previousPublicKeyPem;
+      }
+      if (previousAlg === undefined) {
+        delete process.env.NEXT_PRIVATE_STEP_UP_OIDC_ALG;
+      } else {
+        process.env.NEXT_PRIVATE_STEP_UP_OIDC_ALG = previousAlg;
       }
       if (previousIssuer === undefined) {
         delete process.env.NEXT_PRIVATE_STEP_UP_OIDC_ISSUER;
