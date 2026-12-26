@@ -227,7 +227,7 @@ type StoreWebhookCallOptions = {
 };
 
 const storeWebhookCall = async ({ webhook, event, result, responseHeaders, responseBody }: StoreWebhookCallOptions) => {
-  const data: Record<string, Prisma.InputJsonValue> = {
+  const data: Record<string, Prisma.InputJsonValue | null> = {
     ...event.data,
   };
 

@@ -56,6 +56,7 @@ export const WEBHOOK_V2_EVENT_TYPE = {
   TEMPLATE_UPDATED: 'template.updated',
   TEMPLATE_DELETED: 'template.deleted',
   TEMPLATE_USED: 'template.used',
+  ENVELOPE_EMAIL_BOUNCED: 'envelope.email_bounced',
 } as const;
 
 export type TWebhookV2EventType = (typeof WEBHOOK_V2_EVENT_TYPE)[keyof typeof WEBHOOK_V2_EVENT_TYPE];
@@ -111,6 +112,18 @@ export type TWebhookV2EventData = {
   [WEBHOOK_V2_EVENT_TYPE.TEMPLATE_UPDATED]: Record<string, Prisma.InputJsonValue>;
   [WEBHOOK_V2_EVENT_TYPE.TEMPLATE_DELETED]: Record<string, Prisma.InputJsonValue>;
   [WEBHOOK_V2_EVENT_TYPE.TEMPLATE_USED]: Record<string, Prisma.InputJsonValue>;
+  [WEBHOOK_V2_EVENT_TYPE.ENVELOPE_EMAIL_BOUNCED]: {
+    envelopeId: string | null;
+    teamId: number | null;
+    organisationId: string | null;
+    recipientEmail: string;
+    bounceType: string;
+    bounceSubType: string | null;
+    diagnosticCode: string | null;
+    notificationType: 'Bounce' | 'Complaint';
+    feedbackId: string | null;
+    timestamp: string;
+  };
 };
 
 /**
@@ -132,6 +145,7 @@ export const WEBHOOK_V2_REDACTED_FIELDS: Record<TWebhookV2EventType, string[]> =
   [WEBHOOK_V2_EVENT_TYPE.TEMPLATE_UPDATED]: [],
   [WEBHOOK_V2_EVENT_TYPE.TEMPLATE_DELETED]: [],
   [WEBHOOK_V2_EVENT_TYPE.TEMPLATE_USED]: [],
+  [WEBHOOK_V2_EVENT_TYPE.ENVELOPE_EMAIL_BOUNCED]: [],
 };
 
 export const isWebhookV2ReplayableEventType = (eventType: string | null | undefined): boolean => {

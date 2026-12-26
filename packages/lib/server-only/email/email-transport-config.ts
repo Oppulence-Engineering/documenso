@@ -11,7 +11,7 @@ import { z } from 'zod';
  *
  * Keep in sync with the fields marked `Secret` in the schemas below.
  */
-export const EMAIL_TRANSPORT_SECRET_KEYS = ['password', 'apiKey'] as const;
+export const EMAIL_TRANSPORT_SECRET_KEYS = ['password', 'apiKey', 'secretAccessKey'] as const;
 
 export const ZSmtpAuthConfigSchema = z.object({
   type: z.literal('SMTP_AUTH'),
@@ -44,11 +44,23 @@ export const ZMailChannelsConfigSchema = z.object({
   endpoint: z.string().optional(),
 });
 
+export const ZAwsSesConfigSchema = z.object({
+  type: z.literal('AWS_SES'),
+  region: z.string().min(1),
+  accessKeyId: z.string().optional(),
+  secretAccessKey: z.string().optional(), // Secret — keep in sync with EMAIL_TRANSPORT_SECRET_KEYS.
+  configurationSetName: z.string().optional(),
+  endpoint: z.string().optional(),
+  linkOnly: z.boolean().default(true),
+  sesTier: z.literal('NONE').default('NONE'),
+});
+
 export const ZEmailTransportConfigSchema = z.discriminatedUnion('type', [
   ZSmtpAuthConfigSchema,
   ZSmtpApiConfigSchema,
   ZResendConfigSchema,
   ZMailChannelsConfigSchema,
+  ZAwsSesConfigSchema,
 ]);
 
 export type TEmailTransportConfig = z.infer<typeof ZEmailTransportConfigSchema>;
@@ -60,10 +72,21 @@ export type TEmailTransportConfig = z.infer<typeof ZEmailTransportConfigSchema>;
  * settings without exposing secrets.
  */
 export const ZEmailTransportPublicConfigSchema = z.discriminatedUnion('type', [
-  ZSmtpAuthConfigSchema.omit({ password: true }),
-  ZSmtpApiConfigSchema.omit({ apiKey: true }),
-  ZResendConfigSchema.omit({ apiKey: true }),
-  ZMailChannelsConfigSchema.omit({ apiKey: true }),
+  ZSmtpAuthConfigSchema.omit({
+    password: true,
+  }),
+  ZSmtpApiConfigSchema.omit({
+    apiKey: true,
+  }),
+  ZResendConfigSchema.omit({
+    apiKey: true,
+  }),
+  ZMailChannelsConfigSchema.omit({
+    apiKey: true,
+  }),
+  ZAwsSesConfigSchema.omit({
+    secretAccessKey: true,
+  }),
 ]);
 
 export type TEmailTransportPublicConfig = z.infer<typeof ZEmailTransportPublicConfigSchema>;

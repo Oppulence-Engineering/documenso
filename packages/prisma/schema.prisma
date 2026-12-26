@@ -1329,6 +1329,7 @@ enum EmailTransportType {
   SMTP_API
   RESEND
   MAILCHANNELS
+  AWS_SES
 }
 
 model EmailTransport {

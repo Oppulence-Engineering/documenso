@@ -85,7 +85,15 @@ declare namespace NodeJS {
     NEXT_PUBLIC_SIGNING_CONTACT_INFO?: string;
     NEXT_PRIVATE_USE_LEGACY_SIGNING_SUBFILTER?: string;
 
-    NEXT_PRIVATE_SMTP_TRANSPORT?: 'mailchannels' | 'resend' | 'smtp-auth' | 'smtp-api';
+    NEXT_PRIVATE_SMTP_TRANSPORT?: 'mailchannels' | 'resend' | 'smtp-auth' | 'smtp-api' | 'sesv2' | 'aws-ses';
+
+    NEXT_PRIVATE_AWS_SES_REGION?: string;
+    NEXT_PRIVATE_AWS_SES_ACCESS_KEY_ID?: string;
+    NEXT_PRIVATE_AWS_SES_SECRET_ACCESS_KEY?: string;
+    NEXT_PRIVATE_AWS_SES_CONFIGURATION_SET?: string;
+    NEXT_PRIVATE_AWS_SES_ENDPOINT?: string;
+    NEXT_PRIVATE_AWS_SES_LINK_ONLY?: string;
+    NEXT_PRIVATE_AWS_SNS_ALLOWED_TOPIC_ARNS?: string;
 
     NEXT_PRIVATE_RESEND_API_KEY?: string;
 

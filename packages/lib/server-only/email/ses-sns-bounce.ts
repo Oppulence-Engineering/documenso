@@ -1,0 +1,584 @@
+import { createVerify } from 'node:crypto';
+import { prisma } from '@documenso/prisma';
+import type { Webhook as WebhookModel } from '@prisma/client';
+import { WebhookScope } from '@prisma/client';
+import { z } from 'zod';
+
+import { type TWebhookV2EventData, WEBHOOK_V2_EVENT_TYPE, WEBHOOK_VERSION } from '../../types/webhook-v2';
+import { env } from '../../utils/env';
+import { logger } from '../../utils/logger';
+import { fetchWithTimeout } from '../../utils/timeout';
+import { type SendWebhookSyncResult, Webhook } from '../webhooks/v2/webhook';
+
+const SNS_CERT_CACHE_MAX_SIZE = 32;
+const SNS_CERT_FETCH_TIMEOUT_MS = 5_000;
+const BOUNCE_WEBHOOK_TIMEOUT_MS = 10_000;
+
+const snsCertCache = new Map<string, string>();
+
+const ZSnsEnvelopeSchema = z.object({
+  Type: z.enum(['Notification', 'SubscriptionConfirmation', 'UnsubscribeConfirmation']),
+  MessageId: z.string().min(1),
+  TopicArn: z.string().min(1),
+  Subject: z.string().optional(),
+  Message: z.string(),
+  Timestamp: z.string().min(1),
+  SignatureVersion: z.enum(['1', '2']),
+  Signature: z.string().min(1),
+  SigningCertURL: z.string().url(),
+  SubscribeURL: z.string().url().optional(),
+  Token: z.string().optional(),
+});
+
+export type SnsEnvelope = z.infer<typeof ZSnsEnvelopeSchema>;
+
+const ZSesMailHeaderSchema = z.object({
+  name: z.string(),
+  value: z.string(),
+});
+
+const ZSesBounceRecipientSchema = z.object({
+  emailAddress: z.string().min(1),
+  action: z.string().optional(),
+  status: z.string().optional(),
+  diagnosticCode: z.string().optional(),
+});
+
+const ZSesComplaintRecipientSchema = z.object({
+  emailAddress: z.string().min(1),
+});
+
+const ZSesNotificationPayloadSchema = z.object({
+  notificationType: z.enum(['Bounce', 'Complaint', 'Delivery']).optional(),
+  eventType: z.enum(['Bounce', 'Complaint', 'Delivery']).optional(),
+  mail: z
+    .object({
+      timestamp: z.string().optional(),
+      messageId: z.string().optional(),
+      headers: z.array(ZSesMailHeaderSchema).optional(),
+      tags: z.record(z.string(), z.array(z.string())).optional(),
+    })
+    .optional(),
+  bounce: z
+    .object({
+      bounceType: z.string(),
+      bounceSubType: z.string().optional(),
+      bouncedRecipients: z.array(ZSesBounceRecipientSchema),
+      timestamp: z.string().optional(),
+      feedbackId: z.string().optional(),
+    })
+    .optional(),
+  complaint: z
+    .object({
+      complainedRecipients: z.array(ZSesComplaintRecipientSchema),
+      complaintFeedbackType: z.string().optional(),
+      timestamp: z.string().optional(),
+      feedbackId: z.string().optional(),
+    })
+    .optional(),
+});
+
+export type EnvelopeEmailBouncedEventData = TWebhookV2EventData[typeof WEBHOOK_V2_EVENT_TYPE.ENVELOPE_EMAIL_BOUNCED];
+
+/**
+ * Validates that an AWS SNS `SigningCertURL` or `SubscribeURL` points exclusively
+ * to an official AWS SNS HTTPS endpoint, preventing SSRF and forged certificates.
+ */
+export const isValidAwsSnsUrl = (rawUrl: string, requirePemSuffix: boolean): boolean => {
+  let parsed: URL;
+
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+
+  if (parsed.protocol !== 'https:') {
+    return false;
+  }
+
+  if (parsed.username || parsed.password || parsed.port) {
+    return false;
+  }
+
+  if (!/^sns\.[a-z0-9-]+\.amazonaws\.com(?:\.cn)?$/i.test(parsed.hostname)) {
+    return false;
+  }
+
+  if (requirePemSuffix) {
+    if (!parsed.pathname.endsWith('.pem') || parsed.search || parsed.hash) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
+/**
+ * Builds the canonical AWS SNS string-to-sign per AWS SNS signature verification spec.
+ */
+export const buildSnsCanonicalStringToSign = (envelope: SnsEnvelope): string => {
+  const fields: Array<[string, string | undefined]> =
+    envelope.Type === 'Notification'
+      ? [
+          ['Message', envelope.Message],
+          ['MessageId', envelope.MessageId],
+          ['Subject', envelope.Subject],
+          ['Timestamp', envelope.Timestamp],
+          ['TopicArn', envelope.TopicArn],
+          ['Type', envelope.Type],
+        ]
+      : [
+          ['Message', envelope.Message],
+          ['MessageId', envelope.MessageId],
+          ['SubscribeURL', envelope.SubscribeURL],
+          ['Timestamp', envelope.Timestamp],
+          ['Token', envelope.Token],
+          ['TopicArn', envelope.TopicArn],
+          ['Type', envelope.Type],
+        ];
+
+  let canonical = '';
+
+  for (const [key, value] of fields) {
+    if (value !== undefined) {
+      canonical += `${key}\n${value}\n`;
+    }
+  }
+
+  return canonical;
+};
+
+/**
+ * Verifies an AWS SNS envelope signature against an X.509 PEM certificate or public key.
+ */
+export const verifySnsMessageSignature = (envelope: SnsEnvelope, pemCertificate: string): boolean => {
+  const algorithm = envelope.SignatureVersion === '2' ? 'RSA-SHA256' : 'RSA-SHA1';
+  const stringToSign = buildSnsCanonicalStringToSign(envelope);
+
+  try {
+    const verifier = createVerify(algorithm);
+    verifier.update(stringToSign, 'utf8');
+    verifier.end();
+
+    return verifier.verify(pemCertificate, envelope.Signature, 'base64');
+  } catch {
+    return false;
+  }
+};
+
+const extractHeaderValue = (
+  headers: Array<{ name: string; value: string }> | undefined,
+  headerName: string,
+): string | null => {
+  if (!headers) {
+    return null;
+  }
+
+  const target = headerName.toLowerCase();
+
+  for (const header of headers) {
+    if (header.name.toLowerCase() === target && header.value.trim()) {
+      return header.value.trim();
+    }
+  }
+
+  return null;
+};
+
+const extractTagValue = (tags: Record<string, string[]> | undefined, tagName: string): string | null => {
+  const values = tags?.[tagName];
+
+  if (!values || values.length === 0) {
+    return null;
+  }
+
+  const value = values[0]?.trim();
+  return value || null;
+};
+
+/**
+ * Parses an AWS SES SNS `Message` JSON string into normalized `envelope.email_bounced`
+ * webhook event payloads. Only hard (`Permanent`) bounces and `Complaint` events are
+ * forwarded; soft/transient bounces and delivery receipts are ignored.
+ */
+export const parseSesBounceNotification = (
+  messageJson: string,
+  fallbackTimestamp: string,
+): EnvelopeEmailBouncedEventData[] => {
+  let raw: unknown;
+
+  try {
+    raw = JSON.parse(messageJson);
+  } catch {
+    return [];
+  }
+
+  const parsed = ZSesNotificationPayloadSchema.safeParse(raw);
+
+  if (!parsed.success) {
+    return [];
+  }
+
+  const payload = parsed.data;
+  const kind = payload.notificationType ?? payload.eventType;
+
+  const envelopeId =
+    extractHeaderValue(payload.mail?.headers, 'X-Documenso-Envelope-Id') ??
+    extractTagValue(payload.mail?.tags, 'documenso_envelope_id');
+
+  const rawTeamId =
+    extractHeaderValue(payload.mail?.headers, 'X-Documenso-Team-Id') ??
+    extractTagValue(payload.mail?.tags, 'documenso_team_id');
+
+  const parsedTeamId = rawTeamId && /^\d+$/.test(rawTeamId) ? Number(rawTeamId) : null;
+
+  if (kind === 'Bounce' && payload.bounce) {
+    if (payload.bounce.bounceType.toLowerCase() !== 'permanent') {
+      return [];
+    }
+
+    const timestamp = payload.bounce.timestamp ?? payload.mail?.timestamp ?? fallbackTimestamp;
+
+    return payload.bounce.bouncedRecipients.map((recipient) => ({
+      envelopeId,
+      teamId: parsedTeamId,
+      organisationId: null,
+      recipientEmail: recipient.emailAddress,
+      bounceType: payload.bounce?.bounceType ?? 'Permanent',
+      bounceSubType: payload.bounce?.bounceSubType ?? null,
+      diagnosticCode: recipient.diagnosticCode ?? null,
+      notificationType: 'Bounce' as const,
+      feedbackId: payload.bounce?.feedbackId ?? null,
+      timestamp,
+    }));
+  }
+
+  if (kind === 'Complaint' && payload.complaint) {
+    const timestamp = payload.complaint.timestamp ?? payload.mail?.timestamp ?? fallbackTimestamp;
+
+    return payload.complaint.complainedRecipients.map((recipient) => ({
+      envelopeId,
+      teamId: parsedTeamId,
+      organisationId: null,
+      recipientEmail: recipient.emailAddress,
+      bounceType: 'Complaint',
+      bounceSubType: payload.complaint?.complaintFeedbackType ?? null,
+      diagnosticCode: payload.complaint?.complaintFeedbackType ?? null,
+      notificationType: 'Complaint' as const,
+      feedbackId: payload.complaint?.feedbackId ?? null,
+      timestamp,
+    }));
+  }
+
+  return [];
+};
+
+const fetchSnsSigningCertificate = async (certUrl: string): Promise<string> => {
+  const cached = snsCertCache.get(certUrl);
+
+  if (cached) {
+    return cached;
+  }
+
+  if (!isValidAwsSnsUrl(certUrl, true)) {
+    throw new Error('Invalid AWS SNS SigningCertURL');
+  }
+
+  const response = await fetchWithTimeout(certUrl, {
+    method: 'GET',
+    redirect: 'error',
+    timeoutMs: SNS_CERT_FETCH_TIMEOUT_MS,
+  });
+
+  if (!response.ok) {
+    throw new Error(`Failed to fetch SNS signing certificate (${response.status})`);
+  }
+
+  const pem = await response.text();
+
+  if (snsCertCache.size >= SNS_CERT_CACHE_MAX_SIZE) {
+    const oldestKey = snsCertCache.keys().next().value;
+    if (oldestKey) {
+      snsCertCache.delete(oldestKey);
+    }
+  }
+
+  snsCertCache.set(certUrl, pem);
+
+  return pem;
+};
+
+type BounceWebhookReceiver = Pick<WebhookModel, 'id' | 'webhookUrl' | 'secret'>;
+
+const findBounceWebhookReceivers = async (
+  teamId: number | null,
+): Promise<{
+  organisationId: string | null;
+  receivers: BounceWebhookReceiver[];
+}> => {
+  let organisationId: string | null = null;
+
+  if (teamId !== null) {
+    const team = await prisma.team.findUnique({
+      where: {
+        id: teamId,
+      },
+      select: {
+        organisationId: true,
+      },
+    });
+
+    organisationId = team?.organisationId ?? null;
+  }
+
+  const scopeFilters: Array<Record<string, unknown>> = [
+    {
+      scope: WebhookScope.INSTANCE,
+    },
+  ];
+
+  if (teamId !== null) {
+    scopeFilters.push({
+      scope: WebhookScope.TEAM,
+      teamId,
+    });
+  }
+
+  if (organisationId) {
+    scopeFilters.push({
+      scope: WebhookScope.ORGANISATION,
+      organisationId,
+    });
+  }
+
+  const receivers = await prisma.webhook.findMany({
+    where: {
+      enabled: true,
+      version: WEBHOOK_VERSION.V2,
+      events: {
+        has: WEBHOOK_V2_EVENT_TYPE.ENVELOPE_EMAIL_BOUNCED,
+      },
+      OR: scopeFilters,
+    },
+    select: {
+      id: true,
+      webhookUrl: true,
+      secret: true,
+    },
+  });
+
+  return {
+    organisationId,
+    receivers,
+  };
+};
+
+export type HandleSesSnsWebhookOptions = {
+  allowedTopicArns?: string[];
+  fetchCertificate?: (certUrl: string) => Promise<string>;
+  confirmSubscription?: (subscribeUrl: string) => Promise<void>;
+  findReceivers?: (teamId: number | null) => Promise<{
+    organisationId: string | null;
+    receivers: BounceWebhookReceiver[];
+  }>;
+  sendBounceEvent?: (options: {
+    webhook: BounceWebhookReceiver;
+    data: EnvelopeEmailBouncedEventData;
+    timeoutMs: number;
+  }) => Promise<SendWebhookSyncResult>;
+};
+
+export type HandleSesSnsWebhookResult =
+  | {
+      ok: true;
+      action: 'subscription_confirmed' | 'ignored' | 'dispatched';
+      dispatchedCount: number;
+      failedCount: number;
+    }
+  | {
+      ok: false;
+      status: 400 | 401 | 403;
+      error: string;
+    };
+
+/**
+ * Verifies an incoming AWS SNS webhook payload from SES and forwards hard-bounce /
+ * complaint notifications as signed `envelope.email_bounced` Standard Webhooks V2 events.
+ */
+export const handleSesSnsWebhook = async (
+  rawBody: string,
+  options: HandleSesSnsWebhookOptions = {},
+): Promise<HandleSesSnsWebhookResult> => {
+  let parsedJson: unknown;
+
+  try {
+    parsedJson = JSON.parse(rawBody);
+  } catch {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Invalid JSON payload',
+    };
+  }
+
+  const envelopeResult = ZSnsEnvelopeSchema.safeParse(parsedJson);
+
+  if (!envelopeResult.success) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Invalid SNS envelope structure',
+    };
+  }
+
+  const envelope = envelopeResult.data;
+
+  const configuredAllowedTopics =
+    options.allowedTopicArns ??
+    env('NEXT_PRIVATE_AWS_SNS_ALLOWED_TOPIC_ARNS')
+      ?.split(',')
+      .map((item) => item.trim())
+      .filter(Boolean) ??
+    [];
+
+  if (configuredAllowedTopics.length > 0 && !configuredAllowedTopics.includes(envelope.TopicArn)) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'SNS TopicArn is not allowed',
+    };
+  }
+
+  if (!isValidAwsSnsUrl(envelope.SigningCertURL, true)) {
+    return {
+      ok: false,
+      status: 401,
+      error: 'Invalid SNS SigningCertURL',
+    };
+  }
+
+  let pemCertificate: string;
+
+  try {
+    const fetchCert = options.fetchCertificate ?? fetchSnsSigningCertificate;
+    pemCertificate = await fetchCert(envelope.SigningCertURL);
+  } catch {
+    return {
+      ok: false,
+      status: 401,
+      error: 'Unable to retrieve SNS signing certificate',
+    };
+  }
+
+  if (!verifySnsMessageSignature(envelope, pemCertificate)) {
+    return {
+      ok: false,
+      status: 401,
+      error: 'Invalid SNS message signature',
+    };
+  }
+
+  if (envelope.Type === 'SubscriptionConfirmation') {
+    if (!envelope.SubscribeURL || !isValidAwsSnsUrl(envelope.SubscribeURL, false)) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'Invalid SNS SubscribeURL',
+      };
+    }
+
+    const confirm =
+      options.confirmSubscription ??
+      (async (subscribeUrl: string) => {
+        const response = await fetchWithTimeout(subscribeUrl, {
+          method: 'GET',
+          redirect: 'error',
+          timeoutMs: SNS_CERT_FETCH_TIMEOUT_MS,
+        });
+
+        if (!response.ok) {
+          throw new Error(`SNS subscription confirmation failed (${response.status})`);
+        }
+      });
+
+    await confirm(envelope.SubscribeURL);
+
+    return {
+      ok: true,
+      action: 'subscription_confirmed',
+      dispatchedCount: 0,
+      failedCount: 0,
+    };
+  }
+
+  if (envelope.Type !== 'Notification') {
+    return {
+      ok: true,
+      action: 'ignored',
+      dispatchedCount: 0,
+      failedCount: 0,
+    };
+  }
+
+  const events = parseSesBounceNotification(envelope.Message, envelope.Timestamp);
+
+  if (events.length === 0) {
+    return {
+      ok: true,
+      action: 'ignored',
+      dispatchedCount: 0,
+      failedCount: 0,
+    };
+  }
+
+  const findReceivers = options.findReceivers ?? findBounceWebhookReceivers;
+  const sendBounceEvent =
+    options.sendBounceEvent ??
+    (async ({ webhook, data, timeoutMs }) =>
+      Webhook.sendSync({
+        webhook,
+        type: WEBHOOK_V2_EVENT_TYPE.ENVELOPE_EMAIL_BOUNCED,
+        data,
+        timeoutMs,
+      }));
+
+  let dispatchedCount = 0;
+  let failedCount = 0;
+
+  for (const event of events) {
+    const { organisationId, receivers } = await findReceivers(event.teamId);
+
+    const enrichedEvent: EnvelopeEmailBouncedEventData = {
+      ...event,
+      organisationId,
+    };
+
+    for (const receiver of receivers) {
+      const result = await sendBounceEvent({
+        webhook: receiver,
+        data: enrichedEvent,
+        timeoutMs: BOUNCE_WEBHOOK_TIMEOUT_MS,
+      });
+
+      if (result.success) {
+        dispatchedCount += 1;
+      } else {
+        failedCount += 1;
+        logger.warn({
+          msg: 'Failed to forward SES bounce webhook',
+          webhookId: receiver.id,
+          envelopeId: enrichedEvent.envelopeId,
+          responseCode: result.responseCode,
+        });
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    action: 'dispatched',
+    dispatchedCount,
+    failedCount,
+  };
+};

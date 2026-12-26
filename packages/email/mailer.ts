@@ -4,6 +4,7 @@ import type { Transporter } from 'nodemailer';
 import { createTransport } from 'nodemailer';
 
 import { MailChannelsTransport } from './transports/mailchannels';
+import { createSesv2Transport } from './transports/sesv2';
 
 /**
  * Creates a Nodemailer transport object for sending emails.
@@ -52,6 +53,26 @@ import { MailChannelsTransport } from './transports/mailchannels';
  */
 const getTransport = (): Transporter => {
   const transport = env('NEXT_PRIVATE_SMTP_TRANSPORT') ?? 'smtp-auth';
+
+  if (transport === 'sesv2' || transport === 'aws-ses') {
+    const region = env('NEXT_PRIVATE_AWS_SES_REGION');
+
+    if (!region) {
+      throw new Error('SESv2 transport requires NEXT_PRIVATE_AWS_SES_REGION');
+    }
+
+    return createTransport(
+      createSesv2Transport({
+        region,
+        accessKeyId: env('NEXT_PRIVATE_AWS_SES_ACCESS_KEY_ID'),
+        secretAccessKey: env('NEXT_PRIVATE_AWS_SES_SECRET_ACCESS_KEY'),
+        configurationSetName: env('NEXT_PRIVATE_AWS_SES_CONFIGURATION_SET'),
+        endpoint: env('NEXT_PRIVATE_AWS_SES_ENDPOINT'),
+        linkOnly: env('NEXT_PRIVATE_AWS_SES_LINK_ONLY') !== 'false',
+        sesTier: 'NONE',
+      }),
+    );
+  }
 
   if (transport === 'mailchannels') {
     return createTransport(

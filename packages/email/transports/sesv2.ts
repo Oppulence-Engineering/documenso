@@ -1,0 +1,354 @@
+import {
+  type MessageHeader,
+  type MessageTag,
+  SESv2Client,
+  SendEmailCommand,
+  type SendEmailCommandInput,
+} from '@aws-sdk/client-sesv2';
+import type { SentMessageInfo, Transport } from 'nodemailer';
+import type MailMessage from 'nodemailer/lib/mailer/mail-message';
+
+import { normalizeMailHeaders } from './normalize-headers';
+
+const VERSION = '1.0.0';
+
+// Headers managed by SESv2 itself; passing them in Content.Simple.Headers causes SESv2 to reject the request.
+const SESV2_RESTRICTED_HEADERS = new Set([
+  'from',
+  'to',
+  'cc',
+  'bcc',
+  'reply-to',
+  'subject',
+  'date',
+  'message-id',
+  'mime-version',
+  'content-type',
+  'content-transfer-encoding',
+  'dkim-signature',
+  'return-path',
+  'sender',
+]);
+
+type NodeMailerAddress = MailMessage['data']['to'];
+
+export type Sesv2ClientLike = {
+  send: (command: SendEmailCommand) => Promise<{ MessageId?: string }>;
+};
+
+export type Sesv2TransportOptions = {
+  region: string;
+  accessKeyId?: string;
+  secretAccessKey?: string;
+  configurationSetName?: string;
+  endpoint?: string;
+  /**
+   * When true (default), attachments are stripped so SESv2 always delivers lightweight
+   * link-only emails instead of oversized PDF payloads.
+   */
+  linkOnly?: boolean;
+  /**
+   * Explicit opt-out of AWS SESv2 Essentials/VDM surcharge tiers.
+   */
+  sesTier?: 'NONE';
+  /**
+   * Optional pre-constructed SESv2 client (used for dependency injection in tests).
+   */
+  client?: Sesv2ClientLike;
+};
+
+type FormattedAddress = {
+  rawEmail: string;
+  formatted: string;
+};
+
+const formatAddressList = (address: NodeMailerAddress): FormattedAddress[] => {
+  if (!address) {
+    return [];
+  }
+
+  if (typeof address === 'string') {
+    const trimmed = address.trim();
+
+    if (!trimmed) {
+      return [];
+    }
+
+    const angleMatch = /<([^>]+)>/.exec(trimmed);
+    const rawEmail = angleMatch?.[1]?.trim() || trimmed;
+
+    return [
+      {
+        rawEmail,
+        formatted: trimmed,
+      },
+    ];
+  }
+
+  if (Array.isArray(address)) {
+    return address.flatMap((item) => formatAddressList(item));
+  }
+
+  if ('group' in address && address.group) {
+    return formatAddressList(address.group);
+  }
+
+  if (!address.address) {
+    return [];
+  }
+
+  const cleanEmail = address.address.trim();
+  const cleanName = address.name?.replace(/[\r\n"]/g, '').trim();
+
+  return [
+    {
+      rawEmail: cleanEmail,
+      formatted: cleanName ? `"${cleanName}" <${cleanEmail}>` : cleanEmail,
+    },
+  ];
+};
+
+const sanitizeTagValue = (value: string): string => {
+  return value.replace(/[^A-Za-z0-9_.\-@]/g, '_').slice(0, 256);
+};
+
+const buildSesv2MessageHeaders = (headers: MailMessage['data']['headers']): MessageHeader[] => {
+  const normalized = normalizeMailHeaders(headers);
+
+  if (!normalized) {
+    return [];
+  }
+
+  const result: MessageHeader[] = [];
+
+  for (const [name, value] of Object.entries(normalized)) {
+    if (SESV2_RESTRICTED_HEADERS.has(name.toLowerCase())) {
+      continue;
+    }
+
+    const sanitizedValue = value.replace(/[\r\n]+/g, ' ').trim();
+
+    if (!sanitizedValue) {
+      continue;
+    }
+
+    result.push({
+      Name: name,
+      Value: sanitizedValue,
+    });
+  }
+
+  return result;
+};
+
+const buildSesv2Tags = (headers: MessageHeader[], sesTier: 'NONE'): MessageTag[] => {
+  const tags: MessageTag[] = [
+    {
+      Name: 'documenso_ses_tier',
+      Value: sesTier,
+    },
+  ];
+
+  const headerLookup = new Map<string, string>();
+
+  for (const header of headers) {
+    if (header.Name && header.Value) {
+      headerLookup.set(header.Name.toLowerCase(), header.Value);
+    }
+  }
+
+  const envelopeId = headerLookup.get('x-documenso-envelope-id');
+  if (envelopeId) {
+    tags.push({
+      Name: 'documenso_envelope_id',
+      Value: sanitizeTagValue(envelopeId),
+    });
+  }
+
+  const teamId = headerLookup.get('x-documenso-team-id');
+  if (teamId) {
+    tags.push({
+      Name: 'documenso_team_id',
+      Value: sanitizeTagValue(teamId),
+    });
+  }
+
+  return tags;
+};
+
+const toBodyString = (value: MailMessage['data']['html'] | MailMessage['data']['text']): string | undefined => {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+
+  if (typeof value === 'string') {
+    return value;
+  }
+
+  if (Buffer.isBuffer(value)) {
+    return value.toString('utf-8');
+  }
+
+  return String(value);
+};
+
+/**
+ * Pure builder converting a Nodemailer message payload and SESv2 options into
+ * an AWS SESv2 `SendEmailCommandInput`.
+ *
+ * Intentionally omits Essentials/VDM surcharge fields (`ListManagementOptions`)
+ * and strips attachments when `linkOnly` is enabled (the default).
+ */
+export const buildSesv2SendEmailCommandInput = (
+  mailData: MailMessage['data'],
+  options: Pick<Sesv2TransportOptions, 'configurationSetName' | 'linkOnly' | 'sesTier'>,
+): {
+  input: SendEmailCommandInput;
+  fromEmail: string;
+  toEmails: string[];
+  strippedAttachmentsCount: number;
+} => {
+  const fromList = formatAddressList(mailData.from);
+  const toList = formatAddressList(mailData.to);
+  const ccList = formatAddressList(mailData.cc);
+  const bccList = formatAddressList(mailData.bcc);
+  const replyToList = formatAddressList(mailData.replyTo);
+
+  const [from] = fromList;
+
+  if (!from || toList.length === 0) {
+    throw new Error('Missing required fields "to" or "from"');
+  }
+
+  const html = toBodyString(mailData.html);
+  const text = toBodyString(mailData.text);
+  const headers = buildSesv2MessageHeaders(mailData.headers);
+  const sesTier = options.sesTier ?? 'NONE';
+  const emailTags = buildSesv2Tags(headers, sesTier);
+
+  const linkOnly = options.linkOnly !== false;
+  const attachmentCount = Array.isArray(mailData.attachments) ? mailData.attachments.length : 0;
+  const strippedAttachmentsCount = linkOnly ? attachmentCount : 0;
+
+  // Stamp explicit tier & delivery mode markers in custom headers for bounce/audit tracing.
+  headers.push({
+    Name: 'X-Documenso-SES-Tier',
+    Value: sesTier,
+  });
+
+  if (linkOnly) {
+    headers.push({
+      Name: 'X-Documenso-Delivery-Mode',
+      Value: 'link-only',
+    });
+  }
+
+  const input: SendEmailCommandInput = {
+    FromEmailAddress: from.formatted,
+    Destination: {
+      ToAddresses: toList.map((item) => item.formatted),
+      ...(ccList.length > 0 ? { CcAddresses: ccList.map((item) => item.formatted) } : {}),
+      ...(bccList.length > 0 ? { BccAddresses: bccList.map((item) => item.formatted) } : {}),
+    },
+    ...(replyToList.length > 0
+      ? {
+          ReplyToAddresses: replyToList.map((item) => item.formatted),
+        }
+      : {}),
+    ...(options.configurationSetName?.trim()
+      ? {
+          ConfigurationSetName: options.configurationSetName.trim(),
+        }
+      : {}),
+    EmailTags: emailTags,
+    Content: {
+      Simple: {
+        Subject: {
+          Data: mailData.subject ?? '',
+          Charset: 'UTF-8',
+        },
+        Body: {
+          ...(html !== undefined
+            ? {
+                Html: {
+                  Data: html,
+                  Charset: 'UTF-8',
+                },
+              }
+            : {}),
+          ...(text !== undefined
+            ? {
+                Text: {
+                  Data: text,
+                  Charset: 'UTF-8',
+                },
+              }
+            : {}),
+        },
+        Headers: headers,
+      },
+    },
+  };
+
+  return {
+    input,
+    fromEmail: from.rawEmail,
+    toEmails: toList.map((item) => item.rawEmail),
+    strippedAttachmentsCount,
+  };
+};
+
+/**
+ * Clean-room AGPL Nodemailer transport backed by AWS SESv2 `SendEmailCommand`.
+ */
+export const createSesv2Transport = (options: Sesv2TransportOptions): Transport<SentMessageInfo> => {
+  const client: Sesv2ClientLike =
+    options.client ??
+    new SESv2Client({
+      region: options.region,
+      ...(options.endpoint ? { endpoint: options.endpoint } : {}),
+      ...(options.accessKeyId && options.secretAccessKey
+        ? {
+            credentials: {
+              accessKeyId: options.accessKeyId,
+              secretAccessKey: options.secretAccessKey,
+            },
+          }
+        : {}),
+    });
+
+  return {
+    name: 'AwsSesv2Transport',
+    version: VERSION,
+    send(mail: MailMessage, callback: (err: Error | null, info?: SentMessageInfo) => void) {
+      let built: ReturnType<typeof buildSesv2SendEmailCommandInput>;
+
+      try {
+        built = buildSesv2SendEmailCommandInput(mail.data, options);
+      } catch (err) {
+        callback(err instanceof Error ? err : new Error(String(err)));
+        return;
+      }
+
+      const command = new SendEmailCommand(built.input);
+
+      client
+        .send(command)
+        .then((response) => {
+          callback(null, {
+            messageId: response.MessageId ?? '',
+            envelope: {
+              from: built.fromEmail,
+              to: built.toEmails,
+            },
+            accepted: built.toEmails,
+            rejected: [],
+            pending: [],
+          });
+        })
+        .catch((err) => {
+          callback(err instanceof Error ? err : new Error(String(err)));
+        });
+    },
+  };
+};
