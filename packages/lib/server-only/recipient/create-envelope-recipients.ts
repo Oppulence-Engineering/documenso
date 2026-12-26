@@ -10,6 +10,7 @@ import { EnvelopeType, RecipientRole, SendStatus, SigningStatus } from '@prisma/
 import { AppError, AppErrorCode } from '../../errors/app-error';
 import type { EnvelopeIdOptions } from '../../utils/envelope';
 import { mapRecipientToLegacyRecipient } from '../../utils/recipients';
+import type { TRecipientRoutingCondition } from '../../utils/routing-condition';
 import { assertEnvelopeMutable } from '../envelope/assert-envelope-mutable';
 import { getEnvelopeWhereInput } from '../envelope/get-envelope-by-id';
 import { lockEnvelope } from '../envelope/lock-envelope';
@@ -28,6 +29,7 @@ export interface CreateEnvelopeRecipientsOptions {
     signingOrder?: number | null;
     accessAuth?: TRecipientAccessAuthTypes[];
     actionAuth?: TRecipientActionAuthTypes[];
+    routingConditionJson?: TRecipientRoutingCondition | null;
   }[];
   requestMetadata?: ApiRequestMetadata;
 }
@@ -137,6 +139,7 @@ export const createEnvelopeRecipients = async ({
             sendStatus: recipient.role === RecipientRole.CC ? SendStatus.SENT : SendStatus.NOT_SENT,
             signingStatus: recipient.role === RecipientRole.CC ? SigningStatus.SIGNED : SigningStatus.NOT_SIGNED,
             authOptions,
+            routingConditionJson: recipient.routingConditionJson ?? undefined,
           },
         });
 

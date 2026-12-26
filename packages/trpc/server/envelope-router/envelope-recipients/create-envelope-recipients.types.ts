@@ -4,6 +4,7 @@ import {
   ZRecipientEmailSchema,
   ZRecipientSigningOrderSchema,
 } from '@documenso/lib/types/recipient';
+import { ZRecipientRoutingConditionSchema } from '@documenso/lib/utils/routing-condition';
 import { RecipientRole } from '@prisma/client';
 import { z } from 'zod';
 
@@ -26,6 +27,7 @@ export const ZCreateEnvelopeRecipientSchema = z.object({
   signingOrder: ZRecipientSigningOrderSchema.optional(),
   accessAuth: z.array(ZRecipientAccessAuthTypesSchema).default([]).optional(),
   actionAuth: z.array(ZRecipientActionAuthTypesSchema).default([]).optional(),
+  routingConditionJson: ZRecipientRoutingConditionSchema.nullish(),
 });
 
 export const ZCreateEnvelopeRecipientsRequestSchema = z.object({

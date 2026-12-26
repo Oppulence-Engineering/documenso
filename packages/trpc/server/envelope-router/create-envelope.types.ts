@@ -2,6 +2,7 @@ import { ZDocumentAccessAuthTypesSchema, ZDocumentActionAuthTypesSchema } from '
 import { ZDocumentFormValuesSchema } from '@documenso/lib/types/document-form-values';
 import { ZDocumentMetaCreateSchema } from '@documenso/lib/types/document-meta';
 import { ZEnvelopeAttachmentTypeSchema } from '@documenso/lib/types/envelope-attachment';
+import { ZEnvelopeManifestSha256Schema, ZEnvelopeMetadataSchema } from '@documenso/lib/types/envelope-metadata';
 import {
   refineFieldGroupIdAllowedForType,
   ZClampedFieldHeightSchema,
@@ -14,7 +15,7 @@ import {
 } from '@documenso/lib/types/field';
 import { ZEnvelopeFieldAndMetaSchema } from '@documenso/lib/types/field-meta';
 import { zEmail } from '@documenso/lib/utils/zod';
-import { EnvelopeType } from '@prisma/client';
+import { EnvelopeType, ValidationFailMode } from '@prisma/client';
 import { z } from 'zod';
 import { zfd } from 'zod-form-data';
 
@@ -46,6 +47,12 @@ export const ZCreateEnvelopePayloadSchema = z.object({
   globalAccessAuth: z.array(ZDocumentAccessAuthTypesSchema).optional(),
   globalActionAuth: z.array(ZDocumentActionAuthTypesSchema).optional(),
   formValues: ZDocumentFormValuesSchema.optional(),
+  metadata: ZEnvelopeMetadataSchema.optional(),
+  manifestSha256: ZEnvelopeManifestSha256Schema.nullish(),
+  allowNegotiation: z.boolean().optional(),
+  supersededByEnvelopeId: z.string().min(1).nullish(),
+  validationWebhookId: z.string().min(1).nullish(),
+  validationFailMode: z.nativeEnum(ValidationFailMode).optional(),
   folderId: z
     .string()
     .describe(

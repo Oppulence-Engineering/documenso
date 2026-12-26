@@ -101,6 +101,7 @@ export const putNormalizedPdfFileServerSide = async (
 
 export type PutFileServerSideOptions = {
   tenant?: TenantKeyScope;
+  tenantPrefixOverride?: string;
 };
 
 /**
@@ -137,7 +138,7 @@ const putFileInObjectStorage = async (file: File, options?: PutFileServerSideOpt
     type: file.type,
   });
 
-  const tenantPrefix = await resolveTenantKeyPrefix(options?.tenant);
+  const tenantPrefix = options?.tenantPrefixOverride ?? (await resolveTenantKeyPrefix(options?.tenant));
 
   const { key } = await uploadS3File(newFile, { tenantPrefix });
 

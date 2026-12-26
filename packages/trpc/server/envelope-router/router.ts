@@ -3,12 +3,14 @@ import { createAttachmentRoute } from './attachment/create-attachment';
 import { deleteAttachmentRoute } from './attachment/delete-attachment';
 import { findAttachmentsRoute } from './attachment/find-attachments';
 import { updateAttachmentRoute } from './attachment/update-attachment';
+import { batchUseEnvelopeRoute } from './batch-use-envelope';
 import { bulkCancelEnvelopesRoute } from './bulk-cancel-envelopes';
 import { bulkDeleteEnvelopesRoute } from './bulk-delete-envelopes';
 import { bulkMoveEnvelopesRoute } from './bulk-move-envelopes';
 import { cancelEnvelopeRoute } from './cancel-envelope';
 import { createEnvelopeRoute } from './create-envelope';
 import { createEnvelopeItemsRoute } from './create-envelope-items';
+import { createEnvelopeRelationRoute } from './create-envelope-relation';
 import { deleteEnvelopeRoute } from './delete-envelope';
 import { deleteEnvelopeItemRoute } from './delete-envelope-item';
 import { distributeEnvelopeRoute } from './distribute-envelope';
@@ -31,9 +33,15 @@ import { findEnvelopeAuditLogsRoute } from './find-envelope-audit-logs';
 import { findEnvelopesRoute } from './find-envelopes';
 import { getEditorEnvelopeRoute } from './get-editor-envelope';
 import { getEnvelopeRoute } from './get-envelope';
+import { getEnvelopeBatchRoute } from './get-envelope-batch';
+import { getEnvelopeChangesRoute } from './get-envelope-changes';
 import { getEnvelopeItemsRoute } from './get-envelope-items';
 import { getEnvelopeItemsByTokenRoute } from './get-envelope-items-by-token';
+import { getEnvelopeRelationsRoute } from './get-envelope-relations';
+import { getEnvelopeRevisionCommentsRoute } from './get-envelope-revision-comments';
 import { getEnvelopeSealProofRoute } from './get-envelope-seal-proof';
+import { getEnvelopeSignerAttachmentsRoute } from './get-envelope-signer-attachments';
+import { getEnvelopeStructuredValuesRoute } from './get-envelope-structured-values';
 import { getEnvelopesByIdsRoute } from './get-envelopes-by-ids';
 import { redistributeEnvelopeRoute } from './redistribute-envelope';
 import { replaceEnvelopeItemPdfRoute } from './replace-envelope-item-pdf';
@@ -43,10 +51,12 @@ import { setEnvelopeFieldsRoute } from './set-envelope-fields';
 import { setEnvelopeRecipientsRoute } from './set-envelope-recipients';
 import { signEnvelopeFieldRoute } from './sign-envelope-field';
 import { signingStatusEnvelopeRoute } from './signing-status-envelope';
+import { submitEnvelopeRevisionCommentsRoute } from './submit-envelope-revision-comments';
 import { updateEnvelopeRoute } from './update-envelope';
 import { updateEnvelopeItemsRoute } from './update-envelope-items';
 import { uploadEnvelopeContentImageRoute } from './upload-envelope-content-image';
 import { useEnvelopeRoute } from './use-envelope';
+import { verifyEnvelopeAuditChainRoute } from './verify-envelope-audit-chain';
 
 /**
  * Note: The order of the routes is important for public API routes.
@@ -59,6 +69,9 @@ export const envelopeRouter = router({
     create: createAttachmentRoute,
     update: updateAttachmentRoute,
     delete: deleteAttachmentRoute,
+  },
+  signerAttachment: {
+    find: getEnvelopeSignerAttachmentsRoute,
   },
   item: {
     getMany: getEnvelopeItemsRoute,
@@ -96,16 +109,35 @@ export const envelopeRouter = router({
     find: findEnvelopeAuditLogsRoute,
     downloadPdf: downloadEnvelopeAuditLogPdfRoute,
   },
+  auditChain: {
+    verify: verifyEnvelopeAuditChainRoute,
+  },
   certificate: {
     downloadPdf: downloadEnvelopeCertificatePdfRoute,
   },
   sealProof: {
     get: getEnvelopeSealProofRoute,
   },
+  changes: getEnvelopeChangesRoute,
+  structuredValues: {
+    get: getEnvelopeStructuredValuesRoute,
+  },
+  relation: {
+    create: createEnvelopeRelationRoute,
+    find: getEnvelopeRelationsRoute,
+  },
+  revisionComment: {
+    submit: submitEnvelopeRevisionCommentsRoute,
+    find: getEnvelopeRevisionCommentsRoute,
+  },
   bulk: {
     move: bulkMoveEnvelopesRoute,
     delete: bulkDeleteEnvelopesRoute,
     cancel: bulkCancelEnvelopesRoute,
+  },
+  batch: {
+    use: batchUseEnvelopeRoute,
+    get: getEnvelopeBatchRoute,
   },
   editor: {
     get: getEditorEnvelopeRoute,

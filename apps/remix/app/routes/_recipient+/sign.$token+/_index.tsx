@@ -388,6 +388,12 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
     throw new Response('Not Found', { status: 404 });
   }
 
+  if (foundRecipient.signingStatus === SigningStatus.SKIPPED_BY_CONDITION) {
+    throw new Response('This recipient was skipped because the routing condition was not met.', {
+      status: 403,
+    });
+  }
+
   // Resolved here rather than via the token fetchers so branding is never loaded for a disabled sender.
   try {
     await assertSenderNotDisabled({ userId: foundRecipient.envelope.userId });

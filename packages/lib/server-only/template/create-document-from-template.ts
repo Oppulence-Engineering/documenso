@@ -27,6 +27,7 @@ import { DOCUMENT_AUDIT_LOG_TYPE } from '../../types/document-audit-logs';
 import { ZRecipientAuthOptionsSchema } from '../../types/document-auth';
 import type { TDocumentEmailSettings } from '../../types/document-email';
 import type { TDocumentFormValues } from '../../types/document-form-values';
+import { assertValidEnvelopeMetadata, type EnvelopeMetadata } from '../../types/envelope-metadata';
 import type {
   TCheckboxFieldMeta,
   TDropdownFieldMeta,
@@ -71,7 +72,10 @@ import { getTeamSettings } from '../team/get-team-settings';
 import { triggerWebhook } from '../webhooks/trigger/trigger-webhook';
 import { getOrganisationTemplateWhereInput } from './get-organisation-template-by-id';
 
-type FinalRecipient = Pick<Recipient, 'name' | 'email' | 'role' | 'authOptions' | 'signingOrder' | 'token'> & {
+type FinalRecipient = Pick<
+  Recipient,
+  'name' | 'email' | 'role' | 'authOptions' | 'signingOrder' | 'token' | 'routingConditionJson'
+> & {
   templateRecipientId: number;
   fields: Field[];
 };
@@ -141,6 +145,8 @@ export type CreateDocumentFromTemplateOptions = {
   };
 
   formValues?: TDocumentFormValues;
+  metadata?: EnvelopeMetadata;
+  manifestSha256?: string | null;
   requestMetadata: ApiRequestMetadata;
 };
 
@@ -330,6 +336,8 @@ export const createDocumentFromTemplate = async ({
   attachments,
   includeContents = true,
   formValues,
+  metadata,
+  manifestSha256,
 }: CreateDocumentFromTemplateOptions) => {
   const templateInclude = {
     recipients: {
@@ -437,6 +445,7 @@ export const createDocumentFromTemplate = async ({
       role: templateRecipient.role,
       signingOrder: foundRecipient?.signingOrder ?? templateRecipient.signingOrder,
       authOptions: templateRecipient.authOptions,
+      routingConditionJson: templateRecipient.routingConditionJson ?? null,
       token: nanoid(),
     };
   });
@@ -459,6 +468,7 @@ export const createDocumentFromTemplate = async ({
         accessAuth: authOptions.accessAuth,
         actionAuth: authOptions.actionAuth,
       }),
+      routingConditionJson: null,
       token: nanoid(),
     };
   });
@@ -657,6 +667,11 @@ export const createDocumentFromTemplate = async ({
         useLegacyFieldInsertion: template.useLegacyFieldInsertion ?? false,
         documentMetaId: documentMeta.id,
         formValues: formValues ?? undefined,
+        metadata: assertValidEnvelopeMetadata(metadata),
+        manifestSha256: manifestSha256 ?? undefined,
+        allowNegotiation: template.allowNegotiation,
+        validationWebhookId: template.validationWebhookId,
+        validationFailMode: template.validationFailMode,
         recipients: {
           createMany: {
             data: allFinalRecipients.map((recipient) => {
@@ -674,6 +689,7 @@ export const createDocumentFromTemplate = async ({
                 signingStatus: recipient.role === RecipientRole.CC ? SigningStatus.SIGNED : SigningStatus.NOT_SIGNED,
                 signingOrder: recipient.signingOrder,
                 token: recipient.token,
+                routingConditionJson: recipient.routingConditionJson ?? undefined,
               };
             }),
           },

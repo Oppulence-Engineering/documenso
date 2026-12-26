@@ -483,6 +483,11 @@ model Folder {
   @@index([type])
 }
 
+enum ValidationFailMode {
+  FAIL_CLOSED
+  FAIL_OPEN
+}
+
 enum EnvelopeType {
   DOCUMENT
   TEMPLATE
@@ -520,9 +525,15 @@ model Envelope {
   sealProof     EnvelopeSealProof?
 
   // Envelope settings
-  authOptions Json? /// [DocumentAuthOptions] @zod.custom.use(ZDocumentAuthOptionsSchema)
-  formValues  Json? /// [DocumentFormValues] @zod.custom.use(ZDocumentFormValuesSchema)
-  visibility  DocumentVisibility @default(EVERYONE)
+  authOptions    Json? /// [DocumentAuthOptions] @zod.custom.use(ZDocumentAuthOptionsSchema)
+  formValues     Json? /// [DocumentFormValues] @zod.custom.use(ZDocumentFormValuesSchema)
+  metadata               Json? /// [EnvelopeMetadata]
+  manifestSha256         String?
+  allowNegotiation       Boolean            @default(false)
+  supersededByEnvelopeId String?
+  validationWebhookId    String?
+  validationFailMode     ValidationFailMode @default(FAIL_CLOSED)
+  visibility             DocumentVisibility @default(EVERYONE)
 
   // Template specific fields.
   templateType      TemplateType        @default(PRIVATE)
@@ -545,6 +556,10 @@ model Envelope {
   documentMeta   DocumentMeta @relation(fields: [documentMetaId], references: [id])
 
   envelopeAttachments EnvelopeAttachment[]
+  signerAttachments   EnvelopeSignerAttachment[]
+  revisionComments    EnvelopeRevisionComment[]
+  outgoingRelations   EnvelopeRelation[]   @relation("EnvelopeRelationSource")
+  incomingRelations   EnvelopeRelation[]   @relation("EnvelopeRelationTarget")
 
   @@index([type])
   @@index([status])
@@ -553,6 +568,95 @@ model Envelope {
   @@index([teamId, externalId])
   @@index([folderId])
   @@index([createdAt])
+  @@index([updatedAt, id])
+  @@index([metadata], map: "Envelope_metadata_gin_idx", type: Gin)
+  @@index([supersededByEnvelopeId])
+  @@index([validationWebhookId])
+}
+
+enum EnvelopeRelationType {
+  AMENDS
+  SUPERSEDES
+  EXHIBIT_OF
+  PARENT_OF
+  RELATED
+}
+
+model EnvelopeRelation {
+  id               String               @id @default(cuid())
+  organisationId   String
+  teamId           Int
+  sourceEnvelopeId String
+  targetEnvelopeId String
+  relationType     EnvelopeRelationType
+  effectiveAt      DateTime?
+  createdAt        DateTime             @default(now())
+
+  sourceEnvelope Envelope @relation("EnvelopeRelationSource", fields: [sourceEnvelopeId], references: [id], onDelete: Cascade)
+  targetEnvelope Envelope @relation("EnvelopeRelationTarget", fields: [targetEnvelopeId], references: [id], onDelete: Cascade)
+
+  @@unique([sourceEnvelopeId, targetEnvelopeId, relationType])
+  @@index([sourceEnvelopeId, relationType])
+  @@index([targetEnvelopeId, relationType])
+  @@index([organisationId, teamId])
+}
+
+enum EnvelopeBatchStatus {
+  QUEUED
+  PROCESSING
+  COMPLETED
+  PARTIAL_FAILED
+  FAILED
+}
+
+enum EnvelopeBatchItemStatus {
+  PENDING
+  PROCESSING
+  SUCCEEDED
+  FAILED
+}
+
+model EnvelopeBatchJob {
+  id                 String              @id
+  organisationId     String
+  teamId             Int
+  userId             Int
+  templateEnvelopeId String
+  idempotencyKey     String?
+  status             EnvelopeBatchStatus @default(QUEUED)
+  distributeDocument Boolean             @default(false)
+  totalItems         Int
+  succeededItems     Int                 @default(0)
+  failedItems        Int                 @default(0)
+  completedAt        DateTime?
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @default(now()) @updatedAt
+
+  items EnvelopeBatchItem[]
+
+  @@unique([teamId, idempotencyKey])
+  @@index([organisationId, status])
+  @@index([teamId, createdAt])
+}
+
+model EnvelopeBatchItem {
+  id                 String                  @id @default(cuid())
+  batchId            String
+  teamId             Int
+  itemIndex          Int
+  externalId         String?
+  itemIdempotencyKey String?
+  payloadJson        Json
+  status             EnvelopeBatchItemStatus @default(PENDING)
+  envelopeId         String?
+  errorMessage       String?
+  createdAt          DateTime                @default(now())
+  updatedAt          DateTime                @default(now()) @updatedAt
+
+  batch EnvelopeBatchJob @relation(fields: [batchId], references: [id], onDelete: Cascade)
+
+  @@unique([teamId, itemIdempotencyKey])
+  @@index([batchId, itemIndex])
 }
 
 model EnvelopeItem {
@@ -576,11 +680,14 @@ model EnvelopeItem {
 }
 
 model DocumentAuditLog {
-  id         String   @id @default(cuid())
-  envelopeId String?
-  createdAt  DateTime @default(now())
-  type       String
-  data       Json
+  id              String   @id @default(cuid())
+  envelopeId      String?
+  createdAt       DateTime @default(now())
+  type            String
+  data            Json
+  sequenceNumber  Int?
+  prevEventSha256 String?
+  eventSha256     String?
 
   // Details of the person who performed the action which caused the audit log.
   name      String?
@@ -591,6 +698,7 @@ model DocumentAuditLog {
 
   envelope Envelope? @relation(fields: [envelopeId], references: [id], onDelete: SetNull)
 
+  @@unique([envelopeId, sequenceNumber])
   @@index([envelopeId])
 }
 
@@ -667,6 +775,47 @@ model EnvelopeAttachment {
   @@index([envelopeId])
 }
 
+model EnvelopeSignerAttachment {
+  id                 String           @id @default(cuid())
+  envelopeId         String
+  recipientId        Int
+  label              String
+  fileName           String
+  mimeType           String
+  byteLength         Int
+  sha256             String
+  storageType        DocumentDataType
+  storageKey         String
+  mergeIntoSealedPdf Boolean          @default(false)
+  createdAt          DateTime         @default(now())
+
+  envelope  Envelope  @relation(fields: [envelopeId], references: [id], onDelete: Cascade)
+  recipient Recipient @relation(fields: [recipientId], references: [id], onDelete: Cascade)
+
+  @@index([envelopeId, recipientId])
+  @@index([envelopeId, createdAt])
+}
+
+model EnvelopeRevisionComment {
+  id             String   @id @default(cuid())
+  envelopeId     String
+  recipientId    Int
+  envelopeItemId String?
+  page           Int
+  x              Float
+  y              Float
+  w              Float
+  h              Float
+  text           String
+  createdAt      DateTime @default(now())
+
+  envelope  Envelope  @relation(fields: [envelopeId], references: [id], onDelete: Cascade)
+  recipient Recipient @relation(fields: [recipientId], references: [id], onDelete: Cascade)
+
+  @@index([envelopeId, createdAt])
+  @@index([envelopeId, recipientId])
+}
+
 enum ReadStatus {
   NOT_OPENED
   OPENED
@@ -681,6 +830,7 @@ enum SigningStatus {
   NOT_SIGNED
   SIGNED
   REJECTED
+  SKIPPED_BY_CONDITION
 }
 
 enum RecipientRole {
@@ -708,6 +858,7 @@ model Recipient {
   nextReminderAt       DateTime?
   reminderCount        Int           @default(0)
   authOptions          Json? /// [RecipientAuthOptions] @zod.custom.use(ZRecipientAuthOptionsSchema)
+  routingConditionJson Json? /// [RecipientRoutingCondition]
   signingOrder         Int? /// @zod.number.describe("The order in which the recipient should sign the document. Only works if the document is set to sequential signing.")
   rejectionReason      String?
   role                 RecipientRole @default(SIGNER)
@@ -717,6 +868,8 @@ model Recipient {
   envelope             Envelope      @relation(fields: [envelopeId], references: [id], onDelete: Cascade)
   fields               Field[]
   signatures           Signature[]
+  signerAttachments    EnvelopeSignerAttachment[]
+  revisionComments     EnvelopeRevisionComment[]
 
   cscCredential CscCredential?
   cscSession    CscSession?

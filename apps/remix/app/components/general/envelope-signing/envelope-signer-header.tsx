@@ -10,7 +10,7 @@ import {
 import { Separator } from '@documenso/ui/primitives/separator';
 import { Plural, Trans } from '@lingui/react/macro';
 import { RecipientRole } from '@prisma/client';
-import { BanIcon, DownloadCloudIcon } from 'lucide-react';
+import { BanIcon, DownloadCloudIcon, MessageSquarePlusIcon } from 'lucide-react';
 import { Link } from 'react-router';
 import { match } from 'ts-pattern';
 
@@ -24,6 +24,7 @@ import { BrandingLogoIcon } from '../branding-logo-icon';
 import { useRequiredEnvelopeSigningContext } from '../document-signing/envelope-signing-provider';
 import { EnvelopeSignerCompleteDialog } from './envelope-signing-complete-dialog';
 import { EnvelopeSignerRejectDialog } from './envelope-signing-reject-dialog';
+import { EnvelopeSignerRevisionCommentDialog } from './envelope-signing-revision-comment-dialog';
 
 export const EnvelopeSignerHeader = () => {
   const { envelopeData, envelope, recipientFieldsRemaining, recipient } = useRequiredEnvelopeSigningContext();
@@ -76,6 +77,8 @@ export const EnvelopeSignerHeader = () => {
           <Plural one="1 Field Remaining" other="# Fields Remaining" value={recipientFieldsRemaining.length} />
         </p>
 
+        <EnvelopeSignerRevisionCommentDialog />
+
         <EnvelopeSignerCompleteDialog />
       </div>
 
@@ -120,6 +123,17 @@ const MobileDropdownMenu = () => {
             }
           />
         )}
+
+        <EnvelopeSignerRevisionCommentDialog
+          trigger={
+            <DropdownMenuItem asChild onSelect={(e) => e.preventDefault()}>
+              <div>
+                <MessageSquarePlusIcon className="mr-2 h-4 w-4" />
+                <Trans>Request revision</Trans>
+              </div>
+            </DropdownMenuItem>
+          }
+        />
 
         <EnvelopeSignerRejectDialog
           trigger={

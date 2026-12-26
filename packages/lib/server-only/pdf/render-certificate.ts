@@ -280,8 +280,9 @@ const renderColumnTwo = (options: RenderColumnOptions) => {
   const columnWidth = width - columnPadding;
 
   const isRejected = Boolean(recipient.logs.rejected);
+  const isSkipped = recipient.signingStatus === SigningStatus.SKIPPED_BY_CONDITION;
 
-  if (recipient.signatureField?.secondaryId) {
+  if (!isSkipped && recipient.signatureField?.secondaryId) {
     // Signature container with green border
     const signatureContainer = new Konva.Group({ x: 0, y: 0 });
 
@@ -456,6 +457,11 @@ const renderColumnThree = (options: RenderColumnOptions) => {
       labelFill: textRejectedRed,
       valueFill: textRejectedRed,
     });
+  } else if (recipient.signingStatus === SigningStatus.SKIPPED_BY_CONDITION) {
+    itemsToRender.push({
+      label: i18n._(msg`Status`),
+      value: i18n._(msg`Skipped`),
+    });
   } else {
     itemsToRender.push({
       label: i18n._(msg`Signed`),
@@ -481,9 +487,11 @@ const renderColumnThree = (options: RenderColumnOptions) => {
     value:
       recipient.signingStatus === SigningStatus.REJECTED
         ? recipient.rejectionReason || ''
-        : isOwner
-          ? i18n._(msg`I am the owner of this document`)
-          : i18n._(RECIPIENT_ROLE_SIGNING_REASONS[recipient.role]),
+        : recipient.signingStatus === SigningStatus.SKIPPED_BY_CONDITION
+          ? i18n._(msg`Skipped (condition not met)`)
+          : isOwner
+            ? i18n._(msg`I am the owner of this document`)
+            : i18n._(RECIPIENT_ROLE_SIGNING_REASONS[recipient.role]),
   });
 
   for (const [index, item] of itemsToRender.entries()) {

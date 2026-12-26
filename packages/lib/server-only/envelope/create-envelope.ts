@@ -11,7 +11,7 @@ import { generateDatabaseId, nanoid, prefixedId } from '@documenso/lib/universal
 import type { CreateDocumentAuditLogDataResponse } from '@documenso/lib/utils/document-audit-logs';
 import { createDocumentAuditLogData } from '@documenso/lib/utils/document-audit-logs';
 import { prisma } from '@documenso/prisma';
-import type { DocumentMeta, DocumentVisibility, TemplateType } from '@prisma/client';
+import type { DocumentMeta, DocumentVisibility, TemplateType, ValidationFailMode } from '@prisma/client';
 import {
   DocumentSource,
   EnvelopeType,
@@ -31,6 +31,7 @@ import type {
 import type { TDocumentFormValues } from '../../types/document-form-values';
 import type { TEnvelopeAttachmentType } from '../../types/envelope-attachment';
 import { type TEnvelopeContentMetaInput, ZEnvelopeContentMetaSchema } from '../../types/envelope-content-meta';
+import { assertValidEnvelopeMetadata, type EnvelopeMetadata } from '../../types/envelope-metadata';
 import type { TFieldAndMeta } from '../../types/field-meta';
 import type { TSignatureLevel } from '../../types/signature-level';
 import { mapEnvelopeToWebhookDocumentPayload, ZWebhookDocumentSchema } from '../../types/webhook-payload';
@@ -40,6 +41,7 @@ import { extractDerivedDocumentMeta } from '../../utils/document';
 import { createDocumentAuthOptions, createRecipientAuthOptions } from '../../utils/document-auth';
 import { assertEnvelopeContentSaveWithinLimits } from '../../utils/envelope-content';
 import { assertFieldGroupAllowedForType, assertFieldGroupsValid } from '../../utils/field-groups';
+import type { TRecipientRoutingCondition } from '../../utils/routing-condition';
 import { buildTeamWhereQuery } from '../../utils/teams';
 import { incrementDocumentId, incrementTemplateId } from '../envelope/increment-id';
 import { assertOrganisationRatesAndLimits } from '../rate-limit/assert-organisation-rates-and-limits';
@@ -50,6 +52,7 @@ import { resolveSignatureLevel } from '../signature-level/resolve-signature-leve
 import { getTeamSettings } from '../team/get-team-settings';
 import { assertUserNotDisabledById } from '../user/assert-user-not-disabled';
 import { triggerWebhook } from '../webhooks/trigger/trigger-webhook';
+import { assertValidationWebhookAccessible } from '../webhooks/v2/run-field-validation-hook';
 
 type CreateEnvelopeRecipientFieldOptions = TFieldAndMeta & {
   documentDataId: string;
@@ -69,6 +72,7 @@ type CreateEnvelopeRecipientOptions = {
   signingOrder?: number;
   accessAuth?: TRecipientAccessAuthTypes[];
   actionAuth?: TRecipientActionAuthTypes[];
+  routingConditionJson?: TRecipientRoutingCondition | null;
   fields?: CreateEnvelopeRecipientFieldOptions[];
 };
 
@@ -115,6 +119,12 @@ export type CreateEnvelopeOptions = {
     folderId?: string;
     delegatedDocumentOwner?: string;
     signatureLevel?: TSignatureLevel;
+    metadata?: EnvelopeMetadata;
+    manifestSha256?: string | null;
+    allowNegotiation?: boolean;
+    supersededByEnvelopeId?: string | null;
+    validationWebhookId?: string | null;
+    validationFailMode?: ValidationFailMode;
   };
   attachments?: Array<{
     label: string;
@@ -164,7 +174,15 @@ export const createEnvelope = async ({
     visibility: visibilityOverride,
     delegatedDocumentOwner,
     signatureLevel: requestedSignatureLevel,
+    metadata: rawMetadata,
+    manifestSha256,
+    allowNegotiation,
+    supersededByEnvelopeId,
+    validationWebhookId,
+    validationFailMode,
   } = data;
+
+  const validatedMetadata = assertValidEnvelopeMetadata(rawMetadata);
 
   const signatureLevel = resolveSignatureLevel({
     requested: requestedSignatureLevel,
@@ -186,6 +204,33 @@ export const createEnvelope = async ({
     throw new AppError(AppErrorCode.NOT_FOUND, {
       message: 'Team not found',
     });
+  }
+
+  if (validationWebhookId) {
+    await assertValidationWebhookAccessible({
+      validationWebhookId,
+      teamId,
+      organisationId: team.organisationId,
+    });
+  }
+
+  if (supersededByEnvelopeId) {
+    const supersedingEnvelope = await prisma.envelope.findFirst({
+      where: {
+        id: supersededByEnvelopeId,
+        teamId,
+      },
+      select: {
+        id: true,
+      },
+    });
+
+    if (!supersedingEnvelope) {
+      throw new AppError(AppErrorCode.NOT_FOUND, {
+        message: 'Superseding envelope not found',
+        statusCode: 404,
+      });
+    }
   }
 
   // Enforce the organisation document-creation limit before doing any work.
@@ -467,6 +512,12 @@ export const createEnvelope = async ({
         visibility,
         folderId,
         formValues,
+        metadata: validatedMetadata,
+        manifestSha256: manifestSha256 ?? undefined,
+        allowNegotiation: allowNegotiation ?? false,
+        supersededByEnvelopeId: supersededByEnvelopeId ?? undefined,
+        validationWebhookId: validationWebhookId ?? undefined,
+        validationFailMode: validationFailMode ?? undefined,
         source: type === EnvelopeType.DOCUMENT ? DocumentSource.DOCUMENT : DocumentSource.TEMPLATE,
         documentMetaId: documentMeta.id,
 
@@ -534,6 +585,7 @@ export const createEnvelope = async ({
             sendStatus: recipient.role === RecipientRole.CC ? SendStatus.SENT : SendStatus.NOT_SENT,
             signingStatus: recipient.role === RecipientRole.CC ? SigningStatus.SIGNED : SigningStatus.NOT_SIGNED,
             authOptions: recipientAuthOptions,
+            routingConditionJson: recipient.routingConditionJson ?? undefined,
             fields: {
               createMany: {
                 data: recipientFieldsToCreate,

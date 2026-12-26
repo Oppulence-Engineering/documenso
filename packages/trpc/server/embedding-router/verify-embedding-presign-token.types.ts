@@ -7,7 +7,7 @@ export const verifyEmbeddingPresignTokenMeta: TrpcRouteMeta = {
     method: 'POST',
     path: '/embedding/verify-presign-token',
     summary: 'Verify embedding presign token',
-    description: 'Verifies a presign token for embedding operations and returns the associated API token',
+    description: 'Verifies a presign token for embedding operations and validates optional scope and origin binding',
     tags: ['Embedding'],
   },
 };
@@ -15,6 +15,10 @@ export const verifyEmbeddingPresignTokenMeta: TrpcRouteMeta = {
 export const ZVerifyEmbeddingPresignTokenRequestSchema = z.object({
   token: z.string().min(1, { message: 'Token is required' }).describe('The presign token to verify'),
   scope: z.string().optional().describe('The scope to verify'),
+  origin: z
+    .string()
+    .optional()
+    .describe('Optional parent origin to verify against the token binding and organisation allowlist'),
 });
 
 export const ZVerifyEmbeddingPresignTokenResponseSchema = z.object({

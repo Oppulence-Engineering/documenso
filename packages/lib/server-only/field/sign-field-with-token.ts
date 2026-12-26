@@ -100,8 +100,11 @@ export const signFieldWithToken = async ({
 
   assertRecipientNotExpired(recipient);
 
-  if (recipient.signingStatus === SigningStatus.SIGNED || field.recipient.signingStatus === SigningStatus.SIGNED) {
-    throw new Error(`Recipient ${recipient.id} has already signed`);
+  if (
+    recipient.signingStatus !== SigningStatus.NOT_SIGNED ||
+    field.recipient.signingStatus !== SigningStatus.NOT_SIGNED
+  ) {
+    throw new Error(`Recipient ${recipient.id} is no longer eligible to sign`);
   }
 
   if (field.inserted) {

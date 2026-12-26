@@ -1,5 +1,9 @@
 import { APP_I18N_OPTIONS } from '@documenso/lib/constants/i18n';
 import { captureServerEvent } from '@documenso/lib/server-only/analytics/capture-server-event';
+import {
+  canUseEmbedAuthoring,
+  intersectBoundOriginWithAllowlist,
+} from '@documenso/lib/server-only/embedding-presign/embed-presign-policy';
 import { verifyEmbeddingPresignToken } from '@documenso/lib/server-only/embedding-presign/verify-embedding-presign-token';
 import { getOrganisationClaimByTeamId } from '@documenso/lib/server-only/organisation/get-organisation-claims';
 import { ZBaseEmbedAuthoringSchema } from '@documenso/lib/types/embed-authoring-base-schema';
@@ -33,12 +37,27 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
     throw redirect(getEmbedAuthoringErrorPath('v1', 'invalid-token'));
   }
 
-  const [organisationClaim, embedAllowedOrigins] = await Promise.all([
+  const [organisationClaim, orgEmbedAllowedOrigins] = await Promise.all([
     getOrganisationClaimByTeamId({
       teamId: result.teamId,
     }),
     getEmbedAllowedOriginsForTeamId(result.teamId),
   ]);
+
+  if (!canUseEmbedAuthoring({ organisationFlag: organisationClaim.flags.embedAuthoring })) {
+    throw redirect(getEmbedAuthoringErrorPath('v1', 'invalid-token'));
+  }
+
+  const originLock = intersectBoundOriginWithAllowlist({
+    boundOrigin: result.allowedOrigin,
+    orgAllowedOrigins: orgEmbedAllowedOrigins,
+  });
+
+  if (originLock.blocked) {
+    throw redirect(getEmbedAuthoringErrorPath('v1', 'invalid-token'));
+  }
+
+  const embedAllowedOrigins = originLock.origins;
 
   const allowEmbedAuthoringWhiteLabel = organisationClaim.flags.embedAuthoringWhiteLabel ?? false;
 

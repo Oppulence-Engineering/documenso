@@ -169,6 +169,7 @@ app.route('/api/webhooks', webhooksRoute);
 
 // Files route.
 app.use('/api/files/upload-pdf', fileRateLimitMiddleware);
+app.use('/api/files/token/*/signer-attachments', fileRateLimitMiddleware);
 app.route('/api/files', filesRoute);
 
 // AI route.

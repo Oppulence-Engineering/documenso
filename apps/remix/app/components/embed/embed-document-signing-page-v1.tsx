@@ -6,6 +6,10 @@ import { AppError } from '@documenso/lib/errors/app-error';
 import { ZSignDocumentEmbedDataSchema } from '@documenso/lib/types/embed-document-sign-schema';
 import { isFieldUnsignedAndRequired } from '@documenso/lib/utils/advanced-fields-helpers';
 import { getDocumentDataUrlForPdfViewer } from '@documenso/lib/utils/envelope-download';
+import {
+  FIELD_VALIDATION_FAILED_CODE,
+  parseFieldValidationUserMessage,
+} from '@documenso/lib/utils/field-validation-errors';
 import { sortFieldsByPosition, validateFieldsInserted } from '@documenso/lib/utils/fields';
 import { dynamicActivate } from '@documenso/lib/utils/i18n';
 import { isSignatureFieldType } from '@documenso/prisma/guards/is-signature-field';
@@ -192,28 +196,39 @@ export const EmbedSignDocumentV1ClientPage = ({
 
       setHasCompletedDocument(true);
     } catch (err) {
-      analytics.captureException(err, {
-        source: 'embed',
-        location: 'complete_document',
-        recipientId: recipient.id,
-        documentId,
-        envelopeId,
-      });
-
-      postEmbedParentMessage(
-        {
-          action: 'document-error',
-          data: null,
-        },
-        embedAllowedOrigins,
-      );
-
       const error = AppError.parseError(err);
+      const isFieldValidationError = error.code === FIELD_VALIDATION_FAILED_CODE;
+
+      if (!isFieldValidationError) {
+        analytics.captureException(err, {
+          source: 'embed',
+          location: 'complete_document',
+          recipientId: recipient.id,
+          documentId,
+          envelopeId,
+        });
+
+        postEmbedParentMessage(
+          {
+            action: 'document-error',
+            data: null,
+          },
+          embedAllowedOrigins,
+        );
+      }
+
       const toastMessage = getSigningCompletionErrorMessage(error.code);
+      const fieldErrors = isFieldValidationError ? parseFieldValidationUserMessage(error.userMessage) : [];
+      const description =
+        fieldErrors.length > 0
+          ? fieldErrors
+              .map((item) => (item.externalId ? `${item.externalId}: ${item.message}` : item.message))
+              .join(' ')
+          : _(toastMessage.description);
 
       toast({
         title: _(toastMessage.title),
-        description: _(toastMessage.description),
+        description,
         variant: 'destructive',
       });
     }

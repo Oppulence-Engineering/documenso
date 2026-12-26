@@ -9,7 +9,7 @@ import { formatDocumentsPath } from '@documenso/lib/utils/teams';
 import { Button } from '@documenso/ui/primitives/button';
 import { Trans } from '@lingui/react/macro';
 import type { Team } from '@prisma/client';
-import { DocumentStatus, EnvelopeType } from '@prisma/client';
+import { DocumentStatus, EnvelopeType, SigningStatus } from '@prisma/client';
 import { Link, redirect } from 'react-router';
 
 import { RecipientBranding } from '~/components/general/recipient-branding';
@@ -30,6 +30,12 @@ export async function loader({ params, request }: Route.LoaderArgs) {
 
   if (!recipient) {
     throw new Response('Not Found', { status: 404 });
+  }
+
+  if (recipient.signingStatus === SigningStatus.SKIPPED_BY_CONDITION) {
+    throw new Response('This recipient was skipped because the routing condition was not met.', {
+      status: 403,
+    });
   }
 
   const hasVerifiedAccess2FASession = verifyRecipientOtpSessionCookie({

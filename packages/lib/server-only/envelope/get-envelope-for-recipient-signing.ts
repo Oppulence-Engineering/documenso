@@ -42,6 +42,7 @@ export const ZEnvelopeForSigningResponse = z.object({
     userId: true,
     teamId: true,
     signatureLevel: true,
+    allowNegotiation: true,
   }).extend({
     documentMeta: DocumentMetaSchema.pick({
       signingOrder: true,
@@ -272,6 +273,13 @@ export const getEnvelopeForRecipientSigning = async ({
       typedSignature: true,
     },
   });
+
+  if (recipient.signingStatus === SigningStatus.SKIPPED_BY_CONDITION) {
+    throw new AppError(AppErrorCode.FORBIDDEN, {
+      message: 'This recipient was skipped because the routing condition was not met.',
+      statusCode: 403,
+    });
+  }
 
   const isRecipientsTurn =
     envelope.documentMeta.signingOrder !== DocumentSigningOrder.SEQUENTIAL ||

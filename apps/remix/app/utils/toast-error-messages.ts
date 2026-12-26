@@ -1,4 +1,8 @@
 import { AppErrorCode } from '@documenso/lib/errors/app-error';
+import {
+  FIELD_VALIDATION_FAILED_CODE,
+  FIELD_VALIDATION_UNAVAILABLE_CODE,
+} from '@documenso/lib/utils/field-validation-errors';
 import type { MessageDescriptor } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { match } from 'ts-pattern';
@@ -120,6 +124,14 @@ export const getSigningCompletionErrorMessage = (code: string): ToastMessageDesc
     }))
     .with('ADMIN_RULE_BLOCKED', () => ADMIN_RULE_BLOCKED_SUBMISSION_ERROR_MESSAGE)
     .with('ACCOUNT_DISABLED', () => ACCOUNT_DISABLED_SUBMISSION_ERROR_MESSAGE)
+    .with(FIELD_VALIDATION_FAILED_CODE, () => ({
+      title: msg`Field validation failed`,
+      description: msg`One or more field values did not pass validation. Please review your entries and try again.`,
+    }))
+    .with(FIELD_VALIDATION_UNAVAILABLE_CODE, () => ({
+      title: msg`Validation service unavailable`,
+      description: msg`External field validation timed out or could not be reached. Your document was not signed; please try again.`,
+    }))
     .otherwise(() => ({
       title: msg`Something went wrong`,
       description: msg`We were unable to submit this document at this time. Please try again later.`,

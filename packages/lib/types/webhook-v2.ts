@@ -57,6 +57,9 @@ export const WEBHOOK_V2_EVENT_TYPE = {
   TEMPLATE_DELETED: 'template.deleted',
   TEMPLATE_USED: 'template.used',
   ENVELOPE_EMAIL_BOUNCED: 'envelope.email_bounced',
+  ENVELOPE_REVISION_REQUESTED: 'envelope.revision_requested',
+  ENVELOPE_BATCH_COMPLETED: 'envelope.batch.completed',
+  FIELD_VALIDATE: 'field.validate',
   OTP_DISPATCH: 'otp.dispatch',
 } as const;
 
@@ -126,6 +129,52 @@ export type TWebhookV2EventData = {
     feedbackId: string | null;
     timestamp: string;
   };
+  [WEBHOOK_V2_EVENT_TYPE.ENVELOPE_REVISION_REQUESTED]: {
+    envelopeId: string;
+    recipientId: number;
+    supersededByEnvelopeId: string | null;
+    comments: Array<{
+      id: string;
+      envelopeItemId: string | null;
+      page: number;
+      bbox: {
+        x: number;
+        y: number;
+        w: number;
+        h: number;
+      };
+      text: string;
+    }>;
+  };
+  [WEBHOOK_V2_EVENT_TYPE.ENVELOPE_BATCH_COMPLETED]: {
+    batchId: string;
+    templateEnvelopeId: string;
+    status: string;
+    totalItems: number;
+    succeededItems: number;
+    failedItems: number;
+    items: Array<{
+      externalId: string | null;
+      itemIdempotencyKey: string | null;
+      envelopeId: string | null;
+      status: string;
+      error?: string;
+    }>;
+  };
+  [WEBHOOK_V2_EVENT_TYPE.FIELD_VALIDATE]: {
+    envelopeId: string;
+    externalId: string | null;
+    recipientId: number;
+    recipientEmail: string;
+    fields: Array<{
+      fieldId: string;
+      externalId: string | null;
+      groupId: string | null;
+      type: string;
+      value: string;
+      inserted: boolean;
+    }>;
+  };
   [WEBHOOK_V2_EVENT_TYPE.OTP_DISPATCH]: {
     envelopeId: string;
     recipientId: number;
@@ -157,6 +206,9 @@ export const WEBHOOK_V2_REDACTED_FIELDS: Record<TWebhookV2EventType, string[]> =
   [WEBHOOK_V2_EVENT_TYPE.TEMPLATE_DELETED]: [],
   [WEBHOOK_V2_EVENT_TYPE.TEMPLATE_USED]: [],
   [WEBHOOK_V2_EVENT_TYPE.ENVELOPE_EMAIL_BOUNCED]: [],
+  [WEBHOOK_V2_EVENT_TYPE.ENVELOPE_REVISION_REQUESTED]: [],
+  [WEBHOOK_V2_EVENT_TYPE.ENVELOPE_BATCH_COMPLETED]: [],
+  [WEBHOOK_V2_EVENT_TYPE.FIELD_VALIDATE]: ['fields'],
   [WEBHOOK_V2_EVENT_TYPE.OTP_DISPATCH]: ['code', 'destinationMaskedOrRef'],
 };
 

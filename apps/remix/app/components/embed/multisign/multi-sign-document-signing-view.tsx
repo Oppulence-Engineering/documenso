@@ -3,6 +3,10 @@ import { PDF_VIEWER_PAGE_SELECTOR } from '@documenso/lib/constants/pdf-viewer';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { fieldsContainUnsignedRequiredField } from '@documenso/lib/utils/advanced-fields-helpers';
 import { getDocumentDataUrlForPdfViewer } from '@documenso/lib/utils/envelope-download';
+import {
+  FIELD_VALIDATION_FAILED_CODE,
+  parseFieldValidationUserMessage,
+} from '@documenso/lib/utils/field-validation-errors';
 import { sortFieldsByPosition } from '@documenso/lib/utils/fields';
 import { isSignatureFieldType } from '@documenso/prisma/guards/is-signature-field';
 import { trpc } from '@documenso/trpc/react';
@@ -172,21 +176,32 @@ export const MultiSignDocumentSigningView = ({
         recipientId,
       });
     } catch (err) {
-      analytics.captureException(err, {
-        source: 'embed',
-        location: 'complete_document',
-        recipientId,
-        documentId: document?.id,
-      });
-
-      onDocumentError?.();
-
       const error = AppError.parseError(err);
+      const isFieldValidationError = error.code === FIELD_VALIDATION_FAILED_CODE;
+
+      if (!isFieldValidationError) {
+        analytics.captureException(err, {
+          source: 'embed',
+          location: 'complete_document',
+          recipientId,
+          documentId: document?.id,
+        });
+
+        onDocumentError?.();
+      }
+
       const toastMessage = getSigningCompletionErrorMessage(error.code);
+      const fieldErrors = isFieldValidationError ? parseFieldValidationUserMessage(error.userMessage) : [];
+      const description =
+        fieldErrors.length > 0
+          ? fieldErrors
+              .map((item) => (item.externalId ? `${item.externalId}: ${item.message}` : item.message))
+              .join(' ')
+          : _(toastMessage.description);
 
       toast({
         title: _(toastMessage.title),
-        description: _(toastMessage.description),
+        description,
         variant: 'destructive',
       });
     } finally {

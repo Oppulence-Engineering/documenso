@@ -15,7 +15,7 @@ export const run = async ({ io }: { payload: TExpireRecipientsSweepJobDefinition
       },
       expirationNotifiedAt: null,
       signingStatus: {
-        notIn: [SigningStatus.SIGNED, SigningStatus.REJECTED],
+        notIn: [SigningStatus.SIGNED, SigningStatus.REJECTED, SigningStatus.SKIPPED_BY_CONDITION],
       },
       envelope: {
         status: DocumentStatus.PENDING,

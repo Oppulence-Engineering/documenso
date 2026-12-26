@@ -1,6 +1,11 @@
 import { useAnalytics } from '@documenso/lib/client-only/hooks/use-analytics';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { type TRecipientAccessAuth, ZDocumentAccessAuthSchema } from '@documenso/lib/types/document-auth';
+import {
+  FIELD_VALIDATION_FAILED_CODE,
+  type FieldValidationErrorItem,
+  parseFieldValidationUserMessage,
+} from '@documenso/lib/utils/field-validation-errors';
 import { zEmail } from '@documenso/lib/utils/zod';
 import { Button } from '@documenso/ui/primitives/button';
 import {
@@ -20,7 +25,7 @@ import { Trans, useLingui } from '@lingui/react/macro';
 import type { Recipient } from '@prisma/client';
 import { RecipientRole } from '@prisma/client';
 import type { ReactNode } from 'react';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { match } from 'ts-pattern';
 import { z } from 'zod';
@@ -117,6 +122,8 @@ export const DocumentSigningCompleteDialog = ({
 
   const [showTwoFactorForm, setShowTwoFactorForm] = useState(false);
   const [twoFactorValidationError, setTwoFactorValidationError] = useState<string | null>(null);
+  const [fieldValidationErrors, setFieldValidationErrors] = useState<FieldValidationErrorItem[]>([]);
+  const fieldValidationAlertRef = useRef<HTMLDivElement | null>(null);
   const [hasEsignConsent, setHasEsignConsent] = useState(false);
   const [esignConsentedAtIso, setEsignConsentedAtIso] = useState<string | null>(null);
   const requiresEsignConsent = recipient.role === RecipientRole.SIGNER;
@@ -164,6 +171,7 @@ export const DocumentSigningCompleteDialog = ({
       setEsignConsentedAtIso(null);
       setShowTwoFactorForm(false);
       setTwoFactorValidationError(null);
+      setFieldValidationErrors([]);
     }
 
     setShowDialog(open);
@@ -174,6 +182,8 @@ export const DocumentSigningCompleteDialog = ({
     if (requiresEsignConsent && !hasEsignConsent) {
       return;
     }
+
+    setFieldValidationErrors([]);
 
     try {
       let recipientOverridePayload: { name: string; email: string } | undefined;
@@ -209,6 +219,15 @@ export const DocumentSigningCompleteDialog = ({
       await onSignatureComplete(nextSigner, data.accessAuthOptions, recipientOverridePayload, esignConsent);
     } catch (error) {
       const err = AppError.parseError(error);
+
+      if (err.code === FIELD_VALIDATION_FAILED_CODE) {
+        const parsedFieldErrors = parseFieldValidationUserMessage(err.userMessage);
+        setFieldValidationErrors(parsedFieldErrors.length > 0 ? parsedFieldErrors : [{ message: err.message }]);
+        requestAnimationFrame(() => {
+          fieldValidationAlertRef.current?.focus();
+        });
+        return;
+      }
 
       if (
         AppErrorCode.TWO_FACTOR_AUTH_FAILED === err.code ||
@@ -434,6 +453,33 @@ export const DocumentSigningCompleteDialog = ({
                       </div>
                     </div>
                   )}
+
+                  <div
+                    ref={fieldValidationAlertRef}
+                    tabIndex={fieldValidationErrors.length > 0 ? -1 : undefined}
+                    role="alert"
+                    aria-live="assertive"
+                    aria-atomic="true"
+                  >
+                    {fieldValidationErrors.length > 0 && (
+                      <div
+                        data-testid="field-validation-errors"
+                        className="mt-4 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-red-700 text-sm dark:text-red-200"
+                      >
+                        <p className="font-medium">
+                          <Trans>Please correct the following field errors before signing:</Trans>
+                        </p>
+                        <ul className="mt-1 list-disc space-y-1 pl-5">
+                          {fieldValidationErrors.map((item, idx) => (
+                            <li key={`${item.fieldId ?? item.externalId ?? 'err'}-${idx}`}>
+                              {item.externalId || item.fieldId ? `${item.externalId ?? item.fieldId}: ` : ''}
+                              {item.message}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
 
                   <DocumentSigningDisclosure
                     requireExplicitConsent={requiresEsignConsent}

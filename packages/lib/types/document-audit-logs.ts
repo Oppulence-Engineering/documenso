@@ -46,8 +46,10 @@ export const ZDocumentAuditLogTypeSchema = z.enum([
   'DOCUMENT_OPENED', // When the document is opened by a recipient.
   'DOCUMENT_VIEWED', // When the document is viewed by a recipient.
   'DOCUMENT_RECIPIENT_REJECTED', // When a recipient rejects the document.
+  'DOCUMENT_REVISION_REQUESTED', // When a recipient submits inline revision comments on a negotiable envelope.
   'DOCUMENT_RECIPIENT_COMPLETED', // When a recipient completes all their required tasks for the document.
   'DOCUMENT_RECIPIENT_EXPIRED', // When a recipient's signing window expires.
+  'RECIPIENT_SKIPPED_BY_CONDITION', // When a sequential recipient is skipped because its routingConditionJson evaluated false.
   'DOCUMENT_SENT', // When the document transitions from DRAFT to PENDING.
   'DOCUMENT_TITLE_UPDATED', // When the document title is updated.
   'DOCUMENT_EXTERNAL_ID_UPDATED', // When the document external ID is updated.
@@ -892,6 +894,39 @@ export const ZDocumentAuditLogEventSmsOtpVerifiedSchema = z.object({
   }),
 });
 
+export const ZDocumentAuditLogEventDocumentRevisionRequestedSchema = z.object({
+  type: z.literal(DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_REVISION_REQUESTED),
+  data: z.object({
+    recipientId: z.number(),
+    recipientEmail: z.string(),
+    recipientName: z.string(),
+    commentCount: z.number().int().positive(),
+    comments: z.array(
+      z.object({
+        id: z.string(),
+        page: z.number().int().positive(),
+        bbox: z.object({
+          x: z.number(),
+          y: z.number(),
+          w: z.number(),
+          h: z.number(),
+        }),
+      }),
+    ),
+  }),
+});
+
+export const ZDocumentAuditLogEventRecipientSkippedByConditionSchema = z.object({
+  type: z.literal(DOCUMENT_AUDIT_LOG_TYPE.RECIPIENT_SKIPPED_BY_CONDITION),
+  data: z.object({
+    recipientId: z.number(),
+    recipientEmail: z.string(),
+    recipientName: z.string(),
+    whenFieldExternalId: z.string(),
+    operator: z.string(),
+  }),
+});
+
 export const ZDocumentAuditLogBaseSchema = z.object({
   id: z.string(),
   createdAt: z.date(),
@@ -928,6 +963,7 @@ export const ZDocumentAuditLogSchema = ZDocumentAuditLogBaseSchema.and(
     ZDocumentAuditLogEventDocumentViewedSchema,
     ZDocumentAuditLogEventDocumentRecipientCompleteSchema,
     ZDocumentAuditLogEventDocumentRecipientRejectedSchema,
+    ZDocumentAuditLogEventDocumentRevisionRequestedSchema,
     ZDocumentAuditLogEventDocumentRecipientRequested2FAEmailSchema,
     ZDocumentAuditLogEventDocumentRecipientValidated2FAEmailSchema,
     ZDocumentAuditLogEventDocumentRecipientFailed2FAEmailSchema,
@@ -946,6 +982,7 @@ export const ZDocumentAuditLogSchema = ZDocumentAuditLogBaseSchema.and(
     ZDocumentAuditLogEventRecipientUpdatedSchema,
     ZDocumentAuditLogEventRecipientRemovedSchema,
     ZDocumentAuditLogEventRecipientExpiredSchema,
+    ZDocumentAuditLogEventRecipientSkippedByConditionSchema,
     ZDocumentAuditLogEventDocumentRecipientCscAuthenticatedSchema,
     ZDocumentAuditLogEventDocumentRecipientCscAuthenticationFailedSchema,
     ZDocumentAuditLogEventDocumentRecipientCscSignRequestedSchema,

@@ -3,13 +3,14 @@ import type { ApiRequestMetadata } from '@documenso/lib/universal/extract-reques
 import type { CreateDocumentAuditLogDataResponse } from '@documenso/lib/utils/document-audit-logs';
 import { createDocumentAuditLogData } from '@documenso/lib/utils/document-audit-logs';
 import { prisma } from '@documenso/prisma';
-import type { DocumentMeta, DocumentVisibility, Prisma, TemplateType } from '@prisma/client';
-import { DocumentStatus, EnvelopeType, FolderType, WebhookTriggerEvents } from '@prisma/client';
+import type { DocumentMeta, DocumentVisibility, TemplateType, ValidationFailMode } from '@prisma/client';
+import { DocumentStatus, EnvelopeType, FolderType, Prisma, WebhookTriggerEvents } from '@prisma/client';
 import { isDeepEqual } from 'remeda';
 
 import { TEAM_DOCUMENT_VISIBILITY_MAP } from '../../constants/teams';
 import { AppError, AppErrorCode } from '../../errors/app-error';
 import type { TDocumentAccessAuthTypes, TDocumentActionAuthTypes } from '../../types/document-auth';
+import { assertValidEnvelopeMetadata, type EnvelopeMetadata } from '../../types/envelope-metadata';
 import { mapEnvelopeToWebhookDocumentPayload, ZWebhookDocumentSchema } from '../../types/webhook-payload';
 import { createDocumentAuthOptions, extractDocumentAuthMethods } from '../../utils/document-auth';
 import type { EnvelopeIdOptions } from '../../utils/envelope';
@@ -18,6 +19,7 @@ import { recomputeNextReminderForEnvelope } from '../recipient/update-recipient-
 import { assertCompatibleDictateNextSigner } from '../signature-level/assert-compatible-dictate-next-signer';
 import { assertCompatibleSigningOrder } from '../signature-level/assert-compatible-signing-order';
 import { triggerWebhook } from '../webhooks/trigger/trigger-webhook';
+import { assertValidationWebhookAccessible } from '../webhooks/v2/run-field-validation-hook';
 import { assertEnvelopeMutable } from './assert-envelope-mutable';
 import { getEnvelopeWhereInput } from './get-envelope-by-id';
 
@@ -36,6 +38,12 @@ export type UpdateEnvelopeOptions = {
     publicDescription?: string;
     templateType?: TemplateType;
     useLegacyFieldInsertion?: boolean;
+    metadata?: EnvelopeMetadata | null;
+    manifestSha256?: string | null;
+    allowNegotiation?: boolean;
+    supersededByEnvelopeId?: string | null;
+    validationWebhookId?: string | null;
+    validationFailMode?: ValidationFailMode;
   };
   meta?: Partial<Omit<DocumentMeta, 'id'>>;
   requestMetadata: ApiRequestMetadata;
@@ -98,6 +106,37 @@ export const updateEnvelope = async ({
   if (envelope.type !== EnvelopeType.TEMPLATE && (data.publicTitle || data.publicDescription || data.templateType)) {
     throw new AppError(AppErrorCode.INVALID_BODY, {
       message: 'You cannot update the template fields for document type envelopes',
+    });
+  }
+
+  if (data.metadata !== undefined && data.metadata !== null) {
+    assertValidEnvelopeMetadata(data.metadata);
+  }
+
+  if (data.supersededByEnvelopeId) {
+    const supersedingEnvelope = await prisma.envelope.findFirst({
+      where: {
+        id: data.supersededByEnvelopeId,
+        teamId: envelope.teamId,
+      },
+      select: {
+        id: true,
+      },
+    });
+
+    if (!supersedingEnvelope) {
+      throw new AppError(AppErrorCode.NOT_FOUND, {
+        message: 'Superseding envelope not found',
+        statusCode: 404,
+      });
+    }
+  }
+
+  if (data.validationWebhookId) {
+    await assertValidationWebhookAccessible({
+      validationWebhookId: data.validationWebhookId,
+      teamId: envelope.teamId,
+      organisationId: envelope.team.organisationId,
     });
   }
 
@@ -330,6 +369,17 @@ export const updateEnvelope = async ({
         publicDescription: data.publicDescription,
         publicTitle: data.publicTitle,
         useLegacyFieldInsertion: data.useLegacyFieldInsertion,
+        metadata:
+          data.metadata === undefined
+            ? undefined
+            : data.metadata === null
+              ? Prisma.DbNull
+              : assertValidEnvelopeMetadata(data.metadata),
+        manifestSha256: data.manifestSha256,
+        allowNegotiation: data.allowNegotiation,
+        supersededByEnvelopeId: data.supersededByEnvelopeId,
+        validationWebhookId: data.validationWebhookId,
+        validationFailMode: data.validationFailMode,
         authOptions,
         folder: folderUpdateQuery,
         documentMeta: {

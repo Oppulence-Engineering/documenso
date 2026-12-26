@@ -43,6 +43,7 @@ import { assertFieldGroupsValid, groupFieldsByGroupId } from '../../utils/field-
 import { toCheckboxCustomText, toRadioCustomText } from '../../utils/fields';
 import { getRecipientsInActiveSigningStep } from '../../utils/recipient-groups';
 import { getRecipientsWithMissingFields, isRecipientEmailValidForSending } from '../../utils/recipients';
+import { evaluateRecipientRoutingCondition } from '../../utils/routing-condition';
 import { loadContentImages } from '../data-content/load-content-images';
 import { getEnvelopeWhereInput } from '../envelope/get-envelope-by-id';
 import { lockEnvelope } from '../envelope/lock-envelope';
@@ -239,8 +240,6 @@ export const sendDocument = async ({ id, userId, teamId, sendEmail, requestMetad
 
   assertRecipientsHaveRequiredFields(envelope);
 
-  const recipientsToNotify = getSigningRequestRecipients({ envelope, sendEmail });
-
   // The items are only pointed at the rendered copies inside the transaction
   // that moves the envelope on from DRAFT, so a failure anywhere before that
   // leaves every item on its original file rather than some on a rendered one
@@ -265,7 +264,10 @@ export const sendDocument = async ({ id, userId, teamId, sendEmail, requestMetad
   }
 
   const allRecipientsHaveNoActionToTake = envelope.recipients.every(
-    (recipient) => recipient.role === RecipientRole.CC || recipient.signingStatus === SigningStatus.SIGNED,
+    (recipient) =>
+      recipient.role === RecipientRole.CC ||
+      recipient.signingStatus === SigningStatus.SIGNED ||
+      recipient.signingStatus === SigningStatus.SKIPPED_BY_CONDITION,
   );
 
   if (allRecipientsHaveNoActionToTake) {
@@ -399,16 +401,130 @@ export const sendDocument = async ({ id, userId, teamId, sendEmail, requestMetad
       });
     }
 
+    if (envelope.documentMeta?.signingOrder === DocumentSigningOrder.SEQUENTIAL) {
+      const sequencing = { strictlySequential: isTspEnvelope(envelope) };
+
+      const allEnvelopeFields = await tx.field.findMany({
+        where: {
+          envelopeId: envelope.id,
+        },
+        select: {
+          externalId: true,
+          customText: true,
+          inserted: true,
+        },
+      });
+
+      let pendingRecipients = await tx.recipient.findMany({
+        where: {
+          envelopeId: envelope.id,
+          signingStatus: SigningStatus.NOT_SIGNED,
+          role: {
+            not: RecipientRole.CC,
+          },
+        },
+        select: {
+          id: true,
+          email: true,
+          name: true,
+          role: true,
+          signingOrder: true,
+          signingStatus: true,
+          routingConditionJson: true,
+        },
+        orderBy: [
+          {
+            signingOrder: {
+              sort: 'asc',
+              nulls: 'last',
+            },
+          },
+          {
+            id: 'asc',
+          },
+        ],
+      });
+
+      while (pendingRecipients.length > 0) {
+        const activeStep = getRecipientsInActiveSigningStep(pendingRecipients, sequencing);
+
+        if (activeStep.length === 0) {
+          break;
+        }
+
+        const skippedIds: number[] = [];
+
+        for (const candidate of activeStep) {
+          if (!candidate.routingConditionJson) {
+            continue;
+          }
+
+          const evaluation = evaluateRecipientRoutingCondition(candidate.routingConditionJson, allEnvelopeFields);
+
+          if (!evaluation.matched && evaluation.condition) {
+            const matchedCondition = evaluation.condition;
+
+            const updated = await tx.recipient.updateMany({
+              where: {
+                id: candidate.id,
+                signingStatus: SigningStatus.NOT_SIGNED,
+              },
+              data: {
+                signingStatus: SigningStatus.SKIPPED_BY_CONDITION,
+              },
+            });
+
+            if (updated.count === 1) {
+              skippedIds.push(candidate.id);
+
+              await tx.documentAuditLog.create({
+                data: createDocumentAuditLogData({
+                  type: DOCUMENT_AUDIT_LOG_TYPE.RECIPIENT_SKIPPED_BY_CONDITION,
+                  envelopeId: envelope.id,
+                  metadata: requestMetadata,
+                  data: {
+                    recipientId: candidate.id,
+                    recipientEmail: candidate.email,
+                    recipientName: candidate.name,
+                    whenFieldExternalId: matchedCondition.whenFieldExternalId,
+                    operator: matchedCondition.operator,
+                  },
+                }),
+              });
+            }
+          }
+        }
+
+        if (skippedIds.length === 0) {
+          break;
+        }
+
+        pendingRecipients = pendingRecipients.filter((pending) => !skippedIds.includes(pending.id));
+      }
+
+      const hasAnySignedNonCc = lockedEnvelope.recipients.some(
+        (rec) => rec.role !== RecipientRole.CC && rec.signingStatus === SigningStatus.SIGNED,
+      );
+
+      if (pendingRecipients.length === 0 && !hasAnySignedNonCc) {
+        throw new AppError(AppErrorCode.INVALID_REQUEST, {
+          message:
+            'All sequential recipients were skipped by routing conditions; at least one recipient must be eligible to sign.',
+          statusCode: 400,
+        });
+      }
+    }
+
     const expiresAt = resolveExpiresAt(envelope.documentMeta?.envelopeExpirationPeriod ?? null);
 
-    // Set expiresAt on each recipient that hasn't already signed/rejected.
+    // Set expiresAt on each recipient that hasn't already signed, rejected, or been skipped.
     // Exclude CC recipients since they don't sign and shouldn't be subject to expiry.
     if (expiresAt) {
       await tx.recipient.updateMany({
         where: {
           envelopeId: envelope.id,
           signingStatus: {
-            notIn: [SigningStatus.SIGNED, SigningStatus.REJECTED],
+            notIn: [SigningStatus.SIGNED, SigningStatus.REJECTED, SigningStatus.SKIPPED_BY_CONDITION],
           },
           role: {
             not: RecipientRole.CC,
@@ -435,6 +551,15 @@ export const sendDocument = async ({ id, userId, teamId, sendEmail, requestMetad
     });
   });
 
+  const recipientsToNotify = getSigningRequestRecipients({
+    envelope: {
+      ...envelope,
+      documentMeta: updatedEnvelope.documentMeta,
+      recipients: updatedEnvelope.recipients,
+    },
+    sendEmail,
+  });
+
   await Promise.all(
     recipientsToNotify.map(async (recipient) => {
       await jobs.triggerJob({
@@ -454,6 +579,23 @@ export const sendDocument = async ({ id, userId, teamId, sendEmail, requestMetad
     data: ZWebhookDocumentSchema.parse(mapEnvelopeToWebhookDocumentPayload(updatedEnvelope)),
     teamId,
   });
+
+  const allNonCcRecipientsCompleteOrSkipped = updatedEnvelope.recipients.every(
+    (rec) =>
+      rec.role === RecipientRole.CC ||
+      rec.signingStatus === SigningStatus.SIGNED ||
+      rec.signingStatus === SigningStatus.SKIPPED_BY_CONDITION,
+  );
+
+  if (allNonCcRecipientsCompleteOrSkipped) {
+    await jobs.triggerJob({
+      name: 'internal.seal-document',
+      payload: {
+        documentId: legacyDocumentId,
+        requestMetadata: requestMetadata?.requestMetadata,
+      },
+    });
+  }
 
   return updatedEnvelope;
 };

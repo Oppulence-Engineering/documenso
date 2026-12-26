@@ -1,4 +1,5 @@
 import { getBasePath, NEXT_PUBLIC_WEBAPP_URL } from '@documenso/lib/constants/app';
+import { intersectBoundOriginWithAllowlist } from '@documenso/lib/server-only/embedding-presign/embed-presign-policy';
 import { verifyEmbeddingPresignToken } from '@documenso/lib/server-only/embedding-presign/verify-embedding-presign-token';
 import { buildEmbedFrameAncestorsDirective, normalizeEmbedOrigins } from '@documenso/lib/utils/embed-origins';
 import { prisma } from '@documenso/prisma';
@@ -189,7 +190,13 @@ export const resolveEmbedSigningFrameAncestors = async (rawPath: string, request
 
       allowedOrigins = intersected.origins;
     }
-  } else if (isAuthoring) {
+  }
+
+  const requestParentOrigin =
+    extractOriginHeader(request.headers.get('referer')) ?? extractOriginHeader(request.headers.get('origin'));
+  const selfOrigin = extractOriginHeader(NEXT_PUBLIC_WEBAPP_URL()) ?? extractOriginHeader(request.url);
+
+  if (isAuthoring) {
     if (EMBED_AUTHORING_ERROR_PATH_REGEX.test(path)) {
       allowedOrigins = [];
     } else {
@@ -197,12 +204,29 @@ export const resolveEmbedSigningFrameAncestors = async (rawPath: string, request
       const token = parsedUrl.searchParams.get('token');
 
       if (token) {
-        const verified = await verifyEmbeddingPresignToken({ token }).catch(() => null);
+        const verified = await verifyEmbeddingPresignToken({
+          token,
+          expectedOrigin:
+            requestParentOrigin && (!selfOrigin || requestParentOrigin !== selfOrigin)
+              ? requestParentOrigin
+              : undefined,
+        }).catch(() => null);
+
         if (!verified) {
           return FRAME_ANCESTORS_NONE;
         }
 
-        allowedOrigins = await getEmbedAllowedOriginsForTeamId(verified.teamId);
+        const orgAllowedOrigins = await getEmbedAllowedOriginsForTeamId(verified.teamId);
+        const intersected = intersectBoundOriginWithAllowlist({
+          boundOrigin: verified.allowedOrigin,
+          orgAllowedOrigins,
+        });
+
+        if (intersected.blocked) {
+          return FRAME_ANCESTORS_NONE;
+        }
+
+        allowedOrigins = intersected.origins;
       } else if (path.startsWith('/embed/v1/authoring/completed/create')) {
         const documentId = parsedUrl.searchParams.get('documentId');
         const templateId = parsedUrl.searchParams.get('templateId');
@@ -224,11 +248,13 @@ export const resolveEmbedSigningFrameAncestors = async (rawPath: string, request
         return FRAME_ANCESTORS_NONE;
       }
     }
-  }
 
-  const requestParentOrigin =
-    extractOriginHeader(request.headers.get('referer')) ?? extractOriginHeader(request.headers.get('origin'));
-  const selfOrigin = extractOriginHeader(NEXT_PUBLIC_WEBAPP_URL()) ?? extractOriginHeader(request.url);
+    // Embedded authoring routes never emit wildcard `frame-ancestors *`; if no
+    // organisation allowlist or bound session origin is set, restrict to `'self'`.
+    if (allowedOrigins.length === 0) {
+      return `frame-ancestors 'self'`;
+    }
+  }
 
   return buildEmbedFrameAncestorsDirective({
     allowedOrigins,

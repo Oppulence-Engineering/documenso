@@ -5,10 +5,12 @@ export const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
 export const IDEMPOTENT_MUTATING_PATHS = new Set([
   '/api/v2/envelope/create',
   '/api/v2/envelope/use',
+  '/api/v2/envelope/batch-use',
   '/api/v2/envelope/distribute',
   '/api/v2/envelope/field/create-many',
   '/api/v2-beta/envelope/create',
   '/api/v2-beta/envelope/use',
+  '/api/v2-beta/envelope/batch-use',
   '/api/v2-beta/envelope/distribute',
   '/api/v2-beta/envelope/field/create-many',
 ]);

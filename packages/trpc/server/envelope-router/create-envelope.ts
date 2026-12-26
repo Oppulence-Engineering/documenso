@@ -96,6 +96,12 @@ export const createEnvelopeRouteCaller = async ({
     meta,
     attachments,
     delegatedDocumentOwner,
+    metadata,
+    manifestSha256,
+    allowNegotiation,
+    supersededByEnvelopeId,
+    validationWebhookId,
+    validationFailMode,
   } = payload;
 
   const { remaining, maximumEnvelopeItemCount, maximumEnvelopeContentCount, maximumEnvelopeContentImageCount } =
@@ -194,6 +200,7 @@ export const createEnvelopeRouteCaller = async ({
     signingOrder: recipient.signingOrder,
     accessAuth: recipient.accessAuth,
     actionAuth: recipient.actionAuth,
+    routingConditionJson: recipient.routingConditionJson ?? null,
     fields: recipient.fields?.map((field) => ({
       ...field,
       documentDataId: getDocumentDataId(field.identifier),
@@ -248,6 +255,12 @@ export const createEnvelopeRouteCaller = async ({
       folderId,
       envelopeItems,
       delegatedDocumentOwner,
+      metadata,
+      manifestSha256,
+      allowNegotiation,
+      supersededByEnvelopeId,
+      validationWebhookId,
+      validationFailMode,
     },
     attachments,
     meta,
