@@ -1,8 +1,9 @@
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { createEmbeddingPresignToken } from '@documenso/lib/server-only/embedding-presign/create-embedding-presign-token';
+import { canUseEmbedAuthoring } from '@documenso/lib/server-only/embedding-presign/embed-presign-policy';
 import { getOrganisationClaimByTeamId } from '@documenso/lib/server-only/organisation/get-organisation-claims';
 import { getApiTokenByToken } from '@documenso/lib/server-only/public-api/get-api-token-by-token';
-import { requireTeamScopedToken } from '@documenso/lib/server-only/public-api/require-team-scoped-token';
+import { resolveApiTokenScope } from '@documenso/lib/server-only/public-api/resolve-api-token-scope';
 
 import { procedure } from '../trpc';
 import {
@@ -12,7 +13,7 @@ import {
 } from './create-embedding-presign-token.types';
 
 /**
- * Route to create embedding presign tokens.
+ * Route to create embedding presign / origin-bound session tokens.
  */
 export const createEmbeddingPresignTokenRoute = procedure
   .meta(createEmbeddingPresignTokenMeta)
@@ -29,25 +30,40 @@ export const createEmbeddingPresignTokenRoute = procedure
         });
       }
 
-      const { expiresIn, scope } = input;
+      const { expiresIn, scope, teamId: inputTeamId, allowedOrigin } = input;
 
-      // Embedded authoring is a Documenso Enterprise feature. Upstream only checked the
-      // flag when billing was on, which it never is in this fork, so any API token could
-      // mint an authoring token. The flag is now always required, and no organisation
-      // has it.
-      const token = requireTeamScopedToken(await getApiTokenByToken({ token: apiToken }), 'Embedding presign');
+      const rawToken = await getApiTokenByToken({
+        token: apiToken,
+      });
 
-      if (!token.userId) {
-        throw new AppError(AppErrorCode.UNAUTHORIZED, {
-          message: 'Invalid API token',
+      const resolvedScope = await resolveApiTokenScope({
+        apiToken: rawToken,
+        headers: req.headers,
+      });
+
+      const targetTeamId = inputTeamId ?? resolvedScope.scope.teamId;
+
+      if (targetTeamId === null) {
+        throw new AppError(AppErrorCode.INVALID_REQUEST, {
+          message: 'A target teamId (or x-team-id header) is required to mint an embedding token',
+          statusCode: 400,
+        });
+      }
+
+      if (resolvedScope.scope.teamId !== null && resolvedScope.scope.teamId !== targetTeamId) {
+        throw new AppError(AppErrorCode.FORBIDDEN, {
+          message: 'Requested teamId does not match the scoped token target team',
+          statusCode: 403,
         });
       }
 
       const organisationClaim = await getOrganisationClaimByTeamId({
-        teamId: token.teamId,
+        teamId: targetTeamId,
       });
 
-      if (!organisationClaim.flags.embedAuthoring) {
+      // Hard legal gate (F011 / #16): embedded authoring stays disabled until both
+      // written OSS IP counsel clearance env and organisation claim flag are enabled.
+      if (!canUseEmbedAuthoring({ organisationFlag: organisationClaim.flags.embedAuthoring })) {
         throw new AppError(AppErrorCode.UNAUTHORIZED, {
           message: 'Embedded authoring is not available.',
         });
@@ -57,9 +73,16 @@ export const createEmbeddingPresignTokenRoute = procedure
         apiToken,
         expiresIn,
         scope,
+        teamId: targetTeamId,
+        allowedOrigin,
       });
 
-      return { ...presignToken };
+      return {
+        token: presignToken.token,
+        expiresAt: presignToken.expiresAt,
+        expiresIn: presignToken.expiresIn,
+        allowedOrigin: presignToken.allowedOrigin,
+      };
     } catch (error) {
       if (error instanceof AppError) {
         throw error;

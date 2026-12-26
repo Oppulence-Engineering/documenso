@@ -2,10 +2,15 @@ import { useAnalytics } from '@documenso/lib/client-only/hooks/use-analytics';
 import { LimitsProvider } from '@documenso/lib/client-only/providers/limits';
 import { OrganisationProvider } from '@documenso/lib/client-only/providers/organisation';
 import { APP_I18N_OPTIONS } from '@documenso/lib/constants/i18n';
+import {
+  canUseEmbedAuthoring,
+  intersectBoundOriginWithAllowlist,
+} from '@documenso/lib/server-only/embedding-presign/embed-presign-policy';
 import { verifyEmbeddingPresignToken } from '@documenso/lib/server-only/embedding-presign/verify-embedding-presign-token';
 import { getOrganisationClaimByTeamId } from '@documenso/lib/server-only/organisation/get-organisation-claims';
 import { getTeamSettings } from '@documenso/lib/server-only/team/get-team-settings';
 import { ZBaseEmbedDataSchema } from '@documenso/lib/types/embed-base-schemas';
+import { env } from '@documenso/lib/utils/env';
 import { dynamicActivate } from '@documenso/lib/utils/i18n';
 import { TrpcProvider } from '@documenso/trpc/react';
 import type { OrganisationSession } from '@documenso/trpc/server/organisation-router/get-organisation-session.types';
@@ -40,7 +45,7 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
     throw redirect(getEmbedAuthoringErrorPath('v2', 'invalid-token'));
   }
 
-  const [organisationClaim, teamSettings, embedAllowedOrigins] = await Promise.all([
+  const [organisationClaim, teamSettings, orgEmbedAllowedOrigins] = await Promise.all([
     getOrganisationClaimByTeamId({
       teamId: result.teamId,
     }),
@@ -50,6 +55,24 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
     }),
     getEmbedAllowedOriginsForTeamId(result.teamId),
   ]);
+
+  if (
+    env('NODE_ENV') === 'production' &&
+    !canUseEmbedAuthoring({ organisationFlag: organisationClaim.flags.embedAuthoring })
+  ) {
+    throw redirect(getEmbedAuthoringErrorPath('v2', 'invalid-token'));
+  }
+
+  const originLock = intersectBoundOriginWithAllowlist({
+    boundOrigin: result.allowedOrigin,
+    orgAllowedOrigins: orgEmbedAllowedOrigins,
+  });
+
+  if (originLock.blocked) {
+    throw redirect(getEmbedAuthoringErrorPath('v2', 'invalid-token'));
+  }
+
+  const embedAllowedOrigins = originLock.origins;
 
   return {
     token,

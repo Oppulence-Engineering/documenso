@@ -113,10 +113,14 @@ const buildCspHeader = ({
 
   if (frameAncestorsOverride) {
     directives.push(frameAncestorsOverride);
-  } else if (kind === 'embed' || kind === 'frameable') {
-    directives.push(`frame-ancestors *`);
   } else if (kind === 'embed-auth') {
     directives.push(`frame-ancestors 'none'`);
+  } else if (kind === 'embed') {
+    // Unmatched embed routes fail closed to `'self'`; recognised signing/authoring
+    // routes set a per-organisation directive via `FRAME_ANCESTORS_OVERRIDE_KEY`.
+    directives.push(`frame-ancestors 'self'`);
+  } else if (kind === 'frameable') {
+    directives.push(`frame-ancestors *`);
   } else {
     directives.push(`frame-ancestors 'self'`);
   }

@@ -17,11 +17,12 @@ export const verifyEmbeddingPresignTokenRoute = procedure
   .output(ZVerifyEmbeddingPresignTokenResponseSchema)
   .mutation(async ({ input }) => {
     try {
-      const { token, scope } = input;
+      const { token, scope, origin } = input;
 
       const apiToken = await verifyEmbeddingPresignToken({
         token,
         scope,
+        expectedOrigin: origin,
       }).catch(() => null);
 
       return { success: !!apiToken };
