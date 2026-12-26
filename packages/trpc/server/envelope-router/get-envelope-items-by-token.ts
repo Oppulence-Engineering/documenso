@@ -76,6 +76,9 @@ const handleGetEnvelopeItemsByToken = async ({ envelopeId, token }: { envelopeId
     where: {
       id: envelopeId,
       type: EnvelopeType.DOCUMENT, // You cannot get template envelope items by token.
+      status: {
+        not: DocumentStatus.DRAFT,
+      },
       deletedAt: null,
       shreddedAt: null,
       recipients: {

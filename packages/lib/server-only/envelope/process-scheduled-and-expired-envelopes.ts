@@ -1,7 +1,7 @@
 import { prisma } from '@documenso/prisma';
 import { DocumentStatus, EnvelopeType, RecipientRole, SigningStatus, WebhookScope } from '@prisma/client';
 
-import { AppError } from '../../errors/app-error';
+import { AppError, genericErrorCodeToTrpcErrorCodeMap } from '../../errors/app-error';
 import { type TWebhookV2EventData, WEBHOOK_V2_EVENT_TYPE, WEBHOOK_VERSION } from '../../types/webhook-v2';
 import { sendDocument } from '../document/send-document';
 import { Webhook } from '../webhooks/v2/webhook';
@@ -104,8 +104,13 @@ export const processScheduledAndExpiredEnvelopes = async ({
 
       scheduledDispatched += 1;
     } catch (error) {
-      // Resolve mapped HTTP status via toRestAPIError because many AppError codes omit explicit statusCode.
-      const resolvedStatus = error instanceof AppError ? AppError.toRestAPIError(error).status : null;
+      // Check explicit statusCode first, then mapped AppErrorCode status, then REST fallback so custom 4xx codes never loop forever.
+      const resolvedStatus =
+        error instanceof AppError
+          ? typeof error.statusCode === 'number'
+            ? error.statusCode
+            : (genericErrorCodeToTrpcErrorCodeMap[error.code]?.status ?? AppError.toRestAPIError(error).status)
+          : null;
       const isPermanentClientError =
         resolvedStatus !== null &&
         resolvedStatus >= 400 &&

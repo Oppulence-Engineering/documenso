@@ -1,6 +1,6 @@
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { prisma } from '@documenso/prisma';
-import { DocumentStatus, SigningStatus } from '@prisma/client';
+import { DocumentStatus, EnvelopeType, SigningStatus } from '@prisma/client';
 
 import { isRecipientExpired } from '../../utils/recipients';
 import { isEnvelopeExpired } from '../envelope/scheduling-policy';
@@ -17,6 +17,10 @@ export const findAttachmentsByToken = async ({ envelopeId, token }: FindAttachme
       id: envelopeId,
       deletedAt: null,
       shreddedAt: null,
+      NOT: {
+        type: EnvelopeType.DOCUMENT,
+        status: DocumentStatus.DRAFT,
+      },
       recipients: {
         some: {
           token,

@@ -43,7 +43,7 @@ export const getMultiSignDocumentRoute = maybeAuthenticatedProcedure
         getCompletedFieldsForToken({ token }).catch(() => []),
       ]);
 
-      if (!document || !recipient) {
+      if (!document || !recipient || document.status === DocumentStatus.DRAFT || document.deletedAt !== null) {
         throw new AppError(AppErrorCode.NOT_FOUND, {
           message: 'Document or recipient not found',
         });

@@ -7,7 +7,7 @@ import { assertSenderNotDisabled } from '@documenso/lib/server-only/user/assert-
 import { isRecipientExpired } from '@documenso/lib/utils/recipients';
 import { prisma } from '@documenso/prisma';
 import { sValidator } from '@hono/standard-validator';
-import { DocumentStatus, type Prisma, SigningStatus } from '@prisma/client';
+import { DocumentStatus, EnvelopeType, type Prisma, SigningStatus } from '@prisma/client';
 import { Hono } from 'hono';
 import { z } from 'zod';
 
@@ -54,6 +54,10 @@ route.get(
         id: envelopeId,
         deletedAt: null,
         shreddedAt: null,
+        NOT: {
+          type: EnvelopeType.DOCUMENT,
+          status: DocumentStatus.DRAFT,
+        },
         recipients: {
           some: {
             token,

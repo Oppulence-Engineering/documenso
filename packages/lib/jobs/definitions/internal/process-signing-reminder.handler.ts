@@ -130,7 +130,17 @@ export const run = async ({ payload, io }: { payload: TProcessSigningReminderJob
   }
 
   const recipient = await prisma.recipient.findFirst({
-    where: { id: recipientId },
+    where: {
+      id: recipientId,
+      lastReminderSentAt: now,
+      sendStatus: SendStatus.SENT,
+      signingStatus: SigningStatus.NOT_SIGNED,
+      envelope: {
+        status: DocumentStatus.PENDING,
+        deletedAt: null,
+        shreddedAt: null,
+      },
+    },
     include: {
       envelope: {
         include: {

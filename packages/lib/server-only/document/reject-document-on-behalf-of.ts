@@ -87,7 +87,7 @@ export async function rejectDocumentOnBehalfOf({
 
   const envelope = recipient?.envelope;
 
-  if (!recipient || !envelope) {
+  if (!recipient || !envelope || envelope.deletedAt !== null || envelope.shreddedAt !== null) {
     throw new AppError(AppErrorCode.NOT_FOUND, {
       message: 'Document or recipient not found',
     });
@@ -118,6 +118,12 @@ export async function rejectDocumentOnBehalfOf({
   // audit log within the same transaction.
   const updatedRecipient = await prisma.$transaction(async (tx) => {
     const lockedEnvelope = await lockEnvelope(tx, envelope.id);
+
+    if (lockedEnvelope.deletedAt !== null || lockedEnvelope.shreddedAt !== null) {
+      throw new AppError(AppErrorCode.NOT_FOUND, {
+        message: 'Document or recipient not found',
+      });
+    }
 
     const lockedRecipient = await tx.recipient.findFirst({
       where: {

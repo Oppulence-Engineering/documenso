@@ -764,6 +764,8 @@ export const requestRecipientSmsOtp = async ({
       token,
       envelope: {
         type: EnvelopeType.DOCUMENT,
+        deletedAt: null,
+        shreddedAt: null,
       },
     },
     include: {
@@ -772,6 +774,7 @@ export const requestRecipientSmsOtp = async ({
           id: true,
           status: true,
           expiresAt: true,
+          shreddedAt: true,
           authOptions: true,
           userId: true,
           teamId: true,

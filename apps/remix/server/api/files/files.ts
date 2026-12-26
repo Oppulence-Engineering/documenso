@@ -1456,6 +1456,10 @@ export const filesRoute = new Hono<HonoEnv>()
         envelope: {
           deletedAt: null,
           shreddedAt: null,
+          NOT: {
+            type: EnvelopeType.DOCUMENT,
+            status: DocumentStatus.DRAFT,
+          },
           recipients: {
             some: {
               token,
@@ -1597,6 +1601,10 @@ export const filesRoute = new Hono<HonoEnv>()
         envelope: {
           deletedAt: null,
           shreddedAt: null,
+          NOT: {
+            type: EnvelopeType.DOCUMENT,
+            status: DocumentStatus.DRAFT,
+          },
           recipients: {
             some: {
               token,

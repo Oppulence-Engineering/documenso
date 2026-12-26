@@ -207,22 +207,22 @@ export const resendDocument = async ({
       return;
     }
 
-    await prisma.recipient.updateMany({
-      where: {
-        id: {
-          in: deliveredRecipients.map((recipient) => recipient.id),
-        },
-        sendStatus: SendStatus.NOT_SENT,
-      },
-      data: {
-        sendStatus: SendStatus.SENT,
-        sentAt: resentAt,
-      },
-    });
-
     for (const recipient of deliveredRecipients) {
+      await prisma.recipient.updateMany({
+        where: {
+          id: recipient.id,
+          token: recipient.token,
+          sendStatus: SendStatus.NOT_SENT,
+        },
+        data: {
+          sendStatus: SendStatus.SENT,
+          sentAt: resentAt,
+        },
+      });
+
       await updateRecipientNextReminder({
         recipientId: recipient.id,
+        recipientToken: recipient.token,
         envelopeId: envelope.id,
         sentAt: resentAt,
         lastReminderSentAt: null,
@@ -278,18 +278,6 @@ export const resendDocument = async ({
     }
 
     return envelope;
-  }
-
-  // A manual resend restarts the reminder cycle from scratch, mirroring the
-  // initial send, so a recipient that hit the threshold can be reminded again.
-  for (const recipient of recipientsToRemind) {
-    await updateRecipientNextReminder({
-      recipientId: recipient.id,
-      envelopeId: envelope.id,
-      sentAt: resentAt,
-      lastReminderSentAt: null,
-      resetReminderCount: true,
-    });
   }
 
   // Assert that there is enough quota to send the emails.
@@ -406,16 +394,27 @@ export const resendDocument = async ({
         }),
       });
 
-      // Mark the recipient as sent if they were not already sent.
+      // Mark the recipient as sent if they were not already sent (token-scoped to prevent clobbering a concurrent reassignment).
       await prisma.recipient.updateMany({
         where: {
           id: recipient.id,
+          token: recipient.token,
           sendStatus: SendStatus.NOT_SENT,
         },
         data: {
           sendStatus: SendStatus.SENT,
-          sentAt: new Date(),
+          sentAt: resentAt,
         },
+      });
+
+      // Restart the reminder cycle for the live recipient token after email delivery succeeds.
+      await updateRecipientNextReminder({
+        recipientId: recipient.id,
+        recipientToken: recipient.token,
+        envelopeId: envelope.id,
+        sentAt: resentAt,
+        lastReminderSentAt: null,
+        resetReminderCount: true,
       });
 
       await prisma.documentAuditLog.create({

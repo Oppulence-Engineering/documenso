@@ -8,7 +8,6 @@ import { redactAuditFieldValue } from '@documenso/lib/utils/redact-audit-field';
 import { assertRecipientFieldsComplete } from '@documenso/lib/utils/signing-items';
 import { prisma } from '@documenso/prisma';
 import {
-  DocumentDistributionMethod,
   DocumentSigningOrder,
   EnvelopeType,
   FieldType,
@@ -23,7 +22,6 @@ import { DateTime } from 'luxon';
 import { AppError, AppErrorCode } from '../../errors/app-error';
 import { jobs } from '../../jobs/client';
 import { DocumentAccessAuth, type TRecipientAccessAuth } from '../../types/document-auth';
-import { extractDerivedDocumentEmailSettings } from '../../types/document-email';
 import { ZFieldMetaSchema } from '../../types/field-meta';
 import { isTspEnvelope } from '../../types/signature-level';
 import { mapEnvelopeToWebhookDocumentPayload, ZWebhookDocumentSchema } from '../../types/webhook-payload';
@@ -1503,10 +1501,6 @@ export const completeDocumentWithToken = async ({
 
     if (nextRecipientsToNotify.length > 0) {
       const dispatchEmail = shouldDispatchViaEmail(envelope.distributionChannels);
-      const emailSigningRequestsAllowed =
-        envelope.documentMeta?.distributionMethod !== DocumentDistributionMethod.NONE &&
-        extractDerivedDocumentEmailSettings(envelope.documentMeta).recipientSigningRequest;
-      const emailWillBeDispatched = dispatchEmail && emailSigningRequestsAllowed;
       const dispatchWebhook = shouldDispatchViaWebhook(envelope.distributionChannels);
 
       if (dispatchEmail) {
@@ -1541,7 +1535,7 @@ export const completeDocumentWithToken = async ({
               locale: envelope.documentMeta?.language ?? 'en',
             });
 
-            if (!emailWillBeDispatched && delivery.delivered > 0) {
+            if (delivery.delivered > 0) {
               const sentAt = new Date();
               const updated = await prisma.recipient.updateMany({
                 where: {
@@ -1558,6 +1552,7 @@ export const completeDocumentWithToken = async ({
               if (updated.count === 1) {
                 await updateRecipientNextReminder({
                   recipientId: nextRecipient.id,
+                  recipientToken: nextRecipient.token,
                   envelopeId: envelope.id,
                   sentAt,
                   lastReminderSentAt: null,

@@ -6,7 +6,6 @@ import { prisma } from '@documenso/prisma';
 import { checkboxValidationSigns } from '@documenso/ui/primitives/document-flow/field-items-advanced-settings/constants';
 import type { DocumentData, DocumentMeta, Envelope, EnvelopeItem, Field, Recipient } from '@prisma/client';
 import {
-  DocumentDistributionMethod,
   DocumentSigningOrder,
   DocumentStatus,
   EnvelopeType,
@@ -165,7 +164,10 @@ export const sendDocument = async ({ id, userId, teamId, sendEmail, requestMetad
   });
 
   if (!envelope) {
-    throw new Error('Document not found');
+    throw new AppError(AppErrorCode.NOT_FOUND, {
+      message: 'Document not found',
+      statusCode: 404,
+    });
   }
 
   if (envelope.recipients.length === 0) {
@@ -585,10 +587,6 @@ export const sendDocument = async ({ id, userId, teamId, sendEmail, requestMetad
   });
 
   const emailChannelEnabled = shouldDispatchViaEmail(updatedEnvelope.distributionChannels);
-  const emailSigningRequestsAllowed =
-    updatedEnvelope.documentMeta?.distributionMethod !== DocumentDistributionMethod.NONE &&
-    extractDerivedDocumentEmailSettings(updatedEnvelope.documentMeta).recipientSigningRequest;
-  const emailWillBeDispatched = emailChannelEnabled && emailSigningRequestsAllowed && recipientsToNotify.length > 0;
 
   if (emailChannelEnabled) {
     await Promise.all(
@@ -607,7 +605,6 @@ export const sendDocument = async ({ id, userId, teamId, sendEmail, requestMetad
   }
 
   if (sendEmail !== false && shouldDispatchViaWebhook(updatedEnvelope.distributionChannels)) {
-    const emailSuppressed = !emailWillBeDispatched;
     const webhookRecipients = getSigningRequestRecipients({
       envelope: {
         ...envelope,
@@ -632,7 +629,7 @@ export const sendDocument = async ({ id, userId, teamId, sendEmail, requestMetad
           locale: updatedEnvelope.documentMeta?.language ?? 'en',
         });
 
-        if (emailSuppressed && delivery.delivered > 0) {
+        if (delivery.delivered > 0) {
           const sentAt = new Date();
           const updated = await prisma.recipient.updateMany({
             where: {
@@ -649,6 +646,7 @@ export const sendDocument = async ({ id, userId, teamId, sendEmail, requestMetad
           if (updated.count === 1) {
             await updateRecipientNextReminder({
               recipientId: recipient.id,
+              recipientToken: recipient.token,
               envelopeId: updatedEnvelope.id,
               sentAt,
               lastReminderSentAt: null,

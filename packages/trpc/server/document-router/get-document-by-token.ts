@@ -26,6 +26,9 @@ export const getDocumentByTokenRoute = authenticatedProcedure
     const envelope = await prisma.envelope.findFirst({
       where: {
         type: EnvelopeType.DOCUMENT,
+        status: {
+          not: DocumentStatus.DRAFT,
+        },
         deletedAt: null,
         shreddedAt: null,
         recipients: {

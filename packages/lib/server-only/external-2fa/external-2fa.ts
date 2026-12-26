@@ -176,6 +176,8 @@ export class External2FA {
         token,
         envelope: {
           type: EnvelopeType.DOCUMENT,
+          deletedAt: null,
+          shreddedAt: null,
         },
       },
       include: {
@@ -184,6 +186,7 @@ export class External2FA {
             id: true,
             status: true,
             expiresAt: true,
+            shreddedAt: true,
             authOptions: true,
             userId: true,
             teamId: true,
