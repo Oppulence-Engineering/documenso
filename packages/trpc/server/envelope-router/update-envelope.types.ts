@@ -1,6 +1,7 @@
 import { ZDocumentAccessAuthTypesSchema, ZDocumentActionAuthTypesSchema } from '@documenso/lib/types/document-auth';
 import { ZDocumentMetaUpdateSchema } from '@documenso/lib/types/document-meta';
 import { ZEnvelopeLiteSchema } from '@documenso/lib/types/envelope';
+import { ZEnvelopeManifestSha256Schema, ZEnvelopeMetadataSchema } from '@documenso/lib/types/envelope-metadata';
 import { TemplateType } from '@prisma/client';
 import { z } from 'zod';
 
@@ -34,6 +35,8 @@ export const ZUpdateEnvelopeRequestSchema = z.object({
         .optional(),
       folderId: z.string().describe('The ID of the folder containing the envelope.').nullish(),
       templateType: z.nativeEnum(TemplateType).describe('The template type.').optional(),
+      metadata: ZEnvelopeMetadataSchema.nullish(),
+      manifestSha256: ZEnvelopeManifestSha256Schema.nullish(),
     })
     .describe('The envelope properties to update.')
     .optional(),

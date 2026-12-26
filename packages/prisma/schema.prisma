@@ -520,9 +520,11 @@ model Envelope {
   sealProof     EnvelopeSealProof?
 
   // Envelope settings
-  authOptions Json? /// [DocumentAuthOptions] @zod.custom.use(ZDocumentAuthOptionsSchema)
-  formValues  Json? /// [DocumentFormValues] @zod.custom.use(ZDocumentFormValuesSchema)
-  visibility  DocumentVisibility @default(EVERYONE)
+  authOptions    Json? /// [DocumentAuthOptions] @zod.custom.use(ZDocumentAuthOptionsSchema)
+  formValues     Json? /// [DocumentFormValues] @zod.custom.use(ZDocumentFormValuesSchema)
+  metadata       Json? /// [EnvelopeMetadata]
+  manifestSha256 String?
+  visibility     DocumentVisibility @default(EVERYONE)
 
   // Template specific fields.
   templateType      TemplateType        @default(PRIVATE)
@@ -553,6 +555,7 @@ model Envelope {
   @@index([teamId, externalId])
   @@index([folderId])
   @@index([createdAt])
+  @@index([updatedAt, id])
 }
 
 model EnvelopeItem {

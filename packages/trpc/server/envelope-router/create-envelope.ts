@@ -96,6 +96,8 @@ export const createEnvelopeRouteCaller = async ({
     meta,
     attachments,
     delegatedDocumentOwner,
+    metadata,
+    manifestSha256,
   } = payload;
 
   const { remaining, maximumEnvelopeItemCount, maximumEnvelopeContentCount, maximumEnvelopeContentImageCount } =
@@ -248,6 +250,8 @@ export const createEnvelopeRouteCaller = async ({
       folderId,
       envelopeItems,
       delegatedDocumentOwner,
+      metadata,
+      manifestSha256,
     },
     attachments,
     meta,

@@ -15,6 +15,7 @@ import {
   ZDocumentMetaUploadSignatureEnabledSchema,
 } from '@documenso/lib/types/document-meta';
 import { ZEnvelopeAttachmentTypeSchema } from '@documenso/lib/types/envelope-attachment';
+import { ZEnvelopeManifestSha256Schema, ZEnvelopeMetadataSchema } from '@documenso/lib/types/envelope-metadata';
 import { ZFieldMetaPrefillFieldsSchema } from '@documenso/lib/types/field-meta';
 import { ZRecipientEmailSchema, ZRecipientSigningOrderSchema } from '@documenso/lib/types/recipient';
 import { z } from 'zod';
@@ -128,6 +129,8 @@ export const ZUseEnvelopePayloadSchema = z.object({
     .optional(),
 
   formValues: ZDocumentFormValuesSchema.optional(),
+  metadata: ZEnvelopeMetadataSchema.optional(),
+  manifestSha256: ZEnvelopeManifestSha256Schema.nullish(),
 });
 
 export const ZUseEnvelopeRequestSchema = zodFormData({

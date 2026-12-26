@@ -31,6 +31,7 @@ import type {
 import type { TDocumentFormValues } from '../../types/document-form-values';
 import type { TEnvelopeAttachmentType } from '../../types/envelope-attachment';
 import { type TEnvelopeContentMetaInput, ZEnvelopeContentMetaSchema } from '../../types/envelope-content-meta';
+import { assertValidEnvelopeMetadata, type EnvelopeMetadata } from '../../types/envelope-metadata';
 import type { TFieldAndMeta } from '../../types/field-meta';
 import type { TSignatureLevel } from '../../types/signature-level';
 import { mapEnvelopeToWebhookDocumentPayload, ZWebhookDocumentSchema } from '../../types/webhook-payload';
@@ -115,6 +116,8 @@ export type CreateEnvelopeOptions = {
     folderId?: string;
     delegatedDocumentOwner?: string;
     signatureLevel?: TSignatureLevel;
+    metadata?: EnvelopeMetadata;
+    manifestSha256?: string | null;
   };
   attachments?: Array<{
     label: string;
@@ -164,7 +167,11 @@ export const createEnvelope = async ({
     visibility: visibilityOverride,
     delegatedDocumentOwner,
     signatureLevel: requestedSignatureLevel,
+    metadata: rawMetadata,
+    manifestSha256,
   } = data;
+
+  const validatedMetadata = assertValidEnvelopeMetadata(rawMetadata);
 
   const signatureLevel = resolveSignatureLevel({
     requested: requestedSignatureLevel,
@@ -467,6 +474,8 @@ export const createEnvelope = async ({
         visibility,
         folderId,
         formValues,
+        metadata: validatedMetadata,
+        manifestSha256: manifestSha256 ?? undefined,
         source: type === EnvelopeType.DOCUMENT ? DocumentSource.DOCUMENT : DocumentSource.TEMPLATE,
         documentMetaId: documentMeta.id,
 

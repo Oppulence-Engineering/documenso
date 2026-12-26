@@ -35,6 +35,8 @@ export const useEnvelopeRoute = authenticatedProcedure
       override,
       attachments,
       formValues,
+      metadata,
+      manifestSha256,
     } = payload;
 
     ctx.logger.info({
@@ -157,6 +159,8 @@ export const useEnvelopeRoute = authenticatedProcedure
       attachments,
       includeContents,
       formValues,
+      metadata,
+      manifestSha256,
     });
 
     // Distribute document if requested

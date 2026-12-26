@@ -24,7 +24,7 @@ export type { TrpcRouteMeta } from './trpc-instance';
  * Paths under which a procedure does not require a target team. Everything else
  * on the v2 surface is team-scoped and needs `ctx.teamId`.
  */
-const TEAM_OPTIONAL_PATH_PREFIXES = ['/organisation', '/admin', '/team'];
+const TEAM_OPTIONAL_PATH_PREFIXES = ['/organisation', '/admin', '/team', '/envelope/changes'];
 
 const isTeamOptionalPath = (openapiPath: string) =>
   TEAM_OPTIONAL_PATH_PREFIXES.some((prefix) => openapiPath.startsWith(prefix));

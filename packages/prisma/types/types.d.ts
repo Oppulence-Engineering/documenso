@@ -14,6 +14,7 @@ import type { TDocumentEmailSettings } from '@documenso/lib/types/document-email
 import type { TDocumentFormValues } from '@documenso/lib/types/document-form-values';
 import type { TEnvelopeAttachmentType } from '@documenso/lib/types/envelope-attachment';
 import type { TEnvelopeContentMeta } from '@documenso/lib/types/envelope-content-meta';
+import type { EnvelopeMetadata as TEnvelopeMetadata } from '@documenso/lib/types/envelope-metadata';
 import type { TFieldMetaNotOptionalSchema } from '@documenso/lib/types/field-meta';
 import type { TClaimFlags } from '@documenso/lib/types/subscription';
 
@@ -33,6 +34,7 @@ declare global {
 
     type FieldMeta = TFieldMetaNotOptionalSchema;
     type EnvelopeContentMeta = TEnvelopeContentMeta;
+    type EnvelopeMetadata = TEnvelopeMetadata;
     type DataContentMeta = TDataContentMeta;
 
     type EnvelopeAttachmentType = TEnvelopeAttachmentType;

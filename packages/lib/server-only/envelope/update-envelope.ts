@@ -3,13 +3,14 @@ import type { ApiRequestMetadata } from '@documenso/lib/universal/extract-reques
 import type { CreateDocumentAuditLogDataResponse } from '@documenso/lib/utils/document-audit-logs';
 import { createDocumentAuditLogData } from '@documenso/lib/utils/document-audit-logs';
 import { prisma } from '@documenso/prisma';
-import type { DocumentMeta, DocumentVisibility, Prisma, TemplateType } from '@prisma/client';
-import { DocumentStatus, EnvelopeType, FolderType, WebhookTriggerEvents } from '@prisma/client';
+import type { DocumentMeta, DocumentVisibility, TemplateType } from '@prisma/client';
+import { DocumentStatus, EnvelopeType, FolderType, Prisma, WebhookTriggerEvents } from '@prisma/client';
 import { isDeepEqual } from 'remeda';
 
 import { TEAM_DOCUMENT_VISIBILITY_MAP } from '../../constants/teams';
 import { AppError, AppErrorCode } from '../../errors/app-error';
 import type { TDocumentAccessAuthTypes, TDocumentActionAuthTypes } from '../../types/document-auth';
+import { assertValidEnvelopeMetadata, type EnvelopeMetadata } from '../../types/envelope-metadata';
 import { mapEnvelopeToWebhookDocumentPayload, ZWebhookDocumentSchema } from '../../types/webhook-payload';
 import { createDocumentAuthOptions, extractDocumentAuthMethods } from '../../utils/document-auth';
 import type { EnvelopeIdOptions } from '../../utils/envelope';
@@ -36,6 +37,8 @@ export type UpdateEnvelopeOptions = {
     publicDescription?: string;
     templateType?: TemplateType;
     useLegacyFieldInsertion?: boolean;
+    metadata?: EnvelopeMetadata | null;
+    manifestSha256?: string | null;
   };
   meta?: Partial<Omit<DocumentMeta, 'id'>>;
   requestMetadata: ApiRequestMetadata;
@@ -99,6 +102,10 @@ export const updateEnvelope = async ({
     throw new AppError(AppErrorCode.INVALID_BODY, {
       message: 'You cannot update the template fields for document type envelopes',
     });
+  }
+
+  if (data.metadata !== undefined && data.metadata !== null) {
+    assertValidEnvelopeMetadata(data.metadata);
   }
 
   // If no data just return the document since this function is normally chained after a meta update.
@@ -330,6 +337,13 @@ export const updateEnvelope = async ({
         publicDescription: data.publicDescription,
         publicTitle: data.publicTitle,
         useLegacyFieldInsertion: data.useLegacyFieldInsertion,
+        metadata:
+          data.metadata === undefined
+            ? undefined
+            : data.metadata === null
+              ? Prisma.DbNull
+              : assertValidEnvelopeMetadata(data.metadata),
+        manifestSha256: data.manifestSha256,
         authOptions,
         folder: folderUpdateQuery,
         documentMeta: {

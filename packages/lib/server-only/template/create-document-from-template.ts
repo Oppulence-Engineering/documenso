@@ -27,6 +27,7 @@ import { DOCUMENT_AUDIT_LOG_TYPE } from '../../types/document-audit-logs';
 import { ZRecipientAuthOptionsSchema } from '../../types/document-auth';
 import type { TDocumentEmailSettings } from '../../types/document-email';
 import type { TDocumentFormValues } from '../../types/document-form-values';
+import { assertValidEnvelopeMetadata, type EnvelopeMetadata } from '../../types/envelope-metadata';
 import type {
   TCheckboxFieldMeta,
   TDropdownFieldMeta,
@@ -141,6 +142,8 @@ export type CreateDocumentFromTemplateOptions = {
   };
 
   formValues?: TDocumentFormValues;
+  metadata?: EnvelopeMetadata;
+  manifestSha256?: string | null;
   requestMetadata: ApiRequestMetadata;
 };
 
@@ -330,6 +333,8 @@ export const createDocumentFromTemplate = async ({
   attachments,
   includeContents = true,
   formValues,
+  metadata,
+  manifestSha256,
 }: CreateDocumentFromTemplateOptions) => {
   const templateInclude = {
     recipients: {
@@ -657,6 +662,8 @@ export const createDocumentFromTemplate = async ({
         useLegacyFieldInsertion: template.useLegacyFieldInsertion ?? false,
         documentMetaId: documentMeta.id,
         formValues: formValues ?? undefined,
+        metadata: assertValidEnvelopeMetadata(metadata),
+        manifestSha256: manifestSha256 ?? undefined,
         recipients: {
           createMany: {
             data: allFinalRecipients.map((recipient) => {
