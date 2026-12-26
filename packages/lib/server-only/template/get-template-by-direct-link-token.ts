@@ -57,6 +57,8 @@ export const getTemplateByDirectLinkToken = async ({ token }: GetTemplateByDirec
     })),
   }));
 
+  const shouldRedactRawPdfData = envelope.watermarkConfigJson !== null && envelope.watermarkConfigJson !== undefined;
+
   // Backwards compatibility mapping.
   return {
     id: mapSecondaryIdToTemplateId(envelope.secondaryId),
@@ -76,6 +78,12 @@ export const getTemplateByDirectLinkToken = async ({ token }: GetTemplateByDirec
     templateDocumentDataId: firstDocumentData.id,
     templateDocumentData: {
       ...firstDocumentData,
+      ...(shouldRedactRawPdfData
+        ? {
+            data: '',
+            initialData: '',
+          }
+        : {}),
       envelopeItemId: envelope.envelopeItems[0].id,
     },
     directLink: {

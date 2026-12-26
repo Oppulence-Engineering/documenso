@@ -513,6 +513,11 @@ export const updateEnvelope = async ({
         reassignmentPolicy: data.reassignmentPolicy,
         scheduledSendAt: nextScheduledSendAt,
         expiresAt: nextExpiresAt,
+        ...(nextExpiresAt !== undefined
+          ? {
+              expirationNotifiedAt: null,
+            }
+          : {}),
         reminderScheduleJson: nextReminderScheduleJson,
         watermarkConfigJson: nextWatermarkConfigJson,
         distributionChannels: nextDistributionChannels,
@@ -538,7 +543,11 @@ export const updateEnvelope = async ({
     }
 
     // Recompute reminders inside the envelope lock so concurrent signing or sweeps cannot be overwritten.
-    if ((meta && 'reminderSettings' in meta) || data.reminderScheduleJson !== undefined) {
+    if (
+      (meta && 'reminderSettings' in meta) ||
+      data.reminderScheduleJson !== undefined ||
+      nextExpiresAt !== undefined
+    ) {
       await recomputeNextReminderForEnvelope(result.id, tx);
     }
 

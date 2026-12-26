@@ -1,5 +1,5 @@
 import { prisma } from '@documenso/prisma';
-import { DocumentStatus, EnvelopeType, RecipientRole, SigningStatus, WebhookScope } from '@prisma/client';
+import { DocumentStatus, EnvelopeType, WebhookScope } from '@prisma/client';
 
 import { AppError, genericErrorCodeToTrpcErrorCodeMap } from '../../errors/app-error';
 import { type TWebhookV2EventData, WEBHOOK_V2_EVENT_TYPE, WEBHOOK_VERSION } from '../../types/webhook-v2';
@@ -145,15 +145,7 @@ export const processScheduledAndExpiredEnvelopes = async ({
       expiresAt: {
         lte: now,
       },
-      recipients: {
-        some: {
-          signingStatus: SigningStatus.NOT_SIGNED,
-          role: {
-            not: RecipientRole.CC,
-          },
-          expirationNotifiedAt: null,
-        },
-      },
+      expirationNotifiedAt: null,
     },
     select: {
       id: true,
@@ -188,6 +180,7 @@ export const processScheduledAndExpiredEnvelopes = async ({
           locked.deletedAt !== null ||
           locked.shreddedAt !== null ||
           locked.status !== DocumentStatus.PENDING ||
+          locked.expirationNotifiedAt !== null ||
           !isEnvelopeExpired(locked, now)
         ) {
           return {
@@ -205,17 +198,15 @@ export const processScheduledAndExpiredEnvelopes = async ({
           };
         }
 
-        const updated = await tx.recipient.updateMany({
+        const updated = await tx.envelope.updateMany({
           where: {
-            envelopeId: envelope.id,
-            signingStatus: SigningStatus.NOT_SIGNED,
-            role: {
-              not: RecipientRole.CC,
-            },
+            id: envelope.id,
+            status: DocumentStatus.PENDING,
+            deletedAt: null,
+            shreddedAt: null,
             expirationNotifiedAt: null,
           },
           data: {
-            expiresAt: effectiveExpiresAt,
             expirationNotifiedAt: now,
           },
         });

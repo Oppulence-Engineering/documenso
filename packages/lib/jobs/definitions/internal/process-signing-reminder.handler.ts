@@ -18,7 +18,10 @@ import { NEXT_PUBLIC_WEBAPP_URL } from '../../../constants/app';
 import { RECIPIENT_ROLES_DESCRIPTION } from '../../../constants/recipient-roles';
 import { buildEnvelopeEmailHeaders } from '../../../server-only/email/build-envelope-email-headers';
 import { getEmailContext } from '../../../server-only/email/get-email-context';
-import { shouldPauseReminderForOpenRevisions } from '../../../server-only/envelope/scheduling-policy';
+import {
+  parseReminderSchedule,
+  shouldPauseReminderForOpenRevisions,
+} from '../../../server-only/envelope/scheduling-policy';
 import { assertOrganisationRatesAndLimits } from '../../../server-only/rate-limit/assert-organisation-rates-and-limits';
 import { updateRecipientNextReminder } from '../../../server-only/recipient/update-recipient-next-reminder';
 import { triggerWebhook } from '../../../server-only/webhooks/trigger/trigger-webhook';
@@ -64,6 +67,9 @@ export const run = async ({ payload, io }: { payload: TProcessSigningReminderJob
     },
   });
 
+  const pauseOnOpenRevision =
+    parseReminderSchedule(precheck?.envelope.reminderScheduleJson)?.pauseOnOpenRevision === true;
+
   if (
     precheck &&
     shouldPauseReminderForOpenRevisions({
@@ -76,9 +82,8 @@ export const run = async ({ payload, io }: { payload: TProcessSigningReminderJob
   }
 
   // Atomically claim this reminder by setting lastReminderSentAt and clearing
-  // nextReminderAt so no other sweep picks it up. The expiration filter
-  // guards against races where the expiration sweep hasn't yet flagged
-  // a recipient whose deadline has already passed.
+  // nextReminderAt so no other sweep picks it up. The expiration and open-revision
+  // filters guard against races between the precheck and the atomic claim.
   const updatedCount = await prisma.recipient.updateMany({
     where: {
       id: recipientId,
@@ -104,6 +109,15 @@ export const run = async ({ payload, io }: { payload: TProcessSigningReminderJob
         status: DocumentStatus.PENDING,
         deletedAt: null,
         shreddedAt: null,
+        ...(pauseOnOpenRevision
+          ? {
+              revisionComments: {
+                none: {
+                  status: RevisionCommentStatus.OPEN,
+                },
+              },
+            }
+          : {}),
         OR: [
           {
             expiresAt: null,
@@ -203,17 +217,17 @@ export const run = async ({ payload, io }: { payload: TProcessSigningReminderJob
   }
 
   const finishWithoutEmail = async () => {
-    if (!webhookDelivered) {
-      return;
+    if (webhookDelivered) {
+      await triggerWebhook({
+        event: WebhookTriggerEvents.DOCUMENT_REMINDER_SENT,
+        data: ZWebhookDocumentSchema.parse(mapEnvelopeToWebhookDocumentPayload(envelope)),
+        teamId: envelope.teamId,
+      });
     }
 
-    await triggerWebhook({
-      event: WebhookTriggerEvents.DOCUMENT_REMINDER_SENT,
-      data: ZWebhookDocumentSchema.parse(mapEnvelopeToWebhookDocumentPayload(envelope)),
-      teamId: envelope.teamId,
-    });
-
-    if (recipient.sentAt) {
+    // Keep advancing the reminder cadence after a transient webhook failure so
+    // subsequent scheduled reminders are not permanently abandoned.
+    if (dispatchWebhook && recipient.sentAt) {
       await updateRecipientNextReminder({
         recipientId: recipient.id,
         recipientToken: recipient.token,

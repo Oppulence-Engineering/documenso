@@ -110,6 +110,7 @@ export const setEnvelopeScheduleRoute = authenticatedProcedure
           ...(expiresAt !== undefined
             ? {
                 expiresAt: nextExpiresAt,
+                expirationNotifiedAt: null,
               }
             : {}),
           ...(reminderSchedule !== undefined
@@ -126,7 +127,7 @@ export const setEnvelopeScheduleRoute = authenticatedProcedure
         },
       });
 
-      if (reminderSchedule !== undefined) {
+      if (reminderSchedule !== undefined || expiresAt !== undefined) {
         await recomputeNextReminderForEnvelope(result.id, tx);
       }
 

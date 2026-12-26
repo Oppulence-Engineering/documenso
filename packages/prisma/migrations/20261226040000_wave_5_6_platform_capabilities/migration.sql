@@ -9,6 +9,7 @@ ALTER TABLE "Envelope"
   ADD COLUMN "reassignmentPolicy" "ReassignmentPolicy" NOT NULL DEFAULT 'DISABLED',
   ADD COLUMN "scheduledSendAt" TIMESTAMP(3),
   ADD COLUMN "expiresAt" TIMESTAMP(3),
+  ADD COLUMN "expirationNotifiedAt" TIMESTAMP(3),
   ADD COLUMN "reminderScheduleJson" JSONB,
   ADD COLUMN "watermarkConfigJson" JSONB,
   ADD COLUMN "distributionChannels" TEXT[] NOT NULL DEFAULT ARRAY['email']::TEXT[];
