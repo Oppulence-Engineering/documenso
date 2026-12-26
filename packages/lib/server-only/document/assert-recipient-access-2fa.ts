@@ -15,7 +15,7 @@ import { isRecipientAuthorized } from './is-recipient-authorized';
 
 export type AssertRecipientAccess2FAOptions = {
   envelope: Pick<Envelope, 'id' | 'teamId' | 'authOptions'>;
-  recipient: Pick<Recipient, 'id' | 'name' | 'email' | 'authOptions' | 'envelopeId'>;
+  recipient: Pick<Recipient, 'id' | 'name' | 'email' | 'authOptions' | 'envelopeId' | 'token'>;
   accessAuthOptions?: TRecipientAccessAuth;
   userId?: number;
   requestMetadata?: RequestMetadata;

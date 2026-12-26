@@ -239,6 +239,7 @@ export const sesSnsWebhookRateLimit = createRateLimit({
 export const dryRunFieldValidateRateLimit = createRateLimit({
   action: 'webhook.dry-run-field-validate',
   max: 10,
+  globalMax: 50,
   window: '15m',
 });
 
@@ -246,6 +247,7 @@ export const dryRunFieldValidateRateLimit = createRateLimit({
 export const replayWebhookDlqRateLimit = createRateLimit({
   action: 'webhook.dlq-replay',
   max: 30,
+  globalMax: 150,
   window: '15m',
 });
 

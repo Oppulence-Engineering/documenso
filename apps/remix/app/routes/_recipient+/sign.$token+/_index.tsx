@@ -170,12 +170,6 @@ const handleV1Loader = async ({ params, request }: Route.LoaderArgs) => {
     } as const;
   }
 
-  await viewedDocument({
-    token,
-    requestMetadata,
-    recipientAccessAuth: derivedRecipientAccessAuth,
-  }).catch(() => null);
-
   const { documentMeta } = document;
 
   if (recipient.signingStatus === SigningStatus.REJECTED) {
@@ -190,6 +184,12 @@ const handleV1Loader = async ({ params, request }: Route.LoaderArgs) => {
   if (isEnvelopeExpired(document) || isRecipientExpired(recipient)) {
     throw redirect(`/sign/${token}/expired`);
   }
+
+  await viewedDocument({
+    token,
+    requestMetadata,
+    recipientAccessAuth: derivedRecipientAccessAuth,
+  }).catch(() => null);
 
   const [recipientSignatures, settings] = await Promise.all([
     getRecipientSignatures({ recipientId: recipient.id }),

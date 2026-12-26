@@ -28,13 +28,6 @@ export const dryRunFieldValidateRoute = authenticatedProcedure
   .mutation(async ({ input, ctx }) => {
     const { webhookId, externalId, recipientEmail, failMode, fields } = input;
 
-    assertRateLimit(
-      await dryRunFieldValidateRateLimit.check({
-        ip: ctx.metadata.requestMetadata.ipAddress ?? 'unknown',
-        identifier: String(ctx.teamId),
-      }),
-    );
-
     const team = await prisma.team.findFirst({
       where: buildTeamWhereQuery({
         teamId: ctx.teamId,
@@ -53,6 +46,13 @@ export const dryRunFieldValidateRoute = authenticatedProcedure
         statusCode: 403,
       });
     }
+
+    assertRateLimit(
+      await dryRunFieldValidateRateLimit.check({
+        ip: ctx.metadata.requestMetadata.ipAddress ?? 'unknown',
+        identifier: String(team.id),
+      }),
+    );
 
     const canManageOrg = Boolean(
       await prisma.organisation.findFirst({

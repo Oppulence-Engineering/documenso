@@ -104,13 +104,14 @@ export const processScheduledAndExpiredEnvelopes = async ({
 
       scheduledDispatched += 1;
     } catch (error) {
+      // Resolve mapped HTTP status via toRestAPIError because many AppError codes omit explicit statusCode.
+      const resolvedStatus = error instanceof AppError ? AppError.toRestAPIError(error).status : null;
       const isPermanentClientError =
-        error instanceof AppError &&
-        typeof error.statusCode === 'number' &&
-        error.statusCode >= 400 &&
-        error.statusCode < 500 &&
-        error.statusCode !== 409 &&
-        error.statusCode !== 429;
+        resolvedStatus !== null &&
+        resolvedStatus >= 400 &&
+        resolvedStatus < 500 &&
+        resolvedStatus !== 409 &&
+        resolvedStatus !== 429;
 
       // Only restore scheduledSendAt for transient errors so permanently invalid drafts cannot starve future sweeps.
       if (!isPermanentClientError) {

@@ -5,6 +5,7 @@ import { assertRecipientTokenAccessPolicy } from '@documenso/lib/server-only/doc
 import { isEnvelopeExpired } from '@documenso/lib/server-only/envelope/scheduling-policy';
 import { assertRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limit-middleware';
 import { request2FAEmailRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limits';
+import { assertSenderNotDisabled } from '@documenso/lib/server-only/user/assert-user-not-disabled';
 import { DocumentAuth } from '@documenso/lib/types/document-auth';
 import { extractDocumentAuthMethods } from '@documenso/lib/utils/document-auth';
 import { isRecipientExpired } from '@documenso/lib/utils/recipients';
@@ -45,6 +46,11 @@ export const accessAuthRequest2FAEmailRoute = procedure
       const envelope = await prisma.envelope.findFirst({
         where: {
           type: EnvelopeType.DOCUMENT,
+          deletedAt: null,
+          shreddedAt: null,
+          status: {
+            not: DocumentStatus.DRAFT,
+          },
           recipients: {
             some: {
               token,
@@ -66,6 +72,8 @@ export const accessAuthRequest2FAEmailRoute = procedure
           message: 'Document not found',
         });
       }
+
+      await assertSenderNotDisabled({ userId: envelope.userId });
 
       const [recipient] = envelope.recipients;
 

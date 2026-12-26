@@ -14,6 +14,7 @@ import { shouldDispatchViaWebhook } from '../webhooks/v2/dispatch-multi-channel-
  */
 export const updateRecipientNextReminder = async (options: {
   recipientId: number;
+  recipientToken?: string;
   envelopeId: string;
   sentAt: Date;
   lastReminderSentAt: Date | null;
@@ -22,7 +23,16 @@ export const updateRecipientNextReminder = async (options: {
   reminderSettings?: ReturnType<typeof ZEnvelopeReminderSettings.parse> | null;
   tx?: Prisma.TransactionClient;
 }) => {
-  const { recipientId, envelopeId, sentAt, lastReminderSentAt, reminderCount = 0, resetReminderCount, tx } = options;
+  const {
+    recipientId,
+    recipientToken,
+    envelopeId,
+    sentAt,
+    lastReminderSentAt,
+    reminderCount = 0,
+    resetReminderCount,
+    tx,
+  } = options;
   const db = tx ?? prisma;
   const effectiveReminderCount = resetReminderCount ? 0 : reminderCount;
 
@@ -78,6 +88,17 @@ export const updateRecipientNextReminder = async (options: {
     where: {
       id: recipientId,
       signingStatus: SigningStatus.NOT_SIGNED,
+      ...(recipientToken
+        ? {
+            token: recipientToken,
+          }
+        : {}),
+      ...(!resetReminderCount
+        ? {
+            sendStatus: SendStatus.SENT,
+            reminderCount: effectiveReminderCount,
+          }
+        : {}),
     },
     data: {
       nextReminderAt,

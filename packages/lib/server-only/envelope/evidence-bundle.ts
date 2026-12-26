@@ -172,29 +172,39 @@ export const buildDeterministicZip = (entries: readonly ZipEntryInput[]): Buffer
  * Replaces any random PDF trailer `/ID [<hex> <hex>]` entry in-place with an
  * equal-length deterministic hex ID derived from `seed`, preserving exact xref
  * byte offsets while guaranteeing byte-identical certificates across calls.
+ *
+ * Strictly anchored inside the final `trailer` dictionary (before `startxref`)
+ * so PDF body objects and compressed streams are never modified when a PDF
+ * omits `/ID`.
  */
 export const normalizeDeterministicPdfTrailerId = (pdfBytes: Buffer, seed: string): Buffer => {
   const out = Buffer.from(pdfBytes);
   const scanStart = Math.max(0, out.length - 4096);
   const tail = out.subarray(scanStart).toString('latin1');
-  const idIndex = tail.lastIndexOf('/ID');
+  const trailerIdx = tail.lastIndexOf('trailer');
 
-  if (idIndex === -1) {
+  if (trailerIdx === -1) {
     return out;
   }
 
-  const bracketOpen = tail.indexOf('[', idIndex + 3);
-  const bracketClose = bracketOpen === -1 ? -1 : tail.indexOf(']', bracketOpen + 1);
+  const startXrefIdx = tail.indexOf('startxref', trailerIdx + 7);
+  const trailerSliceEnd = startXrefIdx === -1 ? tail.length : startXrefIdx;
+  const trailerSlice = tail.slice(trailerIdx, trailerSliceEnd);
 
-  if (bracketOpen === -1 || bracketClose === -1) {
+  const idMatch = /\/ID\s*\[([^\]]{0,256})\]/.exec(trailerSlice);
+
+  if (!idMatch) {
     return out;
   }
 
+  const inner = idMatch[1];
+  const innerOffsetInTail = trailerIdx + idMatch.index + idMatch[0].indexOf('[') + 1;
   const deterministicHex = createHash('sha256').update(seed, 'utf8').digest('hex').toUpperCase();
-  const inner = tail.slice(bracketOpen + 1, bracketClose);
+
+  const tokenMatches: Array<{ start: number; length: number }> = [];
   let pos = 0;
 
-  while (pos < inner.length) {
+  while (pos < inner.length && tokenMatches.length < 2) {
     const lt = inner.indexOf('<', pos);
 
     if (lt === -1) {
@@ -207,14 +217,28 @@ export const normalizeDeterministicPdfTrailerId = (pdfBytes: Buffer, seed: strin
       break;
     }
 
-    const hexLen = gt - lt - 1;
+    const hexCandidate = inner.slice(lt + 1, gt);
 
-    if (hexLen > 0 && hexLen <= 64) {
-      const replacement = deterministicHex.repeat(Math.ceil(hexLen / deterministicHex.length)).slice(0, hexLen);
-      out.write(replacement, scanStart + bracketOpen + 1 + lt + 1, hexLen, 'latin1');
+    if (!/^[0-9a-fA-F]{2,64}$/.test(hexCandidate)) {
+      return out;
     }
 
+    tokenMatches.push({
+      start: innerOffsetInTail + lt + 1,
+      length: hexCandidate.length,
+    });
     pos = gt + 1;
+  }
+
+  if (tokenMatches.length === 0) {
+    return out;
+  }
+
+  for (const token of tokenMatches) {
+    const replacement = deterministicHex
+      .repeat(Math.ceil(token.length / deterministicHex.length))
+      .slice(0, token.length);
+    out.write(replacement, scanStart + token.start, token.length, 'latin1');
   }
 
   return out;

@@ -342,6 +342,7 @@ export const filesRoute = new Hono<HonoEnv>()
         },
         select: {
           id: true,
+          token: true,
           name: true,
           email: true,
           envelopeId: true,
@@ -351,10 +352,13 @@ export const filesRoute = new Hono<HonoEnv>()
           envelope: {
             select: {
               id: true,
+              userId: true,
               type: true,
               teamId: true,
               status: true,
               expiresAt: true,
+              deletedAt: true,
+              shreddedAt: true,
               authOptions: true,
               accessPolicyJson: true,
               team: {
@@ -375,8 +379,24 @@ export const filesRoute = new Hono<HonoEnv>()
         },
       });
 
-      if (!recipient) {
+      if (
+        !recipient ||
+        recipient.envelope.deletedAt !== null ||
+        recipient.envelope.shreddedAt !== null ||
+        (recipient.envelope.type === EnvelopeType.DOCUMENT && recipient.envelope.status === DocumentStatus.DRAFT)
+      ) {
         return c.json({ error: 'Not found' }, 404);
+      }
+
+      try {
+        await assertSenderNotDisabled({ userId: recipient.envelope.userId });
+      } catch (error) {
+        if (error instanceof AppError) {
+          const { status, body } = AppError.toRestAPIError(error);
+          return c.json({ error: body.message, code: error.code }, error.statusCode === 413 ? 413 : status);
+        }
+
+        return c.json({ error: 'Forbidden' }, 403);
       }
 
       try {
@@ -627,6 +647,8 @@ export const filesRoute = new Hono<HonoEnv>()
           email: true,
           name: true,
           envelopeId: true,
+          signingStatus: true,
+          expiresAt: true,
           accessPinHash: true,
           envelope: {
             select: {
@@ -665,6 +687,27 @@ export const filesRoute = new Hono<HonoEnv>()
         recipient.envelope.shreddedAt !== null
       ) {
         return c.json({ error: 'Invalid signing token' }, 404);
+      }
+
+      try {
+        await assertSenderNotDisabled({ userId: recipient.envelope.userId });
+      } catch (error) {
+        if (error instanceof AppError) {
+          const { status, body } = AppError.toRestAPIError(error);
+          return c.json({ error: body.message, code: error.code }, error.statusCode === 413 ? 413 : status);
+        }
+
+        return c.json({ error: 'Forbidden' }, 403);
+      }
+
+      const isActioned =
+        recipient.envelope.status === DocumentStatus.COMPLETED ||
+        recipient.signingStatus === SigningStatus.SIGNED ||
+        recipient.signingStatus === SigningStatus.REJECTED;
+
+      if (!isActioned && (isEnvelopeExpired(recipient.envelope) || isRecipientExpired(recipient))) {
+        c.header('Cache-Control', 'private, no-store');
+        return c.json({ error: 'Envelope has expired' }, 410);
       }
 
       const requestMetadata = c.get('context').requestMetadata;

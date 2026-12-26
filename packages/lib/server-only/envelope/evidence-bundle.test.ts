@@ -195,5 +195,13 @@ describe('evidence-bundle deterministic PKZIP exporter', () => {
     expect(normB.byteLength).toBe(pdfB.byteLength);
     expect(normA.equals(normB)).toBe(true);
     expect(normA.equals(pdfA)).toBe(false);
+
+    // Must never touch body objects/streams when the final trailer omits /ID.
+    const pdfWithoutTrailerId = Buffer.from(
+      '%PDF-1.7\n1 0 obj << /IDTree 2 0 R >> stream\nBT [<001F> -10 <002A>] TJ ET\nendstream endobj\ntrailer << /Size 2 /Root 1 0 R >>\nstartxref\n100\n%%EOF\n',
+      'latin1',
+    );
+    const untouched = normalizeDeterministicPdfTrailerId(pdfWithoutTrailerId, 'env_123:2026-01-01');
+    expect(untouched.equals(pdfWithoutTrailerId)).toBe(true);
   });
 });

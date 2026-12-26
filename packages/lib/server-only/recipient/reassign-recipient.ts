@@ -494,7 +494,17 @@ export const reassignRecipient = async ({
         requestMetadata: apiRequestMetadata,
         skipWebhookDispatch: true,
       });
-      emailDispatched = true;
+
+      const recipientAfterEmail = await prisma.recipient.findFirst({
+        where: {
+          id: txResult.recipientId,
+          token: txResult.recipientToken,
+        },
+        select: {
+          sendStatus: true,
+        },
+      });
+      emailDispatched = recipientAfterEmail?.sendStatus === SendStatus.SENT;
     } catch {
       emailDispatched = false;
     }
@@ -526,11 +536,12 @@ export const reassignRecipient = async ({
       locale: txResult.locale,
     }).catch(() => ({ delivered: 0, attempted: 0 }));
 
-    if (!emailDispatched && deliveryResult.delivered > 0) {
+    if (deliveryResult.delivered > 0) {
       const sentAt = new Date();
-      await prisma.recipient.updateMany({
+      const updated = await prisma.recipient.updateMany({
         where: {
           id: txResult.recipientId,
+          token: txResult.recipientToken,
           sendStatus: SendStatus.NOT_SENT,
         },
         data: {
@@ -538,13 +549,17 @@ export const reassignRecipient = async ({
           sentAt,
         },
       });
-      await updateRecipientNextReminder({
-        recipientId: txResult.recipientId,
-        envelopeId: txResult.envelopeId,
-        sentAt,
-        lastReminderSentAt: null,
-        resetReminderCount: true,
-      });
+
+      if (updated.count === 1) {
+        await updateRecipientNextReminder({
+          recipientId: txResult.recipientId,
+          recipientToken: txResult.recipientToken,
+          envelopeId: txResult.envelopeId,
+          sentAt,
+          lastReminderSentAt: null,
+          resetReminderCount: true,
+        });
+      }
     }
   }
 

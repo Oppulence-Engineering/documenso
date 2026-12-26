@@ -154,15 +154,85 @@ describe('signed post-completion handoff tokens', () => {
     expect(summary.currency).toBe('EUR');
   });
 
-  it('nulls netTotalMinor on cross-currency tables and binds currency strictly to the total field', () => {
-    const usdTable = {
+  it('sums same-currency tables, nulls on cross-currency or overflow, and binds currency strictly to the total field', () => {
+    const usdTableA = {
       currency: 'USD',
-      rows: [{ id: 'r1', label: 'A', unitPriceMinor: 1000, defaultQuantity: 1, minQuantity: 1, maxQuantity: 5 }],
+      rows: [
+        {
+          itemKey: 'r1',
+          label: 'Plan A',
+          unitAmountMinor: 1000,
+          currency: 'USD',
+          defaultQty: 1,
+          minQty: 1,
+          maxQty: 5,
+        },
+      ],
+    };
+    const usdTableB = {
+      currency: 'USD',
+      rows: [
+        {
+          itemKey: 'r2',
+          label: 'Add-on B',
+          unitAmountMinor: 2000,
+          currency: 'USD',
+          defaultQty: 1,
+          minQty: 1,
+          maxQty: 5,
+        },
+      ],
     };
     const eurTable = {
       currency: 'EUR',
-      rows: [{ id: 'r2', label: 'B', unitPriceMinor: 2000, defaultQuantity: 1, minQuantity: 1, maxQuantity: 5 }],
+      rows: [
+        {
+          itemKey: 'r3',
+          label: 'EU Module',
+          unitAmountMinor: 2000,
+          currency: 'EUR',
+          defaultQty: 1,
+          minQty: 1,
+          maxQty: 5,
+        },
+      ],
     };
+    const hugeUsdTable = {
+      currency: 'USD',
+      rows: [
+        {
+          itemKey: 'big',
+          label: 'Max Safe Row',
+          unitAmountMinor: Number.MAX_SAFE_INTEGER - 10,
+          currency: 'USD',
+          defaultQty: 1,
+          minQty: 1,
+          maxQty: 1,
+        },
+      ],
+    };
+
+    const sameCurrency = extractCompletionFinancialSummary([
+      {
+        id: 1,
+        externalId: 'table_a',
+        type: 'TEXT',
+        inserted: true,
+        customText: JSON.stringify({ selections: [{ itemKey: 'r1', selected: true, quantity: 1 }] }),
+        fieldMeta: { lineItemTable: usdTableA },
+      },
+      {
+        id: 2,
+        externalId: 'table_b',
+        type: 'TEXT',
+        inserted: true,
+        customText: JSON.stringify({ selections: [{ itemKey: 'r2', selected: true, quantity: 1 }] }),
+        fieldMeta: { lineItemTable: usdTableB },
+      },
+    ]);
+
+    expect(sameCurrency.netTotalMinor).toBe(3000);
+    expect(sameCurrency.currency).toBe('USD');
 
     const crossCurrency = extractCompletionFinancialSummary([
       {
@@ -170,21 +240,43 @@ describe('signed post-completion handoff tokens', () => {
         externalId: 'table_a',
         type: 'TEXT',
         inserted: true,
-        customText: JSON.stringify({ selections: [{ id: 'r1', selected: true, quantity: 1 }] }),
-        fieldMeta: { lineItemTable: usdTable },
+        customText: JSON.stringify({ selections: [{ itemKey: 'r1', selected: true, quantity: 1 }] }),
+        fieldMeta: { lineItemTable: usdTableA },
       },
       {
         id: 2,
         externalId: 'table_b',
         type: 'TEXT',
         inserted: true,
-        customText: JSON.stringify({ selections: [{ id: 'r2', selected: true, quantity: 1 }] }),
+        customText: JSON.stringify({ selections: [{ itemKey: 'r3', selected: true, quantity: 1 }] }),
         fieldMeta: { lineItemTable: eurTable },
       },
     ]);
 
     expect(crossCurrency.netTotalMinor).toBeNull();
     expect(crossCurrency.currency).toBeNull();
+
+    const overflow = extractCompletionFinancialSummary([
+      {
+        id: 1,
+        externalId: 'table_big_1',
+        type: 'TEXT',
+        inserted: true,
+        customText: JSON.stringify({ selections: [{ itemKey: 'big', selected: true, quantity: 1 }] }),
+        fieldMeta: { lineItemTable: hugeUsdTable },
+      },
+      {
+        id: 2,
+        externalId: 'table_big_2',
+        type: 'TEXT',
+        inserted: true,
+        customText: JSON.stringify({ selections: [{ itemKey: 'r1', selected: true, quantity: 1 }] }),
+        fieldMeta: { lineItemTable: usdTableA },
+      },
+    ]);
+
+    expect(overflow.netTotalMinor).toBeNull();
+    expect(overflow.currency).toBeNull();
 
     const scopedCurrency = extractCompletionFinancialSummary([
       {

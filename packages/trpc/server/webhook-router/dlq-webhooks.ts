@@ -372,13 +372,6 @@ export const replayOrganisationWebhookDlqRoute = authenticatedProcedure
   .mutation(async ({ input, ctx }) => {
     const { organisationId, webhookCallId } = input;
 
-    assertRateLimit(
-      await replayWebhookDlqRateLimit.check({
-        ip: ctx.metadata.requestMetadata.ipAddress ?? 'unknown',
-        identifier: `org:${organisationId}`,
-      }),
-    );
-
     const organisation = await prisma.organisation.findFirst({
       where: buildOrganisationWhereQuery({
         organisationId,
@@ -395,6 +388,13 @@ export const replayOrganisationWebhookDlqRoute = authenticatedProcedure
         message: 'Organisation not found',
       });
     }
+
+    assertRateLimit(
+      await replayWebhookDlqRateLimit.check({
+        ip: ctx.metadata.requestMetadata.ipAddress ?? 'unknown',
+        identifier: `org:${organisation.id}`,
+      }),
+    );
 
     return await replayWebhookDlqCall({
       id: webhookCallId,
@@ -499,13 +499,6 @@ export const replayTeamWebhookDlqRoute = authenticatedProcedure
   .mutation(async ({ input, ctx }) => {
     const { webhookCallId } = input;
 
-    assertRateLimit(
-      await replayWebhookDlqRateLimit.check({
-        ip: ctx.metadata.requestMetadata.ipAddress ?? 'unknown',
-        identifier: `team:${ctx.teamId}`,
-      }),
-    );
-
     const team = await prisma.team.findFirst({
       where: buildTeamWhereQuery({
         teamId: ctx.teamId,
@@ -523,6 +516,13 @@ export const replayTeamWebhookDlqRoute = authenticatedProcedure
         statusCode: 403,
       });
     }
+
+    assertRateLimit(
+      await replayWebhookDlqRateLimit.check({
+        ip: ctx.metadata.requestMetadata.ipAddress ?? 'unknown',
+        identifier: `team:${team.id}`,
+      }),
+    );
 
     return await replayWebhookDlqCall({
       id: webhookCallId,

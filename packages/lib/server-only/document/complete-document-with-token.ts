@@ -1546,6 +1546,7 @@ export const completeDocumentWithToken = async ({
               const updated = await prisma.recipient.updateMany({
                 where: {
                   id: nextRecipient.id,
+                  token: nextRecipient.token,
                   sendStatus: SendStatus.NOT_SENT,
                 },
                 data: {

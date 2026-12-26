@@ -205,6 +205,7 @@ export const run = async ({ payload, io }: { payload: TProcessSigningReminderJob
     if (recipient.sentAt) {
       await updateRecipientNextReminder({
         recipientId: recipient.id,
+        recipientToken: recipient.token,
         envelopeId: envelope.id,
         sentAt: recipient.sentAt,
         lastReminderSentAt: now,
@@ -377,6 +378,12 @@ export const run = async ({ payload, io }: { payload: TProcessSigningReminderJob
       data: ZWebhookDocumentSchema.parse(mapEnvelopeToWebhookDocumentPayload(envelope)),
       teamId: envelope.teamId,
     });
+  } else if (webhookDelivered) {
+    await triggerWebhook({
+      event: WebhookTriggerEvents.DOCUMENT_REMINDER_SENT,
+      data: ZWebhookDocumentSchema.parse(mapEnvelopeToWebhookDocumentPayload(envelope)),
+      teamId: envelope.teamId,
+    });
   }
 
   // reminderCount was incremented in the atomic claim above, so the value read
@@ -384,6 +391,7 @@ export const run = async ({ payload, io }: { payload: TProcessSigningReminderJob
   if (recipient.sentAt) {
     await updateRecipientNextReminder({
       recipientId: recipient.id,
+      recipientToken: recipient.token,
       envelopeId: envelope.id,
       sentAt: recipient.sentAt,
       lastReminderSentAt: now,

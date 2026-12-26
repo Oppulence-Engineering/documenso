@@ -50,6 +50,7 @@ import { evaluateRecipientRoutingCondition } from '../../utils/routing-condition
 import { loadContentImages } from '../data-content/load-content-images';
 import { getEnvelopeWhereInput } from '../envelope/get-envelope-by-id';
 import { lockEnvelope } from '../envelope/lock-envelope';
+import { assertEnvelopeNotExpired } from '../envelope/scheduling-policy';
 import {
   commitRenderedEnvelopeItems,
   RENDER_CONTENTS_CONCURRENCY,
@@ -168,7 +169,10 @@ export const sendDocument = async ({ id, userId, teamId, sendEmail, requestMetad
   }
 
   if (envelope.recipients.length === 0) {
-    throw new Error('Document has no recipients');
+    throw new AppError(AppErrorCode.INVALID_REQUEST, {
+      message: 'Document has no recipients',
+      statusCode: 400,
+    });
   }
 
   // A recipientCount of 0 means unlimited recipients are allowed.
@@ -182,8 +186,13 @@ export const sendDocument = async ({ id, userId, teamId, sendEmail, requestMetad
   }
 
   if (isDocumentCompleted(envelope.status)) {
-    throw new Error('Can not send completed document');
+    throw new AppError(AppErrorCode.INVALID_REQUEST, {
+      message: 'Can not send completed document',
+      statusCode: 400,
+    });
   }
+
+  assertEnvelopeNotExpired(envelope);
 
   const legacyDocumentId = mapSecondaryIdToDocumentId(envelope.secondaryId);
 
@@ -196,7 +205,10 @@ export const sendDocument = async ({ id, userId, teamId, sendEmail, requestMetad
   }
 
   if (envelope.envelopeItems.length === 0) {
-    throw new Error('Missing envelope items');
+    throw new AppError(AppErrorCode.INVALID_REQUEST, {
+      message: 'Missing envelope items',
+      statusCode: 400,
+    });
   }
 
   if (envelope.formValues && envelope.status === DocumentStatus.DRAFT) {
@@ -293,6 +305,7 @@ export const sendDocument = async ({ id, userId, teamId, sendEmail, requestMetad
         const lockedEnvelope = await lockEnvelope(tx, envelope.id);
 
         assertStatusUnchangedSinceRead(envelope, lockedEnvelope.status);
+        assertEnvelopeNotExpired(lockedEnvelope);
 
         const lockedRecipients = await tx.recipient.findMany({
           where: {
@@ -346,9 +359,10 @@ export const sendDocument = async ({ id, userId, teamId, sendEmail, requestMetad
     }
 
     // For a draft, `commitRenderedEnvelopeItems` above has already taken this lock first.
-    const { status: lockedStatus } = await lockEnvelope(tx, envelope.id);
+    const lockedEnvelopeRow = await lockEnvelope(tx, envelope.id);
 
-    assertStatusUnchangedSinceRead(envelope, lockedStatus);
+    assertStatusUnchangedSinceRead(envelope, lockedEnvelopeRow.status);
+    assertEnvelopeNotExpired(lockedEnvelopeRow);
 
     if (envelope.status === DocumentStatus.DRAFT) {
       await tx.documentAuditLog.create({
@@ -592,7 +606,7 @@ export const sendDocument = async ({ id, userId, teamId, sendEmail, requestMetad
     );
   }
 
-  if (sendEmail && shouldDispatchViaWebhook(updatedEnvelope.distributionChannels)) {
+  if (sendEmail !== false && shouldDispatchViaWebhook(updatedEnvelope.distributionChannels)) {
     const emailSuppressed = !emailWillBeDispatched;
     const webhookRecipients = getSigningRequestRecipients({
       envelope: {
@@ -623,6 +637,7 @@ export const sendDocument = async ({ id, userId, teamId, sendEmail, requestMetad
           const updated = await prisma.recipient.updateMany({
             where: {
               id: recipient.id,
+              token: recipient.token,
               sendStatus: SendStatus.NOT_SENT,
             },
             data: {

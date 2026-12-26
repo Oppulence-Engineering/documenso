@@ -5,6 +5,7 @@ import { upsertEmbedSignature } from '@documenso/lib/server-only/embedding/upser
 import { isEnvelopeExpired } from '@documenso/lib/server-only/envelope/scheduling-policy';
 import { assertRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limit-middleware';
 import { persistEmbedSignatureRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limits';
+import { assertSenderNotDisabled } from '@documenso/lib/server-only/user/assert-user-not-disabled';
 import { isRecipientExpired } from '@documenso/lib/utils/recipients';
 import { prisma } from '@documenso/prisma';
 import { DocumentStatus, EnvelopeType, SigningStatus } from '@prisma/client';
@@ -48,6 +49,7 @@ export const persistEmbedSignatureRoute = maybeAuthenticatedProcedure
         expiresAt: true,
         envelope: {
           select: {
+            userId: true,
             teamId: true,
             expiresAt: true,
           },
@@ -60,6 +62,8 @@ export const persistEmbedSignatureRoute = maybeAuthenticatedProcedure
         message: 'Recipient not found',
       });
     }
+
+    await assertSenderNotDisabled({ userId: recipient.envelope.userId });
 
     const { organisationId, isEnabled } = await getEmbedSignatureSettingsByTeamId({
       teamId: recipient.envelope.teamId,
