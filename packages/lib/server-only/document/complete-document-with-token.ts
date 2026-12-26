@@ -21,8 +21,10 @@ import { DateTime } from 'luxon';
 import { AppError, AppErrorCode } from '../../errors/app-error';
 import { jobs } from '../../jobs/client';
 import { DocumentAccessAuth, type TRecipientAccessAuth } from '../../types/document-auth';
+import { ZFieldMetaSchema } from '../../types/field-meta';
 import { isTspEnvelope } from '../../types/signature-level';
 import { mapEnvelopeToWebhookDocumentPayload, ZWebhookDocumentSchema } from '../../types/webhook-payload';
+import { validateTypedFieldValue } from '../../universal/typed-fields';
 import { extractDocumentAuthMethods } from '../../utils/document-auth';
 import type { EnvelopeIdOptions } from '../../utils/envelope';
 import { mapSecondaryIdToDocumentId, unsafeBuildEnvelopeIdQuery } from '../../utils/envelope';
@@ -583,6 +585,31 @@ export const completeDocumentWithToken = async ({
         recipientId: lockedRecipient.id,
         fields,
       });
+
+      // Server-authoritative re-validation of typed fields before marking recipient signed.
+      for (const field of fields) {
+        if (!field.inserted || !field.customText.trim() || !field.fieldMeta) {
+          continue;
+        }
+
+        const parsedMeta = ZFieldMetaSchema.safeParse(field.fieldMeta);
+
+        if (
+          parsedMeta.success &&
+          parsedMeta.data &&
+          (parsedMeta.data.type === 'text' || parsedMeta.data.type === 'number') &&
+          parsedMeta.data.typedFormat
+        ) {
+          const typedResult = validateTypedFieldValue(field.customText, parsedMeta.data.typedFormat);
+
+          if (!typedResult.valid) {
+            throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+              message: `Invalid value for typed field ${field.externalId ?? field.id}: ${typedResult.errors.join('. ')}`,
+              statusCode: 422,
+            });
+          }
+        }
+      }
 
       await tx.recipient.update({
         where: {

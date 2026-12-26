@@ -91,10 +91,12 @@ export const assertFieldMetaValid = ({
 
   if (errors.length > 0) {
     const fieldDescription = fieldId === undefined ? `${type} field` : `${type} field ${fieldId}`;
+    const hasTypedFormat = (fieldMeta.type === 'text' || fieldMeta.type === 'number') && Boolean(fieldMeta.typedFormat);
 
-    throw new AppError(AppErrorCode.INVALID_REQUEST, {
+    throw new AppError(hasTypedFormat ? AppErrorCode.UNPROCESSABLE_ENTITY : AppErrorCode.INVALID_REQUEST, {
       message: `Invalid field meta for ${fieldDescription}: ${errors.join('. ')}`,
       userMessage: errors.join('. '),
+      statusCode: hasTypedFormat ? 422 : 400,
     });
   }
 };

@@ -1,4 +1,5 @@
 import type { TTextFieldMeta as TextFieldMeta } from '../types/field-meta';
+import { validateTypedFieldFormatDefinition, validateTypedFieldValue } from '../universal/typed-fields';
 
 export const validateTextField = (
   value: string,
@@ -7,7 +8,7 @@ export const validateTextField = (
 ): string[] => {
   const errors = [];
 
-  const { characterLimit, readOnly, required, fontSize } = fieldMeta;
+  const { characterLimit, readOnly, required, fontSize, typedFormat } = fieldMeta;
 
   if (required && !value && isSigningPage) {
     errors.push('Value is required');
@@ -27,6 +28,19 @@ export const validateTextField = (
 
   if (fontSize && (fontSize < 8 || fontSize > 96)) {
     errors.push('Font size must be between 8 and 96.');
+  }
+
+  if (typedFormat) {
+    const defErrors = validateTypedFieldFormatDefinition(typedFormat);
+    errors.push(...defErrors);
+
+    if (defErrors.length === 0 && value.trim().length > 0) {
+      const typedResult = validateTypedFieldValue(value, typedFormat);
+
+      if (!typedResult.valid) {
+        errors.push(...typedResult.errors);
+      }
+    }
   }
 
   return errors;

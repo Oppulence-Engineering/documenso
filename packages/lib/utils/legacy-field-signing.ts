@@ -44,11 +44,13 @@ export const assertLegacyFieldValueAllowed = ({
   // A read only value must equal the sender's value (checked below), which is signed as stored
   // even if it no longer passes the number rules.
   if (type === FieldType.NUMBER && fieldMeta && !fieldMeta.readOnly) {
-    assertNoErrors(validateNumberField(value, ZNumberFieldMeta.parse(fieldMeta), true));
+    const parsedMeta = ZNumberFieldMeta.parse(fieldMeta);
+    assertNoErrors(validateNumberField(value, parsedMeta, true), Boolean(parsedMeta.typedFormat));
   }
 
   if (type === FieldType.TEXT && fieldMeta) {
-    assertNoErrors(validateTextField(value, ZTextFieldMeta.parse(fieldMeta), true));
+    const parsedMeta = ZTextFieldMeta.parse(fieldMeta);
+    assertNoErrors(validateTextField(value, parsedMeta, true), Boolean(parsedMeta.typedFormat));
   }
 
   if (type === FieldType.CHECKBOX && fieldMeta) {
@@ -170,10 +172,11 @@ export const getLegacyReadOnlyFieldValue = (field: Pick<Field, 'type' | 'fieldMe
   return value || null;
 };
 
-const assertNoErrors = (errors: string[]) => {
+const assertNoErrors = (errors: string[], isUnprocessable = false) => {
   if (errors.length > 0) {
-    throw new AppError(AppErrorCode.INVALID_BODY, {
+    throw new AppError(isUnprocessable ? AppErrorCode.UNPROCESSABLE_ENTITY : AppErrorCode.INVALID_BODY, {
       message: errors.join(', '),
+      statusCode: isUnprocessable ? 422 : 400,
     });
   }
 };

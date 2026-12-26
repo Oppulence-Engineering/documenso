@@ -1,4 +1,5 @@
 import type { TTextFieldMeta } from '@documenso/lib/types/field-meta';
+import { type TypedFieldFormat, validateTypedFieldValue } from '@documenso/lib/universal/typed-fields';
 import { cn } from '@documenso/ui/lib/utils';
 import { Button } from '@documenso/ui/primitives/button';
 import {
@@ -21,9 +22,11 @@ import { z } from 'zod';
 const createSignFieldTextFormSchema = ({
   isInserted,
   characterLimit,
+  typedFormat,
 }: {
   isInserted: boolean;
   characterLimit?: number;
+  typedFormat?: TypedFieldFormat;
 }) =>
   z.object({
     text: z.string().superRefine((text, ctx) => {
@@ -45,6 +48,17 @@ const createSignFieldTextFormSchema = ({
             other: '# characters over the limit',
           }),
         });
+      }
+
+      if (typedFormat && text.trim().length > 0) {
+        const typedResult = validateTypedFieldValue(text, typedFormat);
+
+        if (!typedResult.valid) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: typedResult.errors[0] ?? msg`Invalid format`.id,
+          });
+        }
       }
     }),
   });
@@ -74,7 +88,13 @@ export const SignFieldTextDialog = createCallable<SignFieldTextDialogProps, Sign
     const characterLimit = fieldMeta?.characterLimit || undefined;
 
     const form = useForm<TSignFieldTextFormSchema>({
-      resolver: zodResolver(createSignFieldTextFormSchema({ isInserted, characterLimit })),
+      resolver: zodResolver(
+        createSignFieldTextFormSchema({
+          isInserted,
+          characterLimit,
+          typedFormat: fieldMeta?.typedFormat,
+        }),
+      ),
       defaultValues: {
         text: insertedText ?? '',
       },

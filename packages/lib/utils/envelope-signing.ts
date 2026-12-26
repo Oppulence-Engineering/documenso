@@ -13,6 +13,7 @@ import {
   ZRadioFieldMeta,
   ZTextFieldMeta,
 } from '@documenso/lib/types/field-meta';
+import { validateTypedFieldValue } from '@documenso/lib/universal/typed-fields';
 import {
   parseCheckboxCustomText,
   parseSubmittedCheckboxCustomText,
@@ -149,6 +150,23 @@ export const extractFieldInsertionValues = ({
       }
 
       const numberFieldParsedMeta = ZNumberFieldMeta.parse(field.fieldMeta);
+
+      if (numberFieldParsedMeta.typedFormat) {
+        const typedResult = validateTypedFieldValue(fieldValue.value, numberFieldParsedMeta.typedFormat);
+
+        if (!typedResult.valid) {
+          throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+            message: typedResult.errors.join('. '),
+            statusCode: 422,
+          });
+        }
+
+        return {
+          customText: typedResult.normalizedValue,
+          inserted: true,
+        };
+      }
+
       const errors = validateNumberField(fieldValue.value, numberFieldParsedMeta, true);
 
       if (errors.length > 0) {
@@ -172,6 +190,32 @@ export const extractFieldInsertionValues = ({
       }
 
       const parsedTextFieldMeta = ZTextFieldMeta.parse(field.fieldMeta);
+
+      if (parsedTextFieldMeta.typedFormat && fieldValue.value.trim().length > 0) {
+        const typedResult = validateTypedFieldValue(fieldValue.value, parsedTextFieldMeta.typedFormat);
+
+        if (!typedResult.valid) {
+          throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+            message: typedResult.errors.join('. '),
+            statusCode: 422,
+          });
+        }
+
+        const characterErrors = validateTextField(typedResult.normalizedValue, parsedTextFieldMeta, true);
+
+        if (characterErrors.length > 0) {
+          throw new AppError(AppErrorCode.UNPROCESSABLE_ENTITY, {
+            message: characterErrors.join('. '),
+            statusCode: 422,
+          });
+        }
+
+        return {
+          customText: typedResult.normalizedValue,
+          inserted: true,
+        };
+      }
+
       const errors = validateTextField(fieldValue.value, parsedTextFieldMeta, true);
 
       if (errors.length > 0) {

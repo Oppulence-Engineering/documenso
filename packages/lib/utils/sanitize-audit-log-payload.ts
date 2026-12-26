@@ -24,6 +24,12 @@ export const DISALLOWED_AUDIT_LOG_KEYS = new Set([
   'sad',
   'signatureimageasbase64',
   'typedsignature',
+  'iban',
+  'routingnumber',
+  'bankrouting',
+  'taxid',
+  'ssn',
+  'ein',
 ]);
 
 const SENSITIVE_KEY_WORDS = new Set([

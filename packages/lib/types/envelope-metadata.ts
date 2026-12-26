@@ -3,6 +3,13 @@ import { FieldType } from '@prisma/client';
 import { z } from 'zod';
 
 import { AppError, AppErrorCode } from '../errors/app-error';
+import {
+  isSensitiveTypedFieldFormat,
+  type TypedFieldFormat,
+  type TypedFieldStructuredValue,
+  validateTypedFieldValue,
+  ZTypedFieldFormatSchema,
+} from '../universal/typed-fields';
 import { AUDIT_LOG_REDACTED_PLACEHOLDER } from '../utils/redact-audit-field';
 
 export const ENVELOPE_METADATA_MAX_BYTES = 16 * 1024;
@@ -101,6 +108,7 @@ export type StructuredFieldValue = {
   groupId: string | null;
   type: FieldType;
   value: string | boolean | string[] | null;
+  typedValue?: TypedFieldStructuredValue | Record<string, unknown> | null;
   redacted: boolean;
   valueSha256: string | null;
   recipientId: number;
@@ -126,6 +134,22 @@ type FieldInputForStructuredValues = {
   } | null;
 };
 
+const extractTypedFormatFromMeta = (fieldMeta: unknown): TypedFieldFormat | null => {
+  if (!fieldMeta || typeof fieldMeta !== 'object') {
+    return null;
+  }
+
+  const record = fieldMeta as Record<string, unknown>;
+
+  if (!record.typedFormat) {
+    return null;
+  }
+
+  const parsed = ZTypedFieldFormatSchema.safeParse(record.typedFormat);
+
+  return parsed.success ? parsed.data : null;
+};
+
 const isPiiFlaggedInMeta = (fieldMeta: unknown): boolean => {
   if (!fieldMeta || typeof fieldMeta !== 'object') {
     return false;
@@ -133,7 +157,13 @@ const isPiiFlaggedInMeta = (fieldMeta: unknown): boolean => {
 
   const record = fieldMeta as Record<string, unknown>;
 
-  return Boolean(record.redactPii === true || record.isPii === true || record.sensitive === true);
+  if (record.redactPii === true || record.isPii === true || record.sensitive === true) {
+    return true;
+  }
+
+  const typedFormat = extractTypedFormatFromMeta(fieldMeta);
+
+  return isSensitiveTypedFieldFormat(typedFormat);
 };
 
 const hashValue = (raw: string): string => {
@@ -194,6 +224,7 @@ export const extractStructuredFieldValues = (
     }
 
     let normalizedValue: string | boolean | string[] = rawText;
+    let typedValue: TypedFieldStructuredValue | null = null;
 
     if (field.type === FieldType.CHECKBOX) {
       const items = rawText
@@ -203,12 +234,23 @@ export const extractStructuredFieldValues = (
       normalizedValue = items.length > 1 ? items : items.length === 1 ? items[0] : false;
     }
 
+    const typedFormat = extractTypedFormatFromMeta(field.fieldMeta);
+
+    if (typedFormat && rawText.trim().length > 0) {
+      const validated = validateTypedFieldValue(rawText, typedFormat);
+
+      if (validated.valid) {
+        typedValue = validated.typedValue;
+      }
+    }
+
     return {
       fieldId: field.secondaryId,
       externalId: field.externalId,
       groupId: field.groupId,
       type: field.type,
       value: normalizedValue,
+      ...(typedValue ? { typedValue } : {}),
       redacted: false,
       valueSha256: digest,
       recipientId: field.recipientId,
