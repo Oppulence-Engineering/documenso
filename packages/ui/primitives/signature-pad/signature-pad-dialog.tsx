@@ -36,7 +36,7 @@ export const SignaturePadDialog = ({
   drawSignatureEnabled,
   dialogConfirmText,
 }: SignaturePadDialogProps) => {
-  const { i18n } = useLingui();
+  const { i18n, t } = useLingui();
 
   const [showSignatureModal, setShowSignatureModal] = useState(false);
   const [signature, setSignature] = useState<string>(value ?? '');
@@ -70,12 +70,14 @@ export const SignaturePadDialog = ({
         data-testid="signature-pad-dialog-button"
         type="button"
         disabled={disabled}
+        aria-label={value ? t`Edit signature` : t`Add signature`}
         className="absolute inset-0 flex items-center justify-center bg-transparent"
         onClick={() => onOpenChange(true)}
         whileHover="onHover"
       >
         {!value && !disableAnimation && (
           <motion.svg
+            aria-hidden="true"
             width="120"
             height="120"
             viewBox="0 0 16 16"

@@ -23,6 +23,7 @@ import type {
 import type { TDistributeEnvelopeRequest } from '../../../trpc/server/envelope-router/distribute-envelope.types';
 import { OVERFLOW_TEST_FIELDS } from '../../constants/field-overflow-pdf';
 import { apiSignin } from '../fixtures/authentication';
+import { acceptEsignConsentIfVisible } from '../fixtures/envelope-signing';
 
 const WEBAPP_BASE_URL = NEXT_PUBLIC_WEBAPP_URL();
 const baseUrl = `${WEBAPP_BASE_URL}/api/v2`;
@@ -240,6 +241,7 @@ test('overflow visual regression', async ({ page, request }, testInfo) => {
   await expect(page.getByRole('heading', { name: 'Sign Document' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Complete' }).click();
+  await acceptEsignConsentIfVisible(page);
   await page.getByRole('button', { name: 'Sign' }).click();
   await page.waitForURL(`${signUrl}/complete`);
 
@@ -374,6 +376,7 @@ test.skip('download overflow images', async ({ page, request }) => {
   await expect(page.getByRole('heading', { name: 'Sign Document' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Complete' }).click();
+  await acceptEsignConsentIfVisible(page);
   await page.getByRole('button', { name: 'Sign' }).click();
   await page.waitForURL(`${signUrl}/complete`);
 

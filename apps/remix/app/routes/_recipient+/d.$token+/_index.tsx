@@ -29,6 +29,7 @@ import { DocumentSigningProvider } from '~/components/general/document-signing/d
 import { DocumentSigningSenderDisabledPage } from '~/components/general/document-signing/document-signing-sender-disabled-page';
 import { EnvelopeSigningProvider } from '~/components/general/document-signing/envelope-signing-provider';
 import { RecipientBranding } from '~/components/general/recipient-branding';
+import { useActivateRecipientLocale } from '~/hooks/use-activate-recipient-locale';
 import { useCspNonce } from '~/utils/nonce';
 import { superLoaderJson, useSuperLoaderData } from '~/utils/super-json-loader';
 
@@ -211,6 +212,18 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
 export default function DirectTemplatePage() {
   const data = useSuperLoaderData<typeof loader>();
   const cspNonce = useCspNonce();
+
+  const recipientLanguage = !data.isSenderDisabled
+    ? data.version === 2
+      ? data.payload.isDocumentAccessValid && !data.payload.invalidReason
+        ? data.payload.envelopeForSigning.envelope.documentMeta?.language
+        : undefined
+      : data.payload.isAccessAuthValid && !data.payload.invalidReason
+        ? data.payload.template.templateMeta?.language
+        : undefined
+    : undefined;
+
+  useActivateRecipientLocale(recipientLanguage);
 
   if (data.isSenderDisabled) {
     return <DocumentSigningSenderDisabledPage />;

@@ -13,6 +13,7 @@ export type DocumentSigningOtpGateProps = {
   token: string;
   email: string;
   requiredAccessAuth: TDocumentAccessAuthTypes[];
+  hasSmsOtpWebhook?: boolean;
 };
 
 /**
@@ -22,11 +23,19 @@ export type DocumentSigningOtpGateProps = {
  * click to request a one-time code via POST and submit it via POST to unlock
  * document viewing and `/api/files/token/*` streaming.
  */
-export const DocumentSigningOtpGate = ({ token, email, requiredAccessAuth }: DocumentSigningOtpGateProps) => {
+export const DocumentSigningOtpGate = ({
+  token,
+  email,
+  requiredAccessAuth,
+  hasSmsOtpWebhook = false,
+}: DocumentSigningOtpGateProps) => {
   const revalidator = useRevalidator();
   const isExternal2FA = requiredAccessAuth.includes(DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH);
 
   const [code, setCode] = useState('');
+  const [activeVerifyMethod, setActiveVerifyMethod] = useState<'email' | 'external' | 'sms'>(
+    isExternal2FA ? 'external' : 'email',
+  );
   const [hasRequestedCode, setHasRequestedCode] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -35,17 +44,24 @@ export const DocumentSigningOtpGate = ({ token, email, requiredAccessAuth }: Doc
     trpc.document.accessAuth.request2FAEmail.useMutation();
   const { mutateAsync: requestExternalCode, isPending: isRequestingExternal } =
     trpc.document.accessAuth.requestExternal2FACode.useMutation();
+  const { mutateAsync: requestSmsOtp, isPending: isRequestingSms } =
+    trpc.document.accessAuth.requestSmsOtp.useMutation();
 
-  const isRequesting = isRequestingEmail || isRequestingExternal;
+  const isRequesting = isRequestingEmail || isRequestingExternal || isRequestingSms;
 
-  const handleRequestCode = async () => {
+  const handleRequestCode = async (channel: 'default' | 'sms' = 'default') => {
     setErrorMessage(null);
 
     try {
-      if (isExternal2FA) {
+      if (channel === 'sms' && hasSmsOtpWebhook) {
+        const result = await requestSmsOtp({ token });
+        setActiveVerifyMethod(result.channel === 'email_fallback' ? 'email' : 'sms');
+      } else if (isExternal2FA) {
         await requestExternalCode({ token });
+        setActiveVerifyMethod('external');
       } else {
         await requestEmailCode({ token });
+        setActiveVerifyMethod('email');
       }
 
       setHasRequestedCode(true);
@@ -75,7 +91,7 @@ export const DocumentSigningOtpGate = ({ token, email, requiredAccessAuth }: Doc
         credentials: 'include',
         body: JSON.stringify({
           code: trimmedCode,
-          method: isExternal2FA ? 'external' : 'email',
+          method: activeVerifyMethod,
         }),
       });
 
@@ -110,17 +126,30 @@ export const DocumentSigningOtpGate = ({ token, email, requiredAccessAuth }: Doc
           </Trans>
         </p>
 
-        <div className="mt-5">
+        <div className="mt-5 flex flex-col gap-2">
           <Button
             type="button"
             variant="outline"
-            className="w-full"
+            className="min-h-11 w-full"
             disabled={isRequesting}
-            loading={isRequesting}
-            onClick={handleRequestCode}
+            loading={isRequestingEmail || isRequestingExternal}
+            onClick={() => void handleRequestCode('default')}
           >
             {hasRequestedCode ? <Trans>Resend verification code</Trans> : <Trans>Send verification code</Trans>}
           </Button>
+
+          {hasSmsOtpWebhook && (
+            <Button
+              type="button"
+              variant="outline"
+              className="min-h-11 w-full"
+              disabled={isRequesting}
+              loading={isRequestingSms}
+              onClick={() => void handleRequestCode('sms')}
+            >
+              <Trans>Send verification code via SMS</Trans>
+            </Button>
+          )}
         </div>
 
         <form onSubmit={handleVerifySubmit} className="mt-5 space-y-4">

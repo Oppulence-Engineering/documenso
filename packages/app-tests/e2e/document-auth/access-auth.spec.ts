@@ -7,6 +7,7 @@ import { expect, test } from '@playwright/test';
 import { FieldType, type User } from '@prisma/client';
 
 import { apiSignin } from '../fixtures/authentication';
+import { acceptEsignConsentIfVisible } from '../fixtures/envelope-signing';
 import { signSignaturePad } from '../fixtures/signature';
 
 test('[DOCUMENT_AUTH]: should grant access when not required', async ({ page }) => {
@@ -118,6 +119,7 @@ test('[DOCUMENT_AUTH]: should gate viewing behind pre-view email OTP and allow c
   await expect(page.locator(`#field-${recipient.fields[0].id}`)).toHaveAttribute('data-inserted', 'true');
 
   await page.getByRole('button', { name: 'Complete' }).click();
+  await acceptEsignConsentIfVisible(page);
   await page.getByRole('button', { name: 'Sign' }).click();
 
   await page.waitForURL(`/sign/${recipient.token}/complete`);

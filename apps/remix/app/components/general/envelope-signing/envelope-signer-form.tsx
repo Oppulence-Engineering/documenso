@@ -5,7 +5,7 @@ import { RadioGroup, RadioGroupItem } from '@documenso/ui/primitives/radio-group
 import { SignaturePadDialog } from '@documenso/ui/primitives/signature-pad/signature-pad-dialog';
 import { Plural, Trans } from '@lingui/react/macro';
 import { RecipientRole } from '@prisma/client';
-import { useMemo } from 'react';
+import { useId, useMemo } from 'react';
 
 import { useEmbedSigningContext } from '~/components/embed/embed-signing-context';
 
@@ -26,7 +26,9 @@ export default function EnvelopeSignerForm() {
     setSelectedAssistantRecipientId,
   } = useRequiredEnvelopeSigningContext();
 
-  const { isNameLocked, isEmailLocked, onSignatureChanged } = useEmbedSigningContext() || {};
+  const instanceId = useId();
+  const fullNameId = `${instanceId}-full-name`;
+  const { isNameLocked, onSignatureChanged } = useEmbedSigningContext() || {};
 
   const hasSignatureField = useMemo(() => {
     return recipientFields.some((field) => isSignatureFieldType(field.type));
@@ -55,13 +57,13 @@ export default function EnvelopeSignerForm() {
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
                     <RadioGroupItem
-                      id={r.id.toString()}
+                      id={`${instanceId}-recipient-${r.id}`}
                       value={r.id.toString()}
                       className="after:absolute after:inset-0"
                     />
 
                     <div className="grid grow gap-1">
-                      <Label className="inline-flex items-start" htmlFor={r.id.toString()}>
+                      <Label className="inline-flex items-start" htmlFor={`${instanceId}-recipient-${r.id}`}>
                         {r.name}
 
                         {r.id === recipient.id && (
@@ -92,13 +94,13 @@ export default function EnvelopeSignerForm() {
     <fieldset disabled={isSubmitting} className="flex flex-1 flex-col gap-4">
       <div className="flex flex-1 flex-col gap-y-4">
         <div>
-          <Label htmlFor="full-name">
+          <Label htmlFor={fullNameId}>
             <Trans>Full Name</Trans>
           </Label>
 
           <Input
             type="text"
-            id="full-name"
+            id={fullNameId}
             className="mt-2 bg-background"
             value={fullName}
             disabled={isNameLocked}

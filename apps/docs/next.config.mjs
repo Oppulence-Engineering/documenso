@@ -56,21 +56,6 @@ const config = {
         destination: '/docs/users/organisations/overview',
         permanent: true,
       },
-      {
-        source: '/users/organisations/billing',
-        destination: '/docs/users/organisations/billing',
-        permanent: true,
-      },
-      {
-        source: '/users/organisations/sso',
-        destination: '/docs/users/organisations/single-sign-on',
-        permanent: true,
-      },
-      {
-        source: '/users/organisations/sso/microsoft-entra-id',
-        destination: '/docs/users/organisations/single-sign-on/microsoft-entra-id',
-        permanent: true,
-      },
 
       // --- Users: Documents ---
       {
@@ -122,11 +107,6 @@ const config = {
         permanent: true,
       },
       {
-        source: '/users/email-domains',
-        destination: '/docs/users/organisations/email-domains',
-        permanent: true,
-      },
-      {
         source: '/users/direct-links',
         destination: '/docs/users/documents/direct-links',
         permanent: true,
@@ -138,11 +118,6 @@ const config = {
       {
         source: '/users/licenses/community-edition',
         destination: '/docs/policies/community-edition',
-        permanent: true,
-      },
-      {
-        source: '/users/licenses/enterprise-edition',
-        destination: '/docs/policies/enterprise-edition',
         permanent: true,
       },
 

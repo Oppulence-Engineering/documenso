@@ -36,10 +36,12 @@ export const buildCertificateVerifyUrl = (envelopeId: string, webappUrl = NEXT_P
 
 export const resolveRecipientAuthMode = ({
   actionAuthMethod,
+  usedSmsOtp,
   usedExternal2FA,
   accessAuthMethod,
 }: {
   actionAuthMethod?: string | null;
+  usedSmsOtp?: boolean;
   usedExternal2FA?: boolean;
   accessAuthMethod?: string | null;
 }): CertificateAuthMode => {
@@ -59,6 +61,10 @@ export const resolveRecipientAuthMode = ({
     return 'ACCOUNT';
   }
 
+  if (usedSmsOtp) {
+    return 'SMS_OTP';
+  }
+
   if (usedExternal2FA || accessAuthMethod === 'EXTERNAL_TWO_FACTOR_AUTH') {
     return 'EXTERNAL_IDV';
   }
@@ -75,15 +81,22 @@ export const resolveRecipientAuthMode = ({
 };
 
 export const buildEsignConsentSummary = ({
-  openedLog,
   completedLog,
 }: {
   openedLog?: Pick<TDocumentAuditLogBaseSchema, 'createdAt' | 'ipAddress' | 'userAgent'> | null;
-  completedLog?: Pick<TDocumentAuditLogBaseSchema, 'createdAt' | 'ipAddress' | 'userAgent'> | null;
+  completedLog?:
+    | (Pick<TDocumentAuditLogBaseSchema, 'createdAt' | 'ipAddress' | 'userAgent'> & {
+        data?: {
+          esignConsent?: {
+            accepted?: boolean;
+            consentedAtIso?: string;
+          };
+        } | null;
+      })
+    | null;
 }): EsignConsentSummary => {
-  const consentLog = completedLog ?? openedLog ?? null;
-
-  if (!consentLog) {
+  // Never infer ESIGN consent from an open/view event; only completed signers have consented.
+  if (!completedLog) {
     return {
       consentedAtIso: null,
       ipAddress: null,
@@ -91,10 +104,15 @@ export const buildEsignConsentSummary = ({
     };
   }
 
+  const explicitConsentedAt =
+    completedLog.data?.esignConsent?.accepted && completedLog.data.esignConsent.consentedAtIso
+      ? completedLog.data.esignConsent.consentedAtIso
+      : null;
+
   return {
-    consentedAtIso: consentLog.createdAt.toISOString(),
-    ipAddress: consentLog.ipAddress ?? null,
-    userAgent: consentLog.userAgent ?? null,
+    consentedAtIso: explicitConsentedAt ?? completedLog.createdAt.toISOString(),
+    ipAddress: completedLog.ipAddress ?? null,
+    userAgent: completedLog.userAgent ?? null,
   };
 };
 

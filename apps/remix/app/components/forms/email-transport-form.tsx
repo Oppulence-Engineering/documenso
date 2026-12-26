@@ -19,7 +19,7 @@ const ZEmailTransportFormSchema = z.object({
   name: ZNameSchema,
   fromName: ZNameSchema,
   fromAddress: z.string().email(),
-  type: z.enum(['SMTP_AUTH', 'SMTP_API', 'RESEND', 'MAILCHANNELS']),
+  type: z.enum(['SMTP_AUTH', 'SMTP_API', 'RESEND', 'MAILCHANNELS', 'AWS_SES']),
   host: z.string().optional(),
   port: z.coerce.number().int().positive().optional(),
   secure: z.boolean().optional(),
@@ -30,6 +30,11 @@ const ZEmailTransportFormSchema = z.object({
   apiKey: z.string().optional(),
   apiKeyUser: z.string().optional(),
   endpoint: z.string().optional(),
+  region: z.string().optional(),
+  accessKeyId: z.string().optional(),
+  secretAccessKey: z.string().optional(),
+  configurationSetName: z.string().optional(),
+  linkOnly: z.boolean().optional(),
 });
 
 export type EmailTransportFormValues = z.infer<typeof ZEmailTransportFormSchema>;
@@ -138,6 +143,7 @@ export const EmailTransportForm = ({
                     <SelectItem value="SMTP_API">SMTP (api)</SelectItem>
                     <SelectItem value="RESEND">Resend</SelectItem>
                     <SelectItem value="MAILCHANNELS">MailChannels</SelectItem>
+                    <SelectItem value="AWS_SES">AWS SESv2</SelectItem>
                   </SelectContent>
                 </Select>
                 {isEdit && (
@@ -274,6 +280,92 @@ export const EmailTransportForm = ({
             />
           )}
 
+          {type === 'AWS_SES' && (
+            <>
+              <div className="grid grid-cols-2 gap-4">
+                <FormField
+                  control={form.control}
+                  name="region"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>
+                        <Trans>AWS Region</Trans>
+                      </FormLabel>
+                      <FormControl>
+                        <Input placeholder="us-east-1" {...field} value={field.value ?? ''} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name="configurationSetName"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>
+                        <Trans>Configuration Set (optional)</Trans>
+                      </FormLabel>
+                      <FormControl>
+                        <Input placeholder="org-dkim-config-set" {...field} value={field.value ?? ''} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <FormField
+                  control={form.control}
+                  name="accessKeyId"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>
+                        <Trans>Access Key ID (optional)</Trans>
+                      </FormLabel>
+                      <FormControl>
+                        <Input {...field} value={field.value ?? ''} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name="secretAccessKey"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>
+                        <Trans>Secret Access Key (optional)</Trans>
+                      </FormLabel>
+                      <FormControl>
+                        <Input type="password" placeholder={secretPlaceholder} {...field} value={field.value ?? ''} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </div>
+
+              <FormField
+                control={form.control}
+                name="endpoint"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>
+                      <Trans>Custom Endpoint (optional)</Trans>
+                    </FormLabel>
+                    <FormControl>
+                      <Input {...field} value={field.value ?? ''} />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </>
+          )}
+
           {formSubmitTrigger}
         </fieldset>
       </form>
@@ -313,6 +405,17 @@ export const emailTransportFormToConfig = (values: EmailTransportFormValues) => 
         type: 'MAILCHANNELS' as const,
         apiKey: values.apiKey || '',
         endpoint: values.endpoint || undefined,
+      };
+    case 'AWS_SES':
+      return {
+        type: 'AWS_SES' as const,
+        region: values.region ?? '',
+        accessKeyId: values.accessKeyId || undefined,
+        secretAccessKey: values.secretAccessKey || undefined,
+        configurationSetName: values.configurationSetName || undefined,
+        endpoint: values.endpoint || undefined,
+        linkOnly: values.linkOnly ?? true,
+        sesTier: 'NONE' as const,
       };
   }
 };

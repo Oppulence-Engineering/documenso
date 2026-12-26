@@ -114,7 +114,7 @@ Documenso supports multiple email transports for sending notifications.
 
 | Variable                      | Description                                                           | Default     |
 | ----------------------------- | --------------------------------------------------------------------- | ----------- |
-| `NEXT_PRIVATE_SMTP_TRANSPORT` | Email transport: `smtp-auth`, `smtp-api`, `resend`, or `mailchannels` | `smtp-auth` |
+| `NEXT_PRIVATE_SMTP_TRANSPORT` | Email transport: `smtp-auth`, `smtp-api`, `resend`, `mailchannels`, or `sesv2` | `smtp-auth` |
 
 ### SMTP Authentication (smtp-auth)
 
@@ -206,7 +206,7 @@ Documenso requires a certificate to digitally sign documents.
 
 | Variable                         | Description                                       | Default |
 | -------------------------------- | ------------------------------------------------- | ------- |
-| `NEXT_PRIVATE_SIGNING_TRANSPORT` | Signing backend: `local`, `gcloud-hsm`, or `csc`  | `local` |
+| `NEXT_PRIVATE_SIGNING_TRANSPORT` | Signing backend: `local` or `gcloud-hsm`          | `local` |
 
 ### Local Signing
 
@@ -228,38 +228,18 @@ Documenso requires a certificate to digitally sign documents.
 | `NEXT_PRIVATE_SIGNING_GCLOUD_HSM_CERT_CHAIN_CONTENTS`          | Base64-encoded certificate chain                     |
 | `NEXT_PRIVATE_SIGNING_GCLOUD_HSM_SECRET_MANAGER_CERT_PATH`     | Google Secret Manager path for certificate retrieval |
 
-### Cloud Signature Consortium (CSC)
+### Signing Architecture Note
 
-Routes signing through a third-party Trust Service Provider for Advanced and Qualified Electronic Signatures (AES/QES). Instance-wide; set `NEXT_PRIVATE_SIGNING_TRANSPORT=csc` to enable. See [CSC (AES / QES)](/docs/self-hosting/configuration/signing-certificate/csc-qes) for the full setup walkthrough.
-
-CSC mode requires an active [Enterprise Edition](/docs/policies/enterprise-edition) license. Without a valid license, the instance will refuse to start in `csc` mode.
-
-| Variable                                       | Description                                                                                                                | Default |
-| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ------- |
-| `NEXT_PRIVATE_SIGNING_CSC_PROVIDER_BASE_URL`   | Base URL of the CSC provider's API                                                                                         |         |
-| `NEXT_PRIVATE_SIGNING_CSC_OAUTH_CLIENT_ID`     | OAuth client ID registered with the CSC provider                                                                           |         |
-| `NEXT_PRIVATE_SIGNING_CSC_OAUTH_CLIENT_SECRET` | OAuth client secret registered with the CSC provider                                                                       |         |
-| `NEXT_PRIVATE_SIGNING_CSC_SIGNATURE_LEVEL`     | Default legal tier for new envelopes when the caller doesn't specify one. `AES` or `QES`. Explicit requests pass through.  | `AES`   |
-
-The OAuth callback URL registered with the CSC provider is fixed at `${NEXT_PUBLIC_WEBAPP_URL}/api/csc/oauth/callback` — register this exact URL with the TSP.
-
-#### Derived Public Variables
-
-The following client-visible variable is **derived automatically** from the private transport at server startup. Do not set it manually — any value set in the environment is overwritten on boot.
-
-| Variable                              | Derived from                                       | Value                                             |
-| ------------------------------------- | -------------------------------------------------- | ------------------------------------------------- |
-| `NEXT_PUBLIC_SIGNING_TRANSPORT_IS_CSC` | `NEXT_PRIVATE_SIGNING_TRANSPORT === 'csc'`        | `'true'` when CSC mode is active, else `'false'` |
-
-The authoring UI uses this flag to gate features that AES/QES envelopes cannot support (parallel signing, assistant role, dictate next signer). Deriving it from the private transport prevents the client-side flag from drifting from the real server-side configuration.
+Commercial CSC QES adapters are excluded from this pure AGPL-3.0 fork. For production deployments, configure Google Cloud HSM (`NEXT_PRIVATE_SIGNING_TRANSPORT=gcloud-hsm`) with your AATL certificate chain and RFC 3161 TSA failover URLs (`NEXT_PRIVATE_SIGNING_TIMESTAMP_AUTHORITY`). See `SIGNING.md` for the full setup and rotation runbook.
 
 ### Signature Options
 
-| Variable                                    | Description                                                 | Default    |
-| ------------------------------------------- | ----------------------------------------------------------- | ---------- |
-| `NEXT_PRIVATE_SIGNING_TIMESTAMP_AUTHORITY`  | Comma-separated timestamp authority URLs for LTV signatures. Optional for `local` / `gcloud-hsm` (signatures omit the timestamp when unset). **Required** when `NEXT_PRIVATE_SIGNING_TRANSPORT=csc` — the instance refuses to start without it. See [CSC (AES / QES)](/docs/self-hosting/configuration/signing-certificate/csc-qes#timestamp-authority-resolution). |            |
-| `NEXT_PUBLIC_SIGNING_CONTACT_INFO`          | Contact info embedded in PDF signatures                     | Webapp URL |
-| `NEXT_PRIVATE_USE_LEGACY_SIGNING_SUBFILTER` | Use `adbe.pkcs7.detached` instead of `ETSI.CAdES.detached`  | `false`    |
+| Variable                                    | Description                                                                                                                                                                                             | Default    |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
+| `NEXT_PRIVATE_SIGNING_TIMESTAMP_AUTHORITY`  | Comma-separated RFC 3161 timestamp authority failover URLs for LTV signatures. **Required (fail-closed) in `NODE_ENV=production`** unless `NEXT_PRIVATE_SIGNING_ALLOW_NO_TSA="true"` is explicitly set. See [Timestamp Server](/docs/self-hosting/configuration/signing-certificate/timestamp-server). |            |
+| `NEXT_PRIVATE_SIGNING_ALLOW_NO_TSA`         | Set to `true` only for air-gapped or non-production CI environments running without an RFC 3161 TSA                                                                                                    | `false`    |
+| `NEXT_PUBLIC_SIGNING_CONTACT_INFO`          | Contact info embedded in PDF signatures                                                                                                                                                                 | Webapp URL |
+| `NEXT_PRIVATE_USE_LEGACY_SIGNING_SUBFILTER` | Use `adbe.pkcs7.detached` instead of `ETSI.CAdES.detached`                                                                                                                                              | `false`    |
 
 For detailed certificate setup, see [Signing Certificate](/docs/self-hosting/configuration/signing-certificate).
 
@@ -282,7 +262,6 @@ For detailed certificate setup, see [Signing Certificate](/docs/self-hosting/con
 | `NEXT_PUBLIC_DISABLE_OIDC_SIGNIN`            | Hide the OIDC signin button                                                         | `false` |
 | `NEXT_PUBLIC_DISABLE_OIDC_AUTO_REDIRECT`     | Disable the automatic `/signin` redirect when OIDC is the only enabled transport    | `false` |
 | `NEXT_PUBLIC_POSTHOG_KEY`             | PostHog API key for analytics and feature flags                                     |         |
-| `NEXT_PUBLIC_FEATURE_BILLING_ENABLED` | Enable billing features                                                             | `false` |
 
 ### Signup Restrictions
 
@@ -424,13 +403,7 @@ For setup guides and provider recommendations, see [Background Jobs](/docs/self-
 
 ## Telemetry
 
-| Variable                      | Description                                  | Default |
-| ----------------------------- | -------------------------------------------- | ------- |
-| `DOCUMENSO_DISABLE_TELEMETRY` | Set to `true` to disable anonymous telemetry | `false` |
-
-Telemetry also auto-disables when `NEXT_PRIVATE_DOCUMENSO_LICENSE_KEY` is configured.
-
-Telemetry collects only: app version, installation ID, and node ID. No personal data is collected.
+No background self-hoster telemetry client runs in this distribution. Optional product analytics is disabled by default unless you explicitly configure `NEXT_PUBLIC_POSTHOG_KEY`.
 
 ---
 
@@ -444,18 +417,9 @@ Telemetry collects only: app version, installation ID, and node ID. No personal 
 
 ---
 
-## Enterprise Features
+## Self-Hosted AGPL-3.0 Note
 
-These variables require an active [Enterprise Edition](/docs/policies/enterprise-edition) license. Obtain a license key from [license.documenso.com](https://license.documenso.com) and set it below to unlock enterprise features such as SSO, embed editor, and 21 CFR Part 11 compliance. See [Apply Your License Key](/docs/self-hosting/configuration/license) for step-by-step setup.
-
-| Variable                             | Description                                      |
-| ------------------------------------ | ------------------------------------------------ |
-| `NEXT_PRIVATE_DOCUMENSO_LICENSE_KEY` | License key for enterprise features — see [Apply Your License Key](/docs/self-hosting/configuration/license) for how to apply it |
-| `NEXT_PRIVATE_STRIPE_API_KEY`        | Stripe API key for billing                       |
-| `NEXT_PRIVATE_STRIPE_WEBHOOK_SECRET` | Stripe webhook secret                            |
-| `NEXT_PRIVATE_SES_ACCESS_KEY_ID`     | AWS SES access key for email domain verification |
-| `NEXT_PRIVATE_SES_SECRET_ACCESS_KEY` | AWS SES secret key                               |
-| `NEXT_PRIVATE_SES_REGION`            | AWS SES region                                   |
+This repository is pure AGPL-3.0 and does not use commercial license keys or Stripe billing environment variables. See `.env.example` for the complete list of supported runtime variables (including `NEXT_PRIVATE_AWS_SES_*`, `NEXT_PRIVATE_ARCHIVE_S3_*`, `NEXT_PRIVATE_DOCUMENT_CONVERSION_*`, `NEXT_PRIVATE_TYPST_ENABLED`, and `NEXT_PRIVATE_AI_*`).
 
 ---
 
@@ -483,8 +447,9 @@ NEXT_PRIVATE_SMTP_PASSWORD="your-smtp-password"
 NEXT_PRIVATE_SMTP_FROM_NAME="Documenso"
 NEXT_PRIVATE_SMTP_FROM_ADDRESS="noreply@example.com"
 
-# Signing (certificate must be configured)
+# Signing (certificate + RFC 3161 TSA must be configured in production)
 NEXT_PRIVATE_SIGNING_PASSPHRASE="your-certificate-password"
+NEXT_PRIVATE_SIGNING_TIMESTAMP_AUTHORITY="https://timestamp.digicert.com,https://freetsa.org/tsr"
 
 # Signup restrictions (optional)
 # NEXT_PUBLIC_DISABLE_SIGNUP="true"

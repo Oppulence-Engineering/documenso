@@ -13,12 +13,14 @@ import { validateTwoFactorTokenFromEmail } from '../2fa/email/validate-2fa-token
 import { verifyTwoFactorAuthenticationToken } from '../2fa/verify-2fa-token';
 import { verifyPassword } from '../2fa/verify-password';
 import { External2FA } from '../external-2fa/external-2fa';
+import { findSmsOtpWebhook, verifySmsOtpCode } from '../sms-otp/sms-otp';
 
 type IsRecipientAuthorizedOptions = {
   // !: Probably find a better name than 'ACCESS_2FA' if requirements change.
   type: 'ACCESS' | 'ACCESS_2FA' | 'ACTION';
   documentAuthOptions: Envelope['authOptions'];
   recipient: Pick<Recipient, 'id' | 'authOptions' | 'email' | 'envelopeId'>;
+  teamId?: number;
 
   /**
    * The ID of the user who initiated the request.
@@ -79,6 +81,7 @@ export const isRecipientAuthorized = async ({
   type,
   documentAuthOptions,
   recipient,
+  teamId,
   userId,
   authOptions,
   hasVerifiedAccess2FASession = false,
@@ -177,6 +180,19 @@ export const isRecipientAuthorized = async ({
         return hasVerifiedAccess2FASession;
       }
 
+      if (type === 'ACCESS_2FA' && method === 'sms') {
+        if (teamId === undefined || !(await findSmsOtpWebhook(teamId))) {
+          return false;
+        }
+
+        return await verifySmsOtpCode({
+          envelopeId: recipient.envelopeId,
+          recipientId: recipient.id,
+          code: token,
+          skipRateLimit: true,
+        });
+      }
+
       if (type === 'ACCESS_2FA' && method === 'email') {
         return await validateTwoFactorTokenFromEmail({
           envelopeId: recipient.envelopeId,
@@ -216,9 +232,22 @@ export const isRecipientAuthorized = async ({
         window: 10, // 5 minutes worth of tokens
       });
     })
-    .with({ type: DocumentAuth.EXTERNAL_TWO_FACTOR_AUTH }, async ({ token }) => {
+    .with({ type: DocumentAuth.EXTERNAL_TWO_FACTOR_AUTH }, async ({ token, method }) => {
       if (type === 'ACCESS') {
         return hasVerifiedAccess2FASession;
+      }
+
+      if (type === 'ACCESS_2FA' && method === 'sms') {
+        if (teamId === undefined || !(await findSmsOtpWebhook(teamId))) {
+          return false;
+        }
+
+        return await verifySmsOtpCode({
+          envelopeId: recipient.envelopeId,
+          recipientId: recipient.id,
+          code: token,
+          skipRateLimit: true,
+        });
       }
 
       return await External2FA.validateCode({

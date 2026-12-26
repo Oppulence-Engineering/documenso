@@ -10,8 +10,8 @@ import { Step, Steps } from 'fumadocs-ui/components/steps';
 
 Documenso offers two types of embedding:
 
-- **Embedded Signing** lets you embed the signing experience in your application. Your users sign documents without leaving your site. Available on Teams Plan and above.
-- **Embedded Editor** lets you embed document and template _creation and editing_ in your application. This is an [Enterprise](/docs/policies/enterprise-edition) feature (also available as a Platform Plan add-on). See the [Editor](/docs/developers/embedding/editor) guide.
+- **Embedded Signing** lets you embed the signing experience in your application so users sign documents without leaving your site.
+- **Embedded Editor** lets you embed document and template _creation and editing_ in your application. See the [Editor](/docs/developers/embedding/editor) guide.
 
 This page covers **embedded signing**. If you need your users to create or edit documents inside your app, see [Editor](/docs/developers/embedding/editor).
 
@@ -19,13 +19,11 @@ This page covers **embedded signing**. If you need your users to create or edit 
 
 ## Availability
 
-Embedding is available on **Teams Plan** and above, as well as for **Early Adopters** within a team (Early Adopters can create a team for free).
-
-The [Platform Plan](https://documen.so/platform-cta-pricing) adds enhanced customization:
+Embedded signing and theming are included directly in self-hosted AGPL-3.0 deployments, including:
 
 - Custom CSS and styling variables
 - Dark mode controls
-- Removal of Documenso branding
+- Custom organisation/team branding
 
 ---
 
@@ -158,9 +156,9 @@ If you prefer not to use any SDK, you can embed signing using [Direct Links](/do
 | `email`               | `string`   | Pre-fill the signer's email.                                     |
 | `lockEmail`           | `boolean`  | Prevent the signer from changing their email.                    |
 | `externalId`          | `string`   | Your reference ID, stored with the created document.             |
-| `css`                 | `string`   | Custom CSS string (Platform Plan).                               |
-| `cssVars`             | `object`   | CSS variable overrides for theming (Platform Plan).              |
-| `darkModeDisabled`    | `boolean`  | Disable dark mode in the embed (Platform Plan).                  |
+| `css`                 | `string`   | Custom CSS string.                                               |
+| `cssVars`             | `object`   | CSS variable overrides for theming.                              |
+| `darkModeDisabled`    | `boolean`  | Disable dark mode in the embed.                                  |
 | `language`            | `string`   | Set the UI language. See [Supported Languages](https://github.com/documenso/documenso/tree/main/packages/lib/constants/locales.ts). |
 | `onDocumentReady`     | `function` | Called when the document is loaded and ready.                    |
 | `onDocumentCompleted` | `function` | Called when signing is completed.                                |
@@ -176,7 +174,7 @@ If you prefer not to use any SDK, you can embed signing using [Direct Links](/do
 | `host`                | `string`   | Documenso instance URL. Defaults to `https://app.documenso.com`. |
 | `name`                | `string`   | Pre-fill the signer's name.                                      |
 | `lockName`            | `boolean`  | Prevent the signer from changing their name.                     |
-| `clientUserId`        | `string`   | Opaque identifier for the signer used to persist their signature across embeds (Platform Plan). See [Persisting Signatures](#persisting-signatures). |
+| `clientUserId`        | `string`   | Opaque identifier for the signer used to persist their signature across embeds. See [Persisting Signatures](#persisting-signatures). |
 | `language`            | `string`   | Set the UI language. See [Supported Languages](https://github.com/documenso/documenso/tree/main/packages/lib/constants/locales.ts). |
 | `onDocumentReady`     | `function` | Called when the document is loaded and ready.                    |
 | `onDocumentCompleted` | `function` | Called when signing is completed.                                |
@@ -185,10 +183,6 @@ If you prefer not to use any SDK, you can embed signing using [Direct Links](/do
 ---
 
 ## Persisting Signatures
-
-<Callout type="info">
-  Persisted signatures are available on the [Platform Plan](https://documen.so/platform-cta-pricing) and above.
-</Callout>
 
 By default a signer in an embed has no account, so every document they sign starts with an empty signature pad. If the same person signs through your embeds repeatedly you can pass a `clientUserId` and Documenso will remember the signature they used and prefill it next time.
 

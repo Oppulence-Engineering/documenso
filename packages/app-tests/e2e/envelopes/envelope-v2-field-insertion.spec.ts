@@ -6,6 +6,7 @@ import { DocumentStatus, FieldType } from '@prisma/client';
 import { DateTime } from 'luxon';
 
 import { apiSeedPendingDocument } from '../fixtures/api-seeds';
+import { acceptEsignConsentIfVisible } from '../fixtures/envelope-signing';
 
 const PDF_PAGE_SELECTOR = 'img[data-page-number]';
 
@@ -67,6 +68,7 @@ test.describe('V2 envelope field insertion during signing', () => {
 
     await page.getByRole('button', { name: 'Complete' }).click();
     await expect(page.getByRole('heading', { name: 'Are you sure?' })).toBeVisible();
+    await acceptEsignConsentIfVisible(page);
     await page.getByRole('button', { name: 'Sign' }).click();
 
     await page.waitForURL(`/sign/${token}/complete`);
@@ -200,6 +202,7 @@ test.describe('V2 envelope field insertion during signing', () => {
 
     await page.getByRole('button', { name: 'Complete' }).click();
     await expect(page.getByRole('heading', { name: 'Are you sure?' })).toBeVisible();
+    await acceptEsignConsentIfVisible(page);
     await page.getByRole('button', { name: 'Sign' }).click();
 
     await page.waitForURL(`/sign/${token}/complete`);

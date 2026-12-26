@@ -152,11 +152,17 @@ export default function SigningCertificate({ loaderData }: Route.ComponentProps)
       .with('TWO_FACTOR_AUTH', () => _(msg`Two-Factor Re-Authentication`))
       .with('PASSWORD', () => _(msg`Password Re-Authentication`))
       .with('PASSKEY', () => _(msg`Passkey Re-Authentication`))
-      .with('EXPLICIT_NONE', () => _(msg`Email`))
+      .with('EXPLICIT_NONE', () => null)
       .with(undefined, () => null)
       .exhaustive();
 
     if (!authLevel) {
+      const usedSmsOtp = auditLogs.SMS_OTP_VERIFIED.some((log) => log.data.recipientId === recipientId);
+
+      if (usedSmsOtp) {
+        return _(msg`SMS Two-Factor Authentication`);
+      }
+
       // The recipient chooses the 2FA method at completion, so only the audit log knows whether it was external.
       const usedExternal2FA = auditLogs.DOCUMENT_ACCESS_AUTH_2FA_VALIDATED.some(
         (log) => log.data.recipientId === recipientId && log.data.method === 'external',
@@ -337,16 +343,35 @@ export default function SigningCertificate({ loaderData }: Route.ComponentProps)
                             </span>
                           </p>
                         ) : (
-                          <p className="text-muted-foreground text-sm print:text-xs">
-                            <span className="font-medium">{_(msg`Signed`)}:</span>{' '}
-                            <span className="inline-block">
-                              {logs.DOCUMENT_RECIPIENT_COMPLETED[0]
-                                ? DateTime.fromJSDate(logs.DOCUMENT_RECIPIENT_COMPLETED[0].createdAt)
-                                    .setLocale(APP_I18N_OPTIONS.defaultLocale)
-                                    .toFormat('yyyy-MM-dd hh:mm:ss a (ZZZZ)')
-                                : _(msg`Unknown`)}
-                            </span>
-                          </p>
+                          <>
+                            <p className="text-muted-foreground text-sm print:text-xs">
+                              <span className="font-medium">{_(msg`Signed`)}:</span>{' '}
+                              <span className="inline-block">
+                                {logs.DOCUMENT_RECIPIENT_COMPLETED[0]
+                                  ? DateTime.fromJSDate(logs.DOCUMENT_RECIPIENT_COMPLETED[0].createdAt)
+                                      .setLocale(APP_I18N_OPTIONS.defaultLocale)
+                                      .toFormat('yyyy-MM-dd hh:mm:ss a (ZZZZ)')
+                                  : _(msg`Unknown`)}
+                              </span>
+                            </p>
+
+                            {logs.DOCUMENT_RECIPIENT_COMPLETED[0] && (
+                              <p className="text-muted-foreground text-sm print:text-xs">
+                                <span className="font-medium">{_(msg`ESIGN Consent`)}:</span>{' '}
+                                <span className="inline-block">
+                                  {(
+                                    logs.DOCUMENT_RECIPIENT_COMPLETED[0].data as {
+                                      esignConsent?: { consentedAtIso?: string };
+                                    } | null
+                                  )?.esignConsent?.consentedAtIso ??
+                                    logs.DOCUMENT_RECIPIENT_COMPLETED[0].createdAt.toISOString()}
+                                  {logs.DOCUMENT_RECIPIENT_COMPLETED[0].ipAddress
+                                    ? ` (${logs.DOCUMENT_RECIPIENT_COMPLETED[0].ipAddress})`
+                                    : ''}
+                                </span>
+                              </p>
+                            )}
+                          </>
                         )}
 
                         <p className="text-muted-foreground text-sm print:text-xs">

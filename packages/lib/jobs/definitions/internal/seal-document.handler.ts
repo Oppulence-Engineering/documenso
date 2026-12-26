@@ -27,6 +27,7 @@ import { isTspEnvelope } from '../../../types/signature-level';
 import { mapEnvelopeToWebhookDocumentPayload, ZWebhookDocumentSchema } from '../../../types/webhook-payload';
 import { prefixedId } from '../../../universal/id';
 import { getFileServerSide } from '../../../universal/upload/get-file.server';
+import { isArchiveStorageConfigured } from '../../../universal/upload/providers/s3-archive';
 import { putPdfFileServerSide } from '../../../universal/upload/put-file.server';
 import { isDocumentCompleted } from '../../../utils/document';
 import { createDocumentAuditLogData } from '../../../utils/document-audit-logs';
@@ -363,16 +364,22 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
         },
       });
 
+      const itemHashes = sealProof.items.map((item) => item.postSealSha256);
+
       await tx.envelopeSealProof.upsert({
         where: {
           envelopeId: envelope.id,
         },
         create: {
           envelopeId: envelope.id,
+          postSealSha256: sealProof.postSealSha256,
+          itemHashes,
           // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
           proof: sealProof as unknown as Prisma.InputJsonValue,
         },
         update: {
+          postSealSha256: sealProof.postSealSha256,
+          itemHashes,
           // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
           proof: sealProof as unknown as Prisma.InputJsonValue,
         },
@@ -409,6 +416,15 @@ export const run = async ({ payload, io }: { payload: TSealDocumentJobDefinition
     },
     teamId: updatedEnvelope.teamId ?? undefined,
   });
+
+  if (!isRejected && isArchiveStorageConfigured()) {
+    await jobs.triggerJob({
+      name: 'internal.archive-sealed-envelope',
+      payload: {
+        envelopeId,
+      },
+    });
+  }
 
   let shouldSendCompletedEmail = sendEmail && !isResealing && !isRejected;
 

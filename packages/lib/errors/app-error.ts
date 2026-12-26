@@ -330,10 +330,19 @@ export class AppError extends Error {
   }
 
   static toRestAPIError(err: unknown): {
-    status: 400 | 401 | 403 | 404 | 500 | 501;
+    status: 400 | 401 | 403 | 404 | 429 | 500 | 501 | 503;
     body: { message: string };
   } {
     const error = AppError.parseError(err);
+
+    if (error.statusCode === 503) {
+      return {
+        status: 503,
+        body: {
+          message: 'Service temporarily unavailable',
+        },
+      };
+    }
 
     const status = match(error.code)
       .with(
@@ -356,9 +365,10 @@ export class AppError extends Error {
         AppErrorCode.CSC_EMBED_FAILED,
         () => 400 as const,
       )
-      .with(AppErrorCode.UNAUTHORIZED, () => 401 as const)
+      .with(AppErrorCode.UNAUTHORIZED, AppErrorCode.TWO_FACTOR_AUTH_FAILED, () => 401 as const)
       .with(AppErrorCode.FORBIDDEN, AppErrorCode.SENDER_DISABLED, AppErrorCode.CSC_UNLICENSED, () => 403 as const)
       .with(AppErrorCode.NOT_FOUND, () => 404 as const)
+      .with(AppErrorCode.TOO_MANY_REQUESTS, () => 429 as const)
       .with(AppErrorCode.NOT_IMPLEMENTED, () => 501 as const)
       .otherwise(() => 500 as const);
 

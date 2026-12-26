@@ -638,6 +638,7 @@ export const templateRouter = router({
         signedFieldValues,
         templateUpdatedAt,
         nextSigner,
+        esignConsent,
       } = input;
 
       ctx.logger.info({
@@ -661,6 +662,7 @@ export const templateRouter = router({
             }
           : undefined,
         nextSigner,
+        esignConsent,
         requestMetadata: ctx.metadata,
       });
     }),

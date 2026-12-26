@@ -10,10 +10,11 @@ interface TabsProps extends React.HTMLAttributes<HTMLDivElement> {
   children: React.ReactNode;
 }
 
-interface TabsContextValue {
+type TabsContextValue = {
+  baseId: string;
   value: string;
   onValueChange: (value: string) => void;
-}
+};
 
 const TabsContext = React.createContext<TabsContextValue | undefined>(undefined);
 
@@ -26,6 +27,7 @@ function useTabs() {
 }
 
 export function Tabs({ defaultValue, value, onValueChange, children, className, ...props }: TabsProps) {
+  const baseId = React.useId();
   const [tabValue, setTabValue] = React.useState(defaultValue || '');
 
   const handleValueChange = React.useCallback(
@@ -38,10 +40,11 @@ export function Tabs({ defaultValue, value, onValueChange, children, className, 
 
   const contextValue = React.useMemo(
     () => ({
+      baseId,
       value: value !== undefined ? value : tabValue,
       onValueChange: handleValueChange,
     }),
-    [value, tabValue, handleValueChange],
+    [baseId, value, tabValue, handleValueChange],
   );
 
   return (
@@ -57,9 +60,54 @@ interface TabsListProps extends React.HTMLAttributes<HTMLDivElement> {
   children: React.ReactNode;
 }
 
-export function TabsList({ children, className, ...props }: TabsListProps) {
+export function TabsList({ children, className, onKeyDown, ...props }: TabsListProps) {
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    onKeyDown?.(event);
+
+    if (event.defaultPrevented) {
+      return;
+    }
+
+    const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
+    if (!keys.includes(event.key)) {
+      return;
+    }
+
+    const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:not([disabled])'));
+    if (tabs.length === 0) {
+      return;
+    }
+
+    const currentIndex = tabs.indexOf(document.activeElement as HTMLButtonElement);
+    if (currentIndex === -1) {
+      return;
+    }
+
+    event.preventDefault();
+
+    let nextIndex = currentIndex;
+    if (event.key === 'ArrowRight') {
+      nextIndex = (currentIndex + 1) % tabs.length;
+    } else if (event.key === 'ArrowLeft') {
+      nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+    } else if (event.key === 'Home') {
+      nextIndex = 0;
+    } else if (event.key === 'End') {
+      nextIndex = tabs.length - 1;
+    }
+
+    const nextTab = tabs[nextIndex];
+    nextTab?.focus();
+    nextTab?.click();
+  };
+
   return (
-    <div className={cn('flex flex-wrap border-border border-b', className)} role="tablist" {...props}>
+    <div
+      className={cn('flex flex-wrap border-border border-b', className)}
+      role="tablist"
+      onKeyDown={handleKeyDown}
+      {...props}
+    >
       {children}
     </div>
   );
@@ -72,18 +120,21 @@ interface TabsTriggerProps extends React.ButtonHTMLAttributes<HTMLButtonElement>
 }
 
 export function TabsTrigger({ value, icon, children, className, ...props }: TabsTriggerProps) {
-  const { value: selectedValue, onValueChange } = useTabs();
+  const { baseId, value: selectedValue, onValueChange } = useTabs();
   const isSelected = selectedValue === value;
 
   return (
     <button
+      id={`${baseId}-tab-${value}`}
       role="tab"
       type="button"
+      tabIndex={isSelected ? 0 : -1}
       aria-selected={isSelected}
+      aria-controls={isSelected ? `${baseId}-panel-${value}` : undefined}
       data-state={isSelected ? 'active' : 'inactive'}
       onClick={() => onValueChange(value)}
       className={cn(
-        'relative flex items-center px-4 py-3 font-medium text-sm transition-all',
+        'relative flex min-h-11 min-w-11 items-center px-4 py-3 font-medium text-sm transition-all',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
         isSelected ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
         className,
@@ -115,7 +166,7 @@ interface TabsContentProps extends React.HTMLAttributes<HTMLDivElement> {
 }
 
 export function TabsContent({ value, children, className, ...props }: TabsContentProps) {
-  const { value: selectedValue } = useTabs();
+  const { baseId, value: selectedValue } = useTabs();
   const isSelected = selectedValue === value;
 
   if (!isSelected) {
@@ -123,7 +174,14 @@ export function TabsContent({ value, children, className, ...props }: TabsConten
   }
 
   return (
-    <div role="tabpanel" data-state={isSelected ? 'active' : 'inactive'} className={cn('mt-4', className)} {...props}>
+    <div
+      id={`${baseId}-panel-${value}`}
+      role="tabpanel"
+      aria-labelledby={`${baseId}-tab-${value}`}
+      data-state={isSelected ? 'active' : 'inactive'}
+      className={cn('mt-4', className)}
+      {...props}
+    >
       {children}
     </div>
   );

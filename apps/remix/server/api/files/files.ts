@@ -12,6 +12,7 @@ import {
 import { verifyEmbeddingPresignToken } from '@documenso/lib/server-only/embedding-presign/verify-embedding-presign-token';
 import { assertRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limit-middleware';
 import { verifyAccess2FACodeRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limits';
+import { findSmsOtpWebhook, maskSmsDestination, verifySmsOtpCode } from '@documenso/lib/server-only/sms-otp/sms-otp';
 import { DOCUMENT_AUDIT_LOG_TYPE } from '@documenso/lib/types/document-audit-logs';
 import { DocumentAuth } from '@documenso/lib/types/document-auth';
 import { putNormalizedPdfFileServerSide } from '@documenso/lib/universal/upload/put-file.server';
@@ -20,7 +21,7 @@ import { extractDocumentAuthMethods } from '@documenso/lib/utils/document-auth';
 import { isRecipientExpired } from '@documenso/lib/utils/recipients';
 import { prisma } from '@documenso/prisma';
 import { sValidator } from '@hono/standard-validator';
-import { DocumentStatus, type Prisma, SigningStatus } from '@prisma/client';
+import { DocumentStatus, EnvelopeType, type Prisma, SigningStatus } from '@prisma/client';
 import { Hono } from 'hono';
 import { z } from 'zod';
 
@@ -279,7 +280,7 @@ export const filesRoute = new Hono<HonoEnv>()
       'json',
       z.object({
         code: z.string().min(1).max(32),
-        method: z.enum(['email', 'authenticator', 'external']).default('email'),
+        method: z.enum(['email', 'authenticator', 'external', 'sms']).default('email'),
       }),
     ),
     async (c) => {
@@ -302,6 +303,8 @@ export const filesRoute = new Hono<HonoEnv>()
           envelope: {
             select: {
               id: true,
+              type: true,
+              teamId: true,
               status: true,
               authOptions: true,
             },
@@ -327,7 +330,85 @@ export const filesRoute = new Hono<HonoEnv>()
           isRecipientExpired(recipient));
 
       try {
-        if (method === 'email' && isTerminalExternal2FA) {
+        if (method === 'sms') {
+          const allowsSmsOtp =
+            recipient.envelope.type === EnvelopeType.DOCUMENT &&
+            (derivedRecipientAccessAuth.includes(DocumentAuth.EXTERNAL_TWO_FACTOR_AUTH) ||
+              derivedRecipientAccessAuth.includes(DocumentAuth.TWO_FACTOR_AUTH));
+
+          if (!allowsSmsOtp) {
+            throw new AppError(AppErrorCode.INVALID_REQUEST, {
+              message: 'Verification method unavailable',
+            });
+          }
+
+          const smsWebhook = await findSmsOtpWebhook(recipient.envelope.teamId);
+
+          if (!smsWebhook) {
+            throw new AppError(AppErrorCode.INVALID_REQUEST, {
+              message: 'Verification method unavailable',
+            });
+          }
+
+          // Share the unified per-recipient verification attempt counter across all OTP methods.
+          assertRateLimit(
+            await verifyAccess2FACodeRateLimit.check({
+              ip: requestMetadata?.ipAddress ?? 'unknown',
+              identifier: String(recipient.id),
+            }),
+          );
+
+          const isValidSmsOtp = await verifySmsOtpCode({
+            envelopeId: recipient.envelope.id,
+            recipientId: recipient.id,
+            code,
+            ipAddress: requestMetadata?.ipAddress ?? 'unknown',
+            skipRateLimit: true,
+          });
+
+          if (!isValidSmsOtp) {
+            await prisma.documentAuditLog.create({
+              data: createDocumentAuditLogData({
+                type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_ACCESS_AUTH_2FA_FAILED,
+                envelopeId: recipient.envelope.id,
+                user: {
+                  email: recipient.email,
+                  name: recipient.name,
+                },
+                requestMetadata,
+                data: {
+                  recipientId: recipient.id,
+                  recipientName: recipient.name,
+                  recipientEmail: recipient.email,
+                  method: 'external',
+                },
+              }),
+            });
+
+            throw new AppError(AppErrorCode.TWO_FACTOR_AUTH_FAILED, {
+              message: 'Invalid SMS verification code',
+            });
+          }
+
+          await prisma.documentAuditLog.create({
+            data: createDocumentAuditLogData({
+              type: DOCUMENT_AUDIT_LOG_TYPE.SMS_OTP_VERIFIED,
+              envelopeId: recipient.envelope.id,
+              user: {
+                email: recipient.email,
+                name: recipient.name,
+              },
+              requestMetadata,
+              data: {
+                recipientId: recipient.id,
+                recipientName: recipient.name,
+                recipientEmail: recipient.email,
+                channel: 'sms',
+                destinationMasked: maskSmsDestination(`ref:recipient_${recipient.id}`),
+              },
+            }),
+          });
+        } else if (method === 'email' && isTerminalExternal2FA) {
           assertRateLimit(
             await verifyAccess2FACodeRateLimit.check({
               ip: requestMetadata?.ipAddress ?? 'unknown',
@@ -407,7 +488,7 @@ export const filesRoute = new Hono<HonoEnv>()
           return c.json({ error: body.message, code: error.code }, status);
         }
 
-        return c.json({ error: 'OTP verification failed' }, 403);
+        return c.json({ error: 'Service temporarily unavailable' }, 503);
       }
 
       const cookieValue = createRecipientOtpSessionCookieValue({

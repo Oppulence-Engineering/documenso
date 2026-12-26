@@ -32,6 +32,8 @@ describe('certificate evidentiary metadata', () => {
   it('maps recipient authentication methods into normalized evidentiary modes', () => {
     expect(resolveRecipientAuthMode({ actionAuthMethod: 'PASSKEY' })).toBe('PASSKEY');
     expect(resolveRecipientAuthMode({ actionAuthMethod: 'TWO_FACTOR_AUTH' })).toBe('EMAIL_OTP');
+    expect(resolveRecipientAuthMode({ usedSmsOtp: true, accessAuthMethod: 'TWO_FACTOR_AUTH' })).toBe('SMS_OTP');
+    expect(resolveRecipientAuthMode({ usedSmsOtp: true })).toBe('SMS_OTP');
     expect(resolveRecipientAuthMode({ usedExternal2FA: true })).toBe('EXTERNAL_IDV');
     expect(resolveRecipientAuthMode({ accessAuthMethod: 'TWO_FACTOR_AUTH' })).toBe('EMAIL_OTP');
     expect(resolveRecipientAuthMode({ accessAuthMethod: 'ACCOUNT' })).toBe('ACCOUNT');
@@ -55,6 +57,22 @@ describe('certificate evidentiary metadata', () => {
       userAgent: 'Mozilla/5.0 TestBrowser',
     });
     expect(JSON.stringify(summary)).not.toContain('customText');
+
+    // Rejected/uncompleted recipients with only an openedLog must never receive fabricated ESIGN consent.
+    const rejectedSummary = buildEsignConsentSummary({
+      completedLog: null,
+      openedLog: {
+        createdAt: consentedAt,
+        ipAddress: '203.0.113.42',
+        userAgent: 'Mozilla/5.0 TestBrowser',
+      },
+    });
+
+    expect(rejectedSummary).toEqual({
+      consentedAtIso: null,
+      ipAddress: null,
+      userAgent: null,
+    });
   });
 
   it('extracts preSealSha256 from stored EnvelopeSealProof JSON safely', () => {

@@ -19,7 +19,7 @@ import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Team name** | 3-30 characters                                                                                                                                                            |
 | **Team URL**  | 3-30 characters; lowercase letters, numbers, dashes, and underscores only.<br />Cannot start or end with dashes or underscores.<br />No consecutive dashes or underscores. |
-| **Teams**     | Maximum number depends on your plan                                                                                                                                        |
+| **Teams**     | Maximum number is configured per organisation in [Organisation Limits](/docs/self-hosting/configuration/organisation-limits)                                                |
 
 ## Create a Team
 
@@ -41,7 +41,7 @@ import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 Fill in the required information:
 
 - **Team Name**: A display name for your team (3-30 characters)
-- **Team URL**: A unique identifier used in URLs like `app.documenso.com/t/your-team-url`
+- **Team URL**: A unique identifier used in URLs like `https://<your-domain>/t/your-team-url`
 
 The Team URL is automatically generated from your team name, but you can customize it.
 
@@ -163,4 +163,3 @@ To configure a team email:
 
 - [Manage Members](/docs/users/organisations/members) - Add team members and configure their roles
 - [Create Templates](/docs/users/templates/create) - Set up reusable document templates for your team
-- [Single Sign-On](/docs/users/organisations/single-sign-on) - Configure SSO for your organisation

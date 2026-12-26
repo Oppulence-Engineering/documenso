@@ -46,7 +46,7 @@ export const EnvelopeSignerHeader = () => {
               dimensions={getBrandingLogoDimensions(envelopeData.settings.brandingLogo)}
             />
           ) : (
-            <Link to="/" className="flex-shrink-0">
+            <Link to="/" className="inline-flex min-h-11 min-w-11 flex-shrink-0 items-center justify-center">
               <BrandingLogo className="hidden h-5 w-auto md:block" />
               <BrandingLogoIcon className="h-6 w-auto md:hidden" />
             </Link>
@@ -100,7 +100,7 @@ const MobileDropdownMenu = () => {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="sm">
+        <Button variant="outline" className="min-h-11 min-w-11 px-3">
           <Trans>Actions</Trans>
         </Button>
       </DropdownMenuTrigger>

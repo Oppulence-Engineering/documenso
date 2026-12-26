@@ -91,6 +91,13 @@ export const ZCreateDocumentFromDirectTemplateRequestSchema = z.object({
       name: z.string().min(1).max(255),
     })
     .optional(),
+  esignConsent: z
+    .object({
+      accepted: z.literal(true),
+      consentedAtIso: z.string().datetime().optional(),
+      disclosureVersion: z.string().max(64).optional(),
+    })
+    .optional(),
 });
 
 export const ZCreateDocumentFromTemplateRequestSchema = z.object({

@@ -13,7 +13,7 @@ export const createEnvelopeFieldsRoute = authenticatedProcedure
   .output(ZCreateEnvelopeFieldsResponseSchema)
   .mutation(async ({ input, ctx }) => {
     const { user, teamId, metadata } = ctx;
-    const { envelopeId, data: fields } = input;
+    const { envelopeId, coordinateSpace, data: fields } = input;
 
     ctx.logger.info({
       input: {
@@ -28,6 +28,7 @@ export const createEnvelopeFieldsRoute = authenticatedProcedure
         type: 'envelopeId',
         id: envelopeId,
       },
+      coordinateSpace,
       fields,
       requestMetadata: metadata,
     });

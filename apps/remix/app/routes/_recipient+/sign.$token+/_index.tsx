@@ -16,6 +16,7 @@ import { getNextPendingRecipient } from '@documenso/lib/server-only/recipient/ge
 import { getRecipientByToken } from '@documenso/lib/server-only/recipient/get-recipient-by-token';
 import { getRecipientSignatures } from '@documenso/lib/server-only/recipient/get-recipient-signatures';
 import { getRecipientsForAssistant } from '@documenso/lib/server-only/recipient/get-recipients-for-assistant';
+import { findSmsOtpWebhook } from '@documenso/lib/server-only/sms-otp/sms-otp';
 import { getTeamSettings } from '@documenso/lib/server-only/team/get-team-settings';
 import { assertSenderNotDisabled } from '@documenso/lib/server-only/user/assert-user-not-disabled';
 import { getUserByEmail } from '@documenso/lib/server-only/user/get-user-by-email';
@@ -41,6 +42,7 @@ import { DocumentSigningProvider } from '~/components/general/document-signing/d
 import { DocumentSigningSenderDisabledPage } from '~/components/general/document-signing/document-signing-sender-disabled-page';
 import { EnvelopeSigningProvider } from '~/components/general/document-signing/envelope-signing-provider';
 import { RecipientBranding } from '~/components/general/recipient-branding';
+import { useActivateRecipientLocale } from '~/hooks/use-activate-recipient-locale';
 import { useCspNonce } from '~/utils/nonce';
 import { superLoaderJson, useSuperLoaderData } from '~/utils/super-json-loader';
 
@@ -366,11 +368,17 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
       },
     },
     select: {
+      signingStatus: true,
+      expiresAt: true,
+      authOptions: true,
       envelope: {
         select: {
           internalVersion: true,
           teamId: true,
           userId: true,
+          status: true,
+          deletedAt: true,
+          authOptions: true,
         },
       },
     },
@@ -397,6 +405,23 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
     teamId: foundRecipient.envelope.teamId,
   });
 
+  const { derivedRecipientAccessAuth: foundAccessAuth } = extractDocumentAuthMethods({
+    documentAuth: foundRecipient.envelope.authOptions,
+    recipientAuth: foundRecipient.authOptions,
+  });
+
+  const isNonTerminal2FARecipient =
+    foundRecipient.signingStatus === SigningStatus.NOT_SIGNED &&
+    !isRecipientExpired(foundRecipient) &&
+    !foundRecipient.envelope.deletedAt &&
+    foundRecipient.envelope.status === DocumentStatus.PENDING &&
+    (foundAccessAuth.includes(DocumentAccessAuth.TWO_FACTOR_AUTH) ||
+      foundAccessAuth.includes(DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH));
+
+  const hasSmsOtpWebhook = isNonTerminal2FARecipient
+    ? Boolean(await findSmsOtpWebhook(foundRecipient.envelope.teamId))
+    : false;
+
   if (foundRecipient.envelope.internalVersion === 2) {
     const payloadV2 = await handleV2Loader(loaderArgs);
     const responseInit =
@@ -414,6 +439,7 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
         isSenderDisabled: false,
         version: 2,
         payload: payloadV2,
+        hasSmsOtpWebhook,
         branding,
       } as const,
       responseInit,
@@ -436,6 +462,7 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
       isSenderDisabled: false,
       version: 1,
       payload: payloadV1,
+      hasSmsOtpWebhook,
       branding,
     } as const,
     responseInit,
@@ -446,6 +473,18 @@ export default function SigningPage() {
   const data = useSuperLoaderData<typeof loader>();
   const cspNonce = useCspNonce();
 
+  const recipientLanguage = !data.isSenderDisabled
+    ? data.version === 2
+      ? data.payload.isDocumentAccessValid
+        ? data.payload.envelopeForSigning.envelope.documentMeta?.language
+        : undefined
+      : data.payload.isDocumentAccessValid
+        ? data.payload.document.documentMeta?.language
+        : undefined
+    : undefined;
+
+  useActivateRecipientLocale(recipientLanguage);
+
   if (data.isSenderDisabled) {
     return <DocumentSigningSenderDisabledPage />;
   }
@@ -453,12 +492,22 @@ export default function SigningPage() {
   return (
     <>
       <RecipientBranding branding={data.branding} cspNonce={cspNonce} />
-      {data.version === 2 ? <SigningPageV2 data={data.payload} /> : <SigningPageV1 data={data.payload} />}
+      {data.version === 2 ? (
+        <SigningPageV2 data={data.payload} hasSmsOtpWebhook={data.hasSmsOtpWebhook} />
+      ) : (
+        <SigningPageV1 data={data.payload} hasSmsOtpWebhook={data.hasSmsOtpWebhook} />
+      )}
     </>
   );
 }
 
-const SigningPageV1 = ({ data }: { data: Awaited<ReturnType<typeof handleV1Loader>> }) => {
+const SigningPageV1 = ({
+  data,
+  hasSmsOtpWebhook,
+}: {
+  data: Awaited<ReturnType<typeof handleV1Loader>>;
+  hasSmsOtpWebhook: boolean;
+}) => {
   const { sessionData } = useOptionalSession();
 
   const user = sessionData?.user;
@@ -470,6 +519,7 @@ const SigningPageV1 = ({ data }: { data: Awaited<ReturnType<typeof handleV1Loade
           token={data.token}
           email={data.recipientEmail}
           requiredAccessAuth={data.derivedRecipientAccessAuth}
+          hasSmsOtpWebhook={hasSmsOtpWebhook}
         />
       );
     }
@@ -537,7 +587,12 @@ const SigningPageV1 = ({ data }: { data: Awaited<ReturnType<typeof handleV1Loade
       uploadSignatureEnabled={document.documentMeta?.uploadSignatureEnabled}
       drawSignatureEnabled={document.documentMeta?.drawSignatureEnabled}
     >
-      <DocumentSigningAuthProvider documentAuthOptions={document.authOptions} recipient={recipient} user={user}>
+      <DocumentSigningAuthProvider
+        documentAuthOptions={document.authOptions}
+        recipient={recipient}
+        hasSmsOtpWebhook={hasSmsOtpWebhook}
+        user={user}
+      >
         {sessionData?.user && <AuthenticatedHeader />}
 
         <div className="mt-8 mb-8 px-4 md:mt-12 md:mb-12 md:px-8">
@@ -558,7 +613,13 @@ const SigningPageV1 = ({ data }: { data: Awaited<ReturnType<typeof handleV1Loade
   );
 };
 
-const SigningPageV2 = ({ data }: { data: Awaited<ReturnType<typeof handleV2Loader>> }) => {
+const SigningPageV2 = ({
+  data,
+  hasSmsOtpWebhook,
+}: {
+  data: Awaited<ReturnType<typeof handleV2Loader>>;
+  hasSmsOtpWebhook: boolean;
+}) => {
   const { sessionData } = useOptionalSession();
   const user = sessionData?.user;
 
@@ -569,6 +630,7 @@ const SigningPageV2 = ({ data }: { data: Awaited<ReturnType<typeof handleV2Loade
           token={data.token}
           email={data.recipientEmail}
           requiredAccessAuth={data.derivedRecipientAccessAuth}
+          hasSmsOtpWebhook={hasSmsOtpWebhook}
         />
       );
     }
@@ -622,7 +684,12 @@ const SigningPageV2 = ({ data }: { data: Awaited<ReturnType<typeof handleV2Loade
       fullName={user?.email === recipient.email ? user?.name : recipient.name}
       signature={user?.email === recipient.email ? user?.signature : undefined}
     >
-      <DocumentSigningAuthProvider documentAuthOptions={envelope.authOptions} recipient={recipient} user={user}>
+      <DocumentSigningAuthProvider
+        documentAuthOptions={envelope.authOptions}
+        recipient={recipient}
+        hasSmsOtpWebhook={hasSmsOtpWebhook}
+        user={user}
+      >
         <EnvelopeRenderProvider
           version="current"
           envelope={envelope}

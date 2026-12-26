@@ -6,6 +6,7 @@ import { expect, test } from '@playwright/test';
 import { FieldType } from '@prisma/client';
 
 import { apiSignin, apiSignout } from '../fixtures/authentication';
+import { acceptEsignConsentIfVisible } from '../fixtures/envelope-signing';
 import { signSignaturePad } from '../fixtures/signature';
 
 test.describe.configure({ mode: 'parallel', timeout: 60000 });
@@ -44,6 +45,7 @@ test('[DOCUMENT_AUTH]: should allow signing when no auth setup', async ({ page }
     }
 
     await page.getByRole('button', { name: 'Complete' }).click();
+    await acceptEsignConsentIfVisible(page);
     await page.getByRole('button', { name: 'Sign' }).click();
     await page.waitForURL(`${signUrl}/complete`);
   }
@@ -94,6 +96,7 @@ test('[DOCUMENT_AUTH]: should allow signing with valid global auth', async ({ pa
   }
 
   await page.getByRole('button', { name: 'Complete' }).click();
+  await acceptEsignConsentIfVisible(page);
   await page.getByRole('button', { name: 'Sign' }).click();
   await page.waitForURL(`${signUrl}/complete`);
 });
@@ -246,6 +249,7 @@ test('[DOCUMENT_AUTH]: should allow field signing when required for recipient au
     }
 
     await page.getByRole('button', { name: 'Complete' }).click();
+    await acceptEsignConsentIfVisible(page);
     await page.getByRole('button', { name: 'Sign' }).click();
     await page.waitForURL(`${signUrl}/complete`);
 
@@ -344,6 +348,7 @@ test('[DOCUMENT_AUTH]: should allow field signing when required for recipient an
     }
 
     await page.getByRole('button', { name: 'Complete' }).click();
+    await acceptEsignConsentIfVisible(page);
     await page.getByRole('button', { name: 'Sign' }).click();
     await page.waitForURL(`${signUrl}/complete`);
 

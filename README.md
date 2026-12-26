@@ -1,17 +1,16 @@
-# Documenso — Oppulence Engineering fork
+# Oppulence Sign (`Oppulence-Engineering/documenso`)
 
-A self-hosted fork of [Documenso](https://github.com/documenso/documenso), the
-open-source document signing platform, based on
-[Hill's AGPL-only fork](https://github.com/hillmarkets/documenso) and maintained
-by **Oppulence Engineering** (`Oppulence-Engineering/documenso`). It tracks
-upstream `main` and preserves the instance-wide multi-tenant API.
+A pure **AGPL-3.0** self-hosted document signing platform maintained by
+**Oppulence Engineering** (`Oppulence-Engineering/documenso`), forked from
+[Documenso](https://github.com/documenso/documenso) with instance- and
+organisation-scoped multi-tenant APIs, PAdES-B-LTA signing, AWS SESv2 transport,
+dual-tier S3 Object Lock (WORM) archival, hardened Gotenberg 8 PDF conversion,
+and public zero-upload SHA-256 verification.
 
-This repository is **AGPL-3.0 only** (see [LICENSE](LICENSE)). Upstream's
-commercially licensed `packages/ee` (Stripe billing, email domains, Cloud
-Signature Consortium signing, SSO portal) has been removed rather than left
-inert, so the tree contains no code that requires a Documenso Enterprise
-subscription. The `Subscription` and `SubscriptionClaim` models remain because
-organisation feature flags and limits live on them; billing itself is gone.
+This repository is **AGPL-3.0 only** (see [LICENSE](LICENSE)). All commercially
+licensed upstream features (Stripe billing, commercial SSO portal, CSC QES
+adapters, and license key checks) are excluded so the entire repository runs
+strictly under AGPL-3.0 (enforced in CI by `scripts/check-agpl-boundary.mjs`).
 
 ## What's different from upstream
 
@@ -49,9 +48,8 @@ Design notes and known limitations:
 - **American English.** Upstream writes its source strings in British English
   and relies on Crowdin to translate the `en` locale to US spelling.
   `scripts/americanize-en-catalog.mjs` closes the gap after each upstream sync.
-- **Enterprise package removed.** Details and behaviour changes (for example,
-  organisation member caps are no longer enforced) in
-  [`docs/superpowers/specs/2026-09-19-remove-enterprise-package-design.md`](docs/superpowers/specs/2026-09-19-remove-enterprise-package-design.md).
+- **Pure AGPL-3.0 boundary.** `scripts/check-agpl-boundary.mjs` verifies on
+  every push/PR that zero commercial license modules or headers enter the tree.
 - **CI runs on GitHub-hosted runners.** E2E is split across API and three UI
   shards; images publish to GitHub Container Registry under
   `ghcr.io/oppulence-engineering/documenso`.
@@ -111,44 +109,26 @@ NODE_OPTIONS='--import tsx' NODE_ENV=test npx dotenv -e ../../.env -- \
   npx playwright test --project=api
 ```
 
-### Keeping up with upstream (Documenso & Hill remotes)
+### Keeping up with upstream
 
-Track both upstream `documenso/documenso` and `hillmarkets/documenso` so you
-can sync core releases from upstream and cleanly cherry-pick instance-API
-updates from Hill:
+Track upstream `documenso/documenso` so you can sync core AGPL releases cleanly:
 
 ```sh
 git remote add upstream https://github.com/documenso/documenso.git   # once
-git remote add hill https://github.com/hillmarkets/documenso.git     # once
-git fetch upstream hill
-```
-
-To merge upstream Documenso releases:
-
-```sh
+git fetch upstream
 git merge upstream/main
 node scripts/americanize-en-catalog.mjs
+node scripts/check-agpl-boundary.mjs
 ```
-
-To cherry-pick or merge instance-API fixes from Hill:
-
-```sh
-git log --oneline main..hill/main
-git cherry-pick <commit-sha>
-```
-
-Conflicts are most likely in files that used to import `@documenso/ee` — never
-re-introduce `packages/ee` during merges.
 
 ## Deployment
 
 Multi-arch (amd64 + arm64) images are published to
 `ghcr.io/oppulence-engineering/documenso` on every `v*` tag (`latest` for stable
 releases, `rc` for release candidates, plus the version and commit SHA).
-`docker/production/compose.yml` is a starting point for a single-host
-deployment; upstream's
-[self-hosting documentation](https://docs.documenso.com/docs/self-hosting)
-applies to this fork with the exception of anything under "Enterprise".
+`docker/production/compose.yml` and `deploy/k8s/` provide production deployment
+manifests; see [`ARCHITECTURE.md`](ARCHITECTURE.md) and [`SIGNING.md`](SIGNING.md)
+for full runtime, HSM signing, and verification details.
 
 Configuration is entirely through environment variables; `.env.example` lists
 them all.
@@ -179,7 +159,7 @@ by a Google Cloud HSM asymmetric key and configure:
 - **Durable Jobs (`bullmq`):** Set `NEXT_PRIVATE_JOBS_PROVIDER=bullmq` with Valkey/Redis (`--maxmemory-policy noeviction`) so PDF sealing and Standard Webhooks V2 deliveries survive restarts and retry over 24 hours into the DLQ. In `docker/production/compose.yml`, enable the bundled services via `docker compose -f docker/production/compose.yml --profile full up -d` (or `--profile bullmq` / `--profile gotenberg` individually).
 - **Cloudflare R2 12-Month Hot-Tier Lifecycle:** All uploaded and sealed PDFs are written under tenant-isolated `org_<organisationId>/team_<teamId>/` object keys. Configure your R2 bucket lifecycle rule to retain objects in Standard (hot) storage for at least **365 days** before transitioning to Infrequent Access or cold archival, avoiding early-retrieval fees on active signing and audit downloads.
 - **AWS SESv2 `NONE` Opt-Out (July 2026 Essentials Default):** When relaying transactional signing emails through AWS SESv2 SMTP, explicitly opt out of the paid Essentials / Virtual Deliverability Manager default (`VdmEnabled=DISABLED` / tier `NONE` on account and configuration sets) so per-message billing stays at base SES rates instead of the `$0.16/1K` Essentials add-on.
-- **Hardened Gotenberg Sidecar:** The production Compose `gotenberg` profile runs with `--api-enable-basic-auth`, `--libreoffice-deny-private-ips`, `--pdfengines-disable-routes`, `--webhook-disable`, `--api-timeout=60s`, and a `1536M` memory cap.
+- **Hardened Gotenberg Sidecar:** The production Compose `gotenberg` profile runs with `--api-enable-basic-auth`, `--libreoffice-deny-private-ips`, `--libreoffice-max-queue-size=10`, `--pdfengines-disable-routes`, `--webhook-disable`, `--api-timeout=45s`, and a `1536M` memory cap.
 
 ## Troubleshooting
 

@@ -37,6 +37,22 @@ export const requestExternal2FACodeRateLimit = createRateLimit({
   window: '15m',
 });
 
+export const requestSmsOtpRateLimit = createRateLimit({
+  action: 'auth.request-sms-otp',
+  failClosed: true,
+  max: 3,
+  globalMax: 20,
+  window: '15m',
+});
+
+export const verifySmsOtpRateLimit = createRateLimit({
+  action: 'recipient.verify-sms-otp',
+  failClosed: true,
+  max: 5,
+  globalMax: 50,
+  window: '15m',
+});
+
 // ---- Auth (Tier 2 - Unauthenticated) ----
 
 export const loginRateLimit = createRateLimit({
@@ -180,5 +196,17 @@ export const fileUploadRateLimit = createRateLimit({
 export const envelopeContentRateLimit = createRateLimit({
   action: 'api.envelope-content',
   max: 20,
+  window: '1m',
+});
+
+export const publicVerifyRateLimit = createRateLimit({
+  action: 'api.public-verify',
+  max: 60,
+  window: '1m',
+});
+
+export const sesSnsWebhookRateLimit = createRateLimit({
+  action: 'webhook.ses-sns',
+  max: 120,
   window: '1m',
 });

@@ -7,23 +7,15 @@ import { Callout } from 'fumadocs-ui/components/callout';
 
 ## Check the Sender Domain
 
-All email sent by Documenso originates from one of the following domains. If you receive an email claiming to be from Documenso and the sender address does not end in one of these domains, treat it as suspicious.
+All email sent by a self-hosted Documenso instance originates from the domain configured in `NEXT_PRIVATE_SMTP_FROM_ADDRESS` (or an organisation's configured per-organisation AWS SESv2 / SMTP transport domain). If you receive an email claiming to be from your organisation's Documenso instance and the sender address does not match its configured sending domain, treat it as suspicious.
 
-| Domain                   | Used for                                                       |
-| ------------------------ | -------------------------------------------------------------- |
-| `app.documenso.com`      | Transactional email                                            |
-| `documensomail.com`      | Transactional email                                            |
-| `documensoemail.com`     | Transactional email                                            |
-| Custom domain            | [Enterprise organisations](/docs/users/organisations/email-domains) using a custom email domain |
-
-Typical sender addresses include:
-
-- `noreply@app.documenso.com`
-- `noreply@free.documensomail.com`
-- `noreply@send.documensoemail.com`
+| Domain                                   | Used for                                                                   |
+| ---------------------------------------- | -------------------------------------------------------------------------- |
+| Instance `NEXT_PRIVATE_SMTP_FROM_ADDRESS` | Instance-wide transactional email (account verification, password reset)   |
+| Organisation custom domain               | Organisations configured with per-organisation AWS SESv2 or SMTP transports |
 
 <Callout type="warn">
-  A misspelling such as `documenso-email.com`, `documensoemaiI.com` (capital i instead of l), or any other variation is not a Documenso domain.
+  Watch for lookalike or misspelled sender domains (for example, substituting an uppercase `I` for a lowercase `l`, adding extra hyphens, or using an unrelated domain). Always confirm that the sender matches your organisation's verified signing domain.
 </Callout>
 
 ## Types of Email Documenso Sends
@@ -46,17 +38,17 @@ Documenso sends email only for the following purposes:
 
 ## How to Tell If an Email Is Legitimate
 
-1. **Check the sender address** — the domain must be `documenso.com` or `documensomail.com`
-2. **Look at the link destination** — hover over any link before clicking; it should point to `app.documenso.com`
-3. **Watch for urgency or threats** — legitimate Documenso emails do not threaten account suspension to pressure you into clicking a link immediately
-4. **Verify the action yourself** — if in doubt, log in to [app.documenso.com](https://app.documenso.com) directly (not via the email link) and check whether the document or notification exists there
+1. **Check the sender address** — the domain must match your organisation's configured `NEXT_PRIVATE_SMTP_FROM_ADDRESS` or per-organisation AWS SESv2 / SMTP sender domain
+2. **Look at the link destination** — hover over any link before clicking; it must point to your instance's configured `NEXT_PUBLIC_WEBAPP_URL`
+3. **Watch for urgency or threats** — legitimate signing notifications do not threaten account suspension to pressure you into clicking a link immediately
+4. **Verify the action yourself** — if in doubt, navigate directly to your self-hosted Documenso URL (not via the email link) and check whether the document or notification exists there
 
 ## Report a Suspicious Email
 
-If you receive an email that appears to impersonate Documenso:
+If you receive an email that appears to impersonate your Documenso instance:
 
 1. Do not click any links or download any attachments
-2. Forward the email as an attachment to **support@documenso.com**
+2. Forward the email as an attachment to your organisation's security or IT administrator
 3. Delete the email from your inbox
 
 You can also report phishing emails directly to your email provider using their built-in reporting tools.

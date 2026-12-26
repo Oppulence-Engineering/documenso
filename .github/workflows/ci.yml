@@ -91,6 +91,21 @@ jobs:
             packages/lib/server-only/cert/cert-status.test.ts \
             packages/lib/server-only/cert/cert-expiry-alert.test.ts
 
+      - name: Drill 7 — Wave 1 SESv2, WORM archival, Gotenberg hardening, SMS OTP, ZDR AI, /verify & OpenAPI v2
+        run: |
+          npx vitest run \
+            packages/lib/server-only/email/sesv2-transport.test.ts \
+            packages/lib/server-only/email/ses-sns-bounce.test.ts \
+            packages/lib/universal/upload/providers/s3-archive.test.ts \
+            packages/lib/server-only/document-conversion/conversion-hardening.test.ts \
+            packages/lib/server-only/sms-otp/sms-otp.test.ts \
+            packages/lib/server-only/ai/field-auto-placement.test.ts \
+            packages/lib/server-only/verify/verify-seal-by-sha256.test.ts \
+            packages/lib/utils/locale-resolver.test.ts \
+            packages/lib/utils/accessible-field-order.test.ts \
+            packages/lib/utils/signing-session-draft.test.ts
+          npx tsx scripts/verify-openapi-v2.mjs
+
   build_app:
     name: Build App
     runs-on: ubuntu-latest

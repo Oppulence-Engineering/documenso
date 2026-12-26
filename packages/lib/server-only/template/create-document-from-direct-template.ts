@@ -93,6 +93,11 @@ export type CreateDocumentFromDirectTemplateOptions = {
     email: string;
     name: string;
   };
+  esignConsent?: {
+    accepted: true;
+    consentedAtIso?: string;
+    disclosureVersion?: string;
+  };
 };
 
 type CreatedDirectRecipientField = {
@@ -117,6 +122,7 @@ export const createDocumentFromDirectTemplate = async ({
   signedFieldValues,
   templateUpdatedAt,
   nextSigner,
+  esignConsent,
   requestMetadata,
   user,
 }: CreateDocumentFromDirectTemplateOptions): Promise<TCreateDocumentFromDirectTemplateResponse> => {
@@ -951,6 +957,15 @@ export const createDocumentFromDirectTemplate = async ({
           recipientName: createdDirectRecipient.name,
           recipientRole: createdDirectRecipient.role,
           actionAuth: createdDirectRecipient.authOptions?.actionAuth ?? [],
+          ...(esignConsent?.accepted
+            ? {
+                esignConsent: {
+                  accepted: true as const,
+                  consentedAtIso: new Date().toISOString(),
+                  disclosureVersion: esignConsent.disclosureVersion ?? 'esign-ueta-v1',
+                },
+              }
+            : {}),
         },
       }),
     ];

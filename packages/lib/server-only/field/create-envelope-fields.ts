@@ -10,6 +10,7 @@ import { EnvelopeType } from '@prisma/client';
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
 import type { EnvelopeIdOptions } from '../../utils/envelope';
+import { normalizeFieldCoordinates, type TFieldCoordinateSpace } from '../../utils/field-coordinates';
 import { assertFieldGroupAllowedForType, assertFieldGroupsValid } from '../../utils/field-groups';
 import { mapFieldToLegacyField } from '../../utils/fields';
 import { canRecipientFieldsBeModified } from '../../utils/recipients';
@@ -25,6 +26,7 @@ type CoordinatePosition = {
   positionY: number;
   width: number;
   height: number;
+  coordinateSpace?: TFieldCoordinateSpace;
 };
 
 type PlaceholderPosition = {
@@ -57,6 +59,7 @@ export interface CreateEnvelopeFieldsOptions {
   userId: number;
   teamId: number;
   id: EnvelopeIdOptions;
+  coordinateSpace?: TFieldCoordinateSpace;
 
   fields: CreateEnvelopeFieldInput[];
   requestMetadata: ApiRequestMetadata;
@@ -70,6 +73,7 @@ export const createEnvelopeFields = async ({
   userId,
   teamId,
   id,
+  coordinateSpace = 'percent',
   fields,
   requestMetadata,
 }: CreateEnvelopeFieldsOptions) => {
@@ -116,21 +120,42 @@ export const createEnvelopeFields = async ({
   }
 
   const hasPlaceholderFields = fields.some((field) => isPlaceholderPosition(field));
+  const targetedNormalizedItemIds = new Set(
+    fields
+      .filter(
+        (field) => !isPlaceholderPosition(field) && (field.coordinateSpace ?? coordinateSpace) === 'normalized_0_1',
+      )
+      .map((field) => field.envelopeItemId || firstEnvelopeItem.id),
+  );
 
   /*
     Cache of loaded PDF documents keyed by envelope item ID.
-    Only loaded when at least one field uses placeholder positioning.
-    We keep the full PDF objects so we can both read text and draw white boxes
-    over resolved placeholders before saving back.
+    Used for placeholder resolution/whiteout and page-count bounds checking on normalized coordinate fields.
   */
   const pdfCache = new Map<string, PDF>();
+  const pageCountCache = new Map<string, number>();
 
-  if (hasPlaceholderFields) {
-    for (const item of envelope.envelopeItems) {
-      const bytes = await getFileServerSide(item.documentData);
+  for (const item of envelope.envelopeItems) {
+    const needsPdfForPlaceholder = hasPlaceholderFields;
+    const needsPageCount = targetedNormalizedItemIds.has(item.id);
+
+    if (!needsPdfForPlaceholder && !needsPageCount) {
+      continue;
+    }
+
+    const bytes = await getFileServerSide(item.documentData);
+
+    if (needsPdfForPlaceholder) {
       const pdfDoc = await PDF.load(new Uint8Array(bytes));
-
       pdfCache.set(item.id, pdfDoc);
+      pageCountCache.set(item.id, pdfDoc.getPageCount());
+      continue;
+    }
+
+    // Only parse real PDF headers for coordinate page bounds so synthetic fixtures without PDF bytes do not break.
+    if (bytes.length >= 4 && Buffer.from(bytes.subarray(0, 4)).toString('ascii') === '%PDF') {
+      const pdfDoc = await PDF.load(new Uint8Array(bytes));
+      pageCountCache.set(item.id, pdfDoc.getPageCount());
     }
   }
 
@@ -250,6 +275,35 @@ export const createEnvelopeFields = async ({
           externalId,
         };
       });
+    }
+
+    const effectiveCoordinateSpace = field.coordinateSpace ?? coordinateSpace;
+
+    if (effectiveCoordinateSpace === 'normalized_0_1') {
+      const normalized = normalizeFieldCoordinates({
+        page: field.page,
+        positionX: field.positionX,
+        positionY: field.positionY,
+        width: field.width,
+        height: field.height,
+        coordinateSpace: effectiveCoordinateSpace,
+        pageCount: pageCountCache.get(envelopeItemId),
+      });
+
+      return {
+        type: field.type,
+        fieldMeta: field.fieldMeta,
+        recipientId: field.recipientId,
+        envelopeItemId,
+        recipientEmail: recipient.email,
+        page: normalized.page,
+        positionX: normalized.positionX,
+        positionY: normalized.positionY,
+        width: normalized.width,
+        height: normalized.height,
+        groupId,
+        externalId,
+      };
     }
 
     return {

@@ -9,6 +9,30 @@ export const ZEnvelopeSealProofItemSchema = z.object({
   byteLength: z.number().int().nonnegative(),
 });
 
+export const ZEnvelopeSealProofArchiveObjectSchema = z.object({
+  name: z.string(),
+  key: z.string(),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  contentMd5: z.string(),
+  byteLength: z.number().int().nonnegative(),
+  versionId: z.string().nullable().optional(),
+});
+
+export const ZEnvelopeSealProofArchiveSchema = z.object({
+  bucket: z.string(),
+  prefix: z.string(),
+  archivedAt: z.string(),
+  postSealSha256: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+  objectLockMode: z.enum(['GOVERNANCE', 'COMPLIANCE']).nullable(),
+  retainUntilDate: z.string().nullable(),
+  objects: z.array(ZEnvelopeSealProofArchiveObjectSchema),
+});
+
+export type EnvelopeSealProofArchive = z.infer<typeof ZEnvelopeSealProofArchiveSchema>;
+
 export const ZEnvelopeSealProofSchema = z.object({
   schemaVersion: z.literal('1.0'),
   envelopeId: z.string(),
@@ -22,6 +46,7 @@ export const ZEnvelopeSealProofSchema = z.object({
   preSealSha256: z.string().regex(/^[a-f0-9]{64}$/),
   postSealSha256: z.string().regex(/^[a-f0-9]{64}$/),
   items: z.array(ZEnvelopeSealProofItemSchema),
+  archive: ZEnvelopeSealProofArchiveSchema.optional(),
 });
 
 export type EnvelopeSealProof = z.infer<typeof ZEnvelopeSealProofSchema>;

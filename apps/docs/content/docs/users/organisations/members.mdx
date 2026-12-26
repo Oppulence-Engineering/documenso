@@ -10,12 +10,12 @@ import { Step, Steps } from 'fumadocs-ui/components/steps';
 
 Organisation members have different permission levels that determine what they can do across the organisation.
 
-| Role        | Manage Settings | Manage Teams | Manage Members | Billing | Delete Organisation |
-| ----------- | --------------- | ------------ | -------------- | ------- | ------------------- |
-| **Owner**   | Yes             | Yes          | Yes            | Yes     | Yes                 |
-| **Admin**   | Yes             | Yes          | Yes            | Yes     | Yes                 |
-| **Manager** | Yes             | Yes          | Yes            | No      | No                  |
-| **Member**  | No              | No           | No             | No      | No                  |
+| Role        | Manage Settings | Manage Teams | Manage Members | Delete Organisation |
+| ----------- | --------------- | ------------ | -------------- | ------------------- |
+| **Owner**   | Yes             | Yes          | Yes            | Yes                 |
+| **Admin**   | Yes             | Yes          | Yes            | Yes                 |
+| **Manager** | Yes             | Yes          | Yes            | No                  |
+| **Member**  | No              | No           | No             | No                  |
 
 <Callout type="info">
   Organisation Admins and Managers automatically receive Team Admin access to all teams in the
@@ -26,7 +26,7 @@ Organisation members have different permission levels that determine what they c
 
 Organisation ownership cannot be transferred through the regular organisation settings. Only a Documenso instance administrator can transfer ownership through the admin panel.
 
-If you are using Documenso Cloud, contact support to request an ownership transfer. If you are self-hosting, an instance administrator can follow the steps below.
+An instance administrator can transfer organisation ownership through the admin panel.
 
 The target user must already be a member of the organisation.
 
@@ -184,15 +184,7 @@ Removing someone from a team doesn't remove them from the organisation. They can
 
 ## Member Limits
 
-Member limits depend on your plan. The Platform plan includes unlimited members but is limited to a single team. The Teams plan includes 5 organisation members, with additional members charged per seat.
-
-| Plan           | Included Members | Teams  | Additional Members |
-| -------------- | ---------------- | ------ | ------------------ |
-| **Platform**   | Unlimited        | 1      | N/A                |
-| **Teams**      | 5                | Custom | Per-seat pricing   |
-| **Enterprise** | Custom           | Custom | Per agreement      |
-
-When you invite new members on a seat-based plan, your billing automatically adjusts. Check your organisation's billing settings to see your current member count and limits.
+Organisation member and team limits are configured per organisation by instance administrators from the admin panel. See [Organisation Limits](/docs/self-hosting/configuration/organisation-limits).
 
 ## Document Visibility
 
@@ -210,5 +202,4 @@ Admins can set default visibility for new documents in team settings.
 
 ## See Also
 
-- [Single Sign-On](/docs/users/organisations/single-sign-on) - Configure SSO for your organisation
 - [Create a Team](/docs/users/organisations/create-team) - Set up additional teams

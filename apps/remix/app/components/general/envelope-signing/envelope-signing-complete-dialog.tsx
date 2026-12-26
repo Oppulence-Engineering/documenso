@@ -4,6 +4,7 @@ import { isBase64Image } from '@documenso/lib/constants/signatures';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import type { TRecipientAccessAuth } from '@documenso/lib/types/document-auth';
 import { mapSecondaryIdToDocumentId } from '@documenso/lib/utils/envelope';
+import { clearSigningSessionDraft, getSafeSessionStorage } from '@documenso/lib/utils/signing-session-draft';
 import { trpc } from '@documenso/trpc/react';
 import { useToast } from '@documenso/ui/primitives/use-toast';
 import { useLingui } from '@lingui/react/macro';
@@ -14,7 +15,10 @@ import { useNavigate, useRevalidator, useSearchParams } from 'react-router';
 import { useEmbedSigningContext } from '~/components/embed/embed-signing-context';
 import { scrollToSigningField } from '~/utils/scroll-to-signing-field';
 
-import { DocumentSigningCompleteDialog } from '../document-signing/document-signing-complete-dialog';
+import {
+  DocumentSigningCompleteDialog,
+  type EsignConsentPayload,
+} from '../document-signing/document-signing-complete-dialog';
 import { useRequiredEnvelopeSigningContext } from '../document-signing/envelope-signing-provider';
 
 export const EnvelopeSignerCompleteDialog = () => {
@@ -73,6 +77,7 @@ export const EnvelopeSignerCompleteDialog = () => {
     nextSigner?: { name: string; email: string },
     accessAuthOptions?: TRecipientAccessAuth,
     recipientDetails?: { name: string; email: string },
+    esignConsent?: EsignConsentPayload,
   ) => {
     try {
       const result = await completeDocument({
@@ -80,8 +85,11 @@ export const EnvelopeSignerCompleteDialog = () => {
         documentId: mapSecondaryIdToDocumentId(envelope.secondaryId),
         accessAuthOptions,
         recipientOverride: recipientDetails,
+        esignConsent,
         ...(nextSigner?.email && nextSigner?.name ? { nextSigner } : {}),
       });
+
+      clearSigningSessionDraft(getSafeSessionStorage(), envelope.id, recipient.id);
 
       // TSP envelopes can't be completed via the SES path; the mutation returns
       // a credential-scope OAuth URL the recipient must follow to acquire a SAD
@@ -151,6 +159,7 @@ export const EnvelopeSignerCompleteDialog = () => {
     nextSigner?: { name: string; email: string },
     accessAuthOptions?: TRecipientAccessAuth,
     recipientDetails?: { name: string; email: string },
+    esignConsent?: EsignConsentPayload,
   ) => {
     try {
       let directTemplateExternalId = searchParams?.get('externalId') || undefined;
@@ -186,7 +195,10 @@ export const EnvelopeSignerCompleteDialog = () => {
           };
         }),
         nextSigner,
+        esignConsent,
       });
+
+      clearSigningSessionDraft(getSafeSessionStorage(), envelope.id, recipient.id);
 
       const redirectUrl = envelope.documentMeta.redirectUrl;
 
@@ -252,12 +264,13 @@ export const EnvelopeSignerCompleteDialog = () => {
       onSignatureComplete={isDirectTemplate ? handleDirectTemplateCompleteClick : handleOnCompleteClick}
       documentTitle={envelope.title}
       isComplete={pendingRecipientSigningItems.length === 0}
+      remainingRequiredCount={pendingRecipientSigningItems.length}
       fieldsValidated={handleOnNextFieldClick}
       recipient={recipient}
       allowDictateNextSigner={Boolean(nextRecipient && envelope.documentMeta.allowDictateNextSigner)}
       disableNameInput={!isDirectTemplate && recipient.name !== ''}
       defaultNextSigner={nextRecipient ? { name: nextRecipient.name, email: nextRecipient.email } : undefined}
-      buttonSize="sm"
+      buttonSize="lg"
       position="center"
     />
   );

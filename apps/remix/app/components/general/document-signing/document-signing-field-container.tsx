@@ -1,11 +1,12 @@
 import type { TRecipientActionAuth } from '@documenso/lib/types/document-auth';
 import { ZFieldMetaSchema } from '@documenso/lib/types/field-meta';
+import { formatFieldTypeName, isFieldMetaRequired } from '@documenso/lib/utils/accessible-field-order';
 import type { FieldWithSignature } from '@documenso/prisma/types/field-with-signature';
 import { FieldRootContainer } from '@documenso/ui/components/field/field';
 import { getRecipientColorStyles } from '@documenso/ui/lib/recipient-colors';
 import { cn } from '@documenso/ui/lib/utils';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@documenso/ui/primitives/tooltip';
-import { Trans } from '@lingui/react/macro';
+import { Trans, useLingui } from '@lingui/react/macro';
 import { FieldType } from '@prisma/client';
 import { TooltipArrow } from '@radix-ui/react-tooltip';
 import { X } from 'lucide-react';
@@ -52,10 +53,16 @@ export const DocumentSigningFieldContainer = ({
   type,
   tooltipText,
 }: DocumentSigningFieldContainerProps) => {
+  const { t } = useLingui();
   const { executeActionAuthProcedure, isAuthRedirectRequired } = useRequiredDocumentSigningAuthContext();
 
   const parsedFieldMeta = field.fieldMeta ? ZFieldMetaSchema.parse(field.fieldMeta) : undefined;
   const readOnlyField = parsedFieldMeta?.readOnly || false;
+  const fieldTypeLabel = type ?? formatFieldTypeName(field.type);
+  const fieldRequiredLabel = isFieldMetaRequired(parsedFieldMeta, field.type) ? t`Required` : t`Optional`;
+  const fieldInsertAriaLabel = t`${fieldTypeLabel} field on page ${field.page} (${fieldRequiredLabel})`;
+  const fieldRemoveAriaLabel = t`Remove ${fieldTypeLabel} field on page ${field.page}`;
+  const isDirectInteractiveControl = type === 'Checkbox' || type === 'Radio' || type === 'Dropdown';
 
   const handleInsertField = async () => {
     if (field.inserted || !onSign) {
@@ -118,17 +125,21 @@ export const DocumentSigningFieldContainer = ({
 
   return (
     <FieldRootContainer color={getRecipientColorStyles(field.fieldMeta?.readOnly ? 'readOnly' : 0)} field={field}>
-      {!field.inserted && !loading && !readOnlyField && (
+      {!field.inserted && !loading && !readOnlyField && !isDirectInteractiveControl && (
         <button
-          type="submit"
-          className="absolute inset-0 z-10 h-full w-full rounded-[2px]"
+          type="button"
+          data-accessible-field-id={field.id}
+          aria-label={fieldInsertAriaLabel}
+          className="absolute inset-0 z-10 h-full w-full rounded-[2px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
           onClick={async () => handleInsertField()}
         />
       )}
 
       {type === 'Checkbox' && field.inserted && !loading && !readOnlyField && (
         <button
-          className="absolute -bottom-10 flex items-center justify-evenly rounded-md border bg-gray-900 opacity-0 group-hover:opacity-100"
+          type="button"
+          aria-label={t`Clear checkbox`}
+          className="absolute -bottom-12 flex min-h-11 min-w-11 items-center justify-center rounded-md border bg-gray-900 opacity-0 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100"
           onClick={() => void onClearCheckBoxValues(type)}
         >
           <span className="rounded-md p-1 text-gray-400 transition-colors hover:bg-white/10 hover:text-gray-100">
@@ -140,7 +151,13 @@ export const DocumentSigningFieldContainer = ({
       {type !== 'Checkbox' && field.inserted && !loading && !readOnlyField && (
         <Tooltip delayDuration={0}>
           <TooltipTrigger asChild>
-            <button className="absolute inset-0 z-10" onClick={onRemoveSignedFieldClick}></button>
+            <button
+              type="button"
+              data-accessible-field-id={field.id}
+              aria-label={fieldRemoveAriaLabel}
+              className="absolute inset-0 z-10 rounded-[2px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+              onClick={onRemoveSignedFieldClick}
+            />
           </TooltipTrigger>
 
           <TooltipContent className="border-0 bg-orange-300 fill-orange-300 text-orange-900" sideOffset={2}>

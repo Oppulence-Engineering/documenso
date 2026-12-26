@@ -4,9 +4,23 @@ import type { Transporter } from 'nodemailer';
 import { createTransport } from 'nodemailer';
 
 import { MailChannelsTransport } from './mailchannels';
+import { createSesv2Transport } from './sesv2';
 
 export const buildTransport = (config: TEmailTransportConfig): Transporter => {
   switch (config.type) {
+    case 'AWS_SES':
+      return createTransport(
+        createSesv2Transport({
+          region: config.region,
+          accessKeyId: config.accessKeyId,
+          secretAccessKey: config.secretAccessKey,
+          configurationSetName: config.configurationSetName,
+          endpoint: config.endpoint,
+          linkOnly: config.linkOnly,
+          sesTier: config.sesTier,
+        }),
+      );
+
     case 'MAILCHANNELS':
       return createTransport(
         MailChannelsTransport.makeTransport({

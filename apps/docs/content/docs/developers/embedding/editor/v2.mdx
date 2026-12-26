@@ -7,10 +7,9 @@ import { Callout } from 'fumadocs-ui/components/callout';
 
 V2 editor components allow your users to create and edit envelopes without leaving your application. Envelopes are the unified model for documents and templates in the V2 API.
 
-<Callout type="warn">
-  Embedded editor is included with [Enterprise](https://documen.so/enterprise-cta) plans. It is
-  also available as a paid add-on for the [Platform Plan](https://documen.so/platform-cta-pricing).
-  Contact sales for access.
+<Callout type="info">
+  Embedded authoring is available directly in self-hosted AGPL-3.0 Oppulence Sign deployments.
+  Configure allowed parent host origins per organisation in **Organisation Settings** (`embedAllowedOrigins` / `organisation.settings.update`).
 </Callout>
 
 ## Components
@@ -107,9 +106,9 @@ const EnvelopeEditor = ({ presignToken, envelopeId }) => {
 | `presignToken`   | `string`  | Yes      | Authentication token from your backend                   |
 | `externalId`     | `string`  | No       | Your reference ID to link with the envelope              |
 | `host`           | `string`  | No       | Custom host URL. Defaults to `https://app.documenso.com` |
-| `css`            | `string`  | No       | Custom CSS string (Platform Plan)                        |
-| `cssVars`        | `object`  | No       | [CSS variable](/docs/developers/embedding/css-variables) overrides (Platform Plan) |
-| `darkModeDisabled` | `boolean` | No     | Disable dark mode (Platform Plan)                        |
+| `css`            | `string`  | No       | Custom CSS string                                        |
+| `cssVars`        | `object`  | No       | [CSS variable](/docs/developers/embedding/css-variables) overrides |
+| `darkModeDisabled` | `boolean` | No     | Disable dark mode                                        |
 | `language`       | `string`  | No       | Set the UI language. See [Supported Languages](https://github.com/documenso/documenso/tree/main/packages/lib/constants/locales.ts) |
 | `className`      | `string`  | No       | CSS class for the iframe                                 |
 | `user`           | `object`  | No       | Current user info. When provided, enables the "Add Myself" button in the recipients list. Object with optional `email` and `name` fields |

@@ -43,7 +43,7 @@ export const formatPath = (path: string): string => {
 };
 
 export const NEXT_PUBLIC_SIGNING_CONTACT_INFO = () =>
-  env('NEXT_PUBLIC_SIGNING_CONTACT_INFO') ?? NEXT_PUBLIC_WEBAPP_URL();
+  env('NEXT_PUBLIC_SIGNING_CONTACT_INFO') || NEXT_PUBLIC_WEBAPP_URL();
 
 export const NEXT_PUBLIC_TERMS_OF_SERVICE_URL = () =>
   env('NEXT_PUBLIC_TERMS_OF_SERVICE_URL') ?? (IS_DOCUMENSO_CLOUD() ? 'https://documen.so/terms' : undefined);
@@ -87,9 +87,20 @@ export const USE_INTERNAL_URL_BROWSERLESS = () => env('NEXT_PUBLIC_USE_INTERNAL_
  * - On the server, checks the private Vertex credentials are configured.
  * - On the client, reads the derived public flag injected via `window.__ENV__`.
  */
+export const IS_AI_DETECT_FIELDS_ENABLED = (): boolean => {
+  return env('NEXT_PRIVATE_AI_DETECT_FIELDS_ENABLED')?.trim().toLowerCase() !== 'false';
+};
+
 export const IS_AI_FEATURES_CONFIGURED = (): boolean => {
   if (typeof window === 'undefined') {
-    return !!env('GOOGLE_VERTEX_PROJECT_ID') && !!env('GOOGLE_VERTEX_API_KEY');
+    if (!IS_AI_DETECT_FIELDS_ENABLED()) {
+      return false;
+    }
+
+    const hasVertex = !!env('GOOGLE_VERTEX_PROJECT_ID') && !!env('GOOGLE_VERTEX_API_KEY');
+    const hasZdrOpenAiCompatible = !!env('NEXT_PRIVATE_AI_OPENAI_COMPATIBLE_BASE_URL')?.trim();
+
+    return hasVertex || hasZdrOpenAiCompatible;
   }
 
   return env('NEXT_PUBLIC_AI_FEATURES_ENABLED') === 'true';

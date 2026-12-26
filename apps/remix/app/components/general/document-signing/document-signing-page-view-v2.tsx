@@ -38,6 +38,7 @@ import { DocumentSigningAttachmentsPopover } from '../document-signing/document-
 import { EnvelopeRendererFileSelector } from '../envelope-editor/envelope-file-selector';
 import EnvelopeSignerForm from '../envelope-signing/envelope-signer-form';
 import { EnvelopeSignerHeader } from '../envelope-signing/envelope-signer-header';
+import { AccessibleFieldSummaryV2 } from './accessible-field-summary';
 import { DocumentSigningMobileWidget } from './document-signing-mobile-widget';
 import { DocumentSigningRejectDialog } from './document-signing-reject-dialog';
 import { useRequiredEnvelopeSigningContext } from './envelope-signing-provider';
@@ -67,6 +68,22 @@ export const DocumentSigningPageViewV2 = () => {
 
   const { t } = useLingui();
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const expandSidebarButtonRef = useRef<HTMLButtonElement>(null);
+  const collapseSidebarButtonRef = useRef<HTMLButtonElement>(null);
+
+  const handleExpandSidebar = () => {
+    setIsSidebarCollapsed(false);
+    window.requestAnimationFrame(() => {
+      collapseSidebarButtonRef.current?.focus();
+    });
+  };
+
+  const handleCollapseSidebar = () => {
+    setIsSidebarCollapsed(true);
+    window.requestAnimationFrame(() => {
+      expandSidebarButtonRef.current?.focus();
+    });
+  };
 
   /**
    * The fields still to be filled in for the current recipient or selected assistant
@@ -79,7 +96,7 @@ export const DocumentSigningPageViewV2 = () => {
   }, [recipient.role, recipientFields, selectedAssistantRecipientFields]);
 
   return (
-    <div className="min-h-screen w-screen bg-gray-50 dark:bg-background">
+    <div className="min-h-screen w-full overflow-x-clip bg-gray-50 dark:bg-background">
       <SignFieldEmailDialog.Root />
       <SignFieldTextDialog.Root />
       <SignFieldNumberDialog.Root />
@@ -91,7 +108,7 @@ export const DocumentSigningPageViewV2 = () => {
       <EnvelopeSignerHeader />
 
       {/* Main Content Area */}
-      <div className="flex h-[calc(100vh-4rem)] w-screen">
+      <main className="flex h-[calc(100vh-4rem)] w-full">
         {/* Left Section - Step Navigation */}
         <div
           className={cn(
@@ -102,10 +119,12 @@ export const DocumentSigningPageViewV2 = () => {
           {isSidebarCollapsed && (
             <div className="flex justify-center pt-4">
               <Button
+                ref={expandSidebarButtonRef}
                 variant="ghost"
-                className="h-7 w-7 p-0"
+                className="min-h-11 min-w-11 p-0"
+                aria-expanded={false}
                 aria-label={t`Expand sidebar`}
-                onClick={() => setIsSidebarCollapsed(false)}
+                onClick={handleExpandSidebar}
               >
                 <PanelLeftOpenIcon className="h-4 w-4" />
               </Button>
@@ -132,10 +151,12 @@ export const DocumentSigningPageViewV2 = () => {
                   </span>
 
                   <Button
+                    ref={collapseSidebarButtonRef}
                     variant="ghost"
-                    className="h-7 w-7 p-0"
+                    className="min-h-11 min-w-11 p-0"
+                    aria-expanded={!isSidebarCollapsed}
                     aria-label={t`Collapse sidebar`}
-                    onClick={() => setIsSidebarCollapsed(true)}
+                    onClick={handleCollapseSidebar}
                   >
                     <PanelLeftCloseIcon className="h-4 w-4" />
                   </Button>
@@ -247,6 +268,10 @@ export const DocumentSigningPageViewV2 = () => {
               <EnvelopeRendererFileSelector fields={remainingFields} className="px-2 pt-4 pb-0 sm:px-4 sm:pb-1.5" />
             )}
 
+            <div className="px-4 pt-3 pb-1">
+              <AccessibleFieldSummaryV2 />
+            </div>
+
             {/* Document View */}
             <div className="embed--DocumentViewer flex flex-col items-center justify-center p-2 sm:mt-4 sm:p-4">
               {currentEnvelopeItem ? (
@@ -269,14 +294,14 @@ export const DocumentSigningPageViewV2 = () => {
                 </div>
               )}
 
-              {/* Mobile widget - Additional padding to allow users to scroll */}
-              <div className="block pb-28 lg:hidden">
+              {/* Mobile widget - Additional bottom clearance prevents overlapping virtual keyboards or AGPL footer */}
+              <div className="block pb-44 lg:hidden">
                 <DocumentSigningMobileWidget />
               </div>
             </div>
           </div>
         </div>
-      </div>
+      </main>
     </div>
   );
 };

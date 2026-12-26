@@ -1,6 +1,6 @@
 import { prisma } from '@documenso/prisma';
 import type { Prisma, Webhook as WebhookModel } from '@prisma/client';
-import { WebhookCallStatus } from '@prisma/client';
+import { WebhookCallStatus, WebhookScope } from '@prisma/client';
 
 import { AppError, AppErrorCode } from '../../../errors/app-error';
 import type { TWebhookV2Event, TWebhookV2EventData, TWebhookV2EventType } from '../../../types/webhook-v2';
@@ -17,7 +17,9 @@ import { readWebhookResponseBody } from '../read-webhook-response-body';
 import { generateWebhookSecret, signWebhookRequest } from './sign-webhook-request';
 
 export type CreateWebhookOptions = {
-  teamId: number;
+  teamId?: number | null;
+  organisationId?: string | null;
+  scope?: WebhookScope;
   userId: number;
   webhookUrl: string;
   events: TWebhookV2EventType[];
@@ -63,11 +65,21 @@ export class Webhook {
   /**
    * Create a webhook with a generated signing secret.
    */
-  static async create({ teamId, userId, webhookUrl, events }: CreateWebhookOptions) {
+  static async create({
+    teamId = null,
+    organisationId = null,
+    scope = WebhookScope.TEAM,
+    userId,
+    webhookUrl,
+    events,
+  }: CreateWebhookOptions) {
     assertSecureWebhookUrl(webhookUrl);
+    await assertNotPrivateUrl(webhookUrl);
 
     await assertNoOtherSubscriber({
+      scope,
       teamId,
+      organisationId,
       events,
     });
 
@@ -75,11 +87,13 @@ export class Webhook {
       data: {
         webhookUrl,
         version: WEBHOOK_VERSION.V2,
+        scope,
         events,
         secret: generateWebhookSecret(),
         enabled: true,
         userId,
-        teamId,
+        teamId: scope === WebhookScope.TEAM ? teamId : null,
+        organisationId: scope === WebhookScope.ORGANISATION ? organisationId : null,
       },
     });
   }
@@ -89,6 +103,7 @@ export class Webhook {
    */
   static async updateUrl({ id, webhookUrl }: UpdateWebhookUrlOptions) {
     assertSecureWebhookUrl(webhookUrl);
+    await assertNotPrivateUrl(webhookUrl);
 
     return await prisma.webhook.update({
       where: {
@@ -227,7 +242,7 @@ type StoreWebhookCallOptions = {
 };
 
 const storeWebhookCall = async ({ webhook, event, result, responseHeaders, responseBody }: StoreWebhookCallOptions) => {
-  const data: Record<string, Prisma.InputJsonValue> = {
+  const data: Record<string, Prisma.InputJsonValue | null> = {
     ...event.data,
   };
 
@@ -283,16 +298,36 @@ const assertSecureWebhookUrl = (url: string) => {
  *
  * Disabled webhooks count too, so enabling a webhook can never create a second subscriber.
  */
-const assertNoOtherSubscriber = async ({ teamId, events }: Pick<CreateWebhookOptions, 'teamId' | 'events'>) => {
+const assertNoOtherSubscriber = async ({
+  scope = WebhookScope.TEAM,
+  teamId,
+  organisationId,
+  events,
+}: Pick<CreateWebhookOptions, 'scope' | 'teamId' | 'organisationId' | 'events'>) => {
   const singleSubscriberEvents = events.filter((event) => WEBHOOK_V2_SINGLE_SUBSCRIBER_EVENT_TYPES.includes(event));
 
   if (singleSubscriberEvents.length === 0) {
     return;
   }
 
+  const scopeWhere =
+    scope === WebhookScope.ORGANISATION
+      ? {
+          scope: WebhookScope.ORGANISATION,
+          organisationId,
+        }
+      : scope === WebhookScope.INSTANCE
+        ? {
+            scope: WebhookScope.INSTANCE,
+          }
+        : {
+            scope: WebhookScope.TEAM,
+            teamId,
+          };
+
   const conflictingWebhook = await prisma.webhook.findFirst({
     where: {
-      teamId,
+      ...scopeWhere,
       version: WEBHOOK_VERSION.V2,
       events: {
         hasSome: singleSubscriberEvents,
@@ -305,7 +340,7 @@ const assertNoOtherSubscriber = async ({ teamId, events }: Pick<CreateWebhookOpt
 
   if (conflictingWebhook) {
     throw new AppError(AppErrorCode.WEBHOOK_EVENT_ALREADY_SUBSCRIBED, {
-      message: `Webhook ${conflictingWebhook.id} already subscribes to ${singleSubscriberEvents.join(', ')}. Only one webhook per team can subscribe to these events.`,
+      message: `Webhook ${conflictingWebhook.id} already subscribes to ${singleSubscriberEvents.join(', ')}. Only one webhook per scope can subscribe to these events.`,
     });
   }
 };

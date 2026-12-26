@@ -17,6 +17,7 @@ import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 
 import { useRequiredDocumentSigningAuthContext } from '~/components/general/document-signing/document-signing-auth-provider';
+import type { EsignConsentPayload } from '~/components/general/document-signing/document-signing-complete-dialog';
 import { useRequiredDocumentSigningContext } from '~/components/general/document-signing/document-signing-provider';
 import PDFViewerLazy from '~/components/general/pdf-viewer/pdf-viewer-lazy';
 import { getDirectTemplateErrorMessage } from '~/utils/toast-error-messages';
@@ -85,6 +86,7 @@ export const DirectTemplatePageView = ({
   const onSignDirectTemplateSubmit = async (
     fields: DirectTemplateLocalField[],
     nextSigner?: { name: string; email: string },
+    esignConsent?: EsignConsentPayload,
   ) => {
     try {
       let directTemplateExternalId = searchParams?.get('externalId') || undefined;
@@ -95,6 +97,7 @@ export const DirectTemplatePageView = ({
 
       const { token } = await createDocumentFromDirectTemplate({
         nextSigner,
+        esignConsent,
         directTemplateToken,
         directTemplateExternalId,
         directRecipientName: fullName,

@@ -19,14 +19,14 @@ import { msg } from '@lingui/core/macro';
 import { useLingui } from '@lingui/react';
 import { Trans } from '@lingui/react/macro';
 import { type Field, type Recipient, RecipientRole } from '@prisma/client';
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { useNavigate } from 'react-router';
 
 import { getSigningCompletionErrorMessage } from '~/utils/toast-error-messages';
 
 import { AssistantConfirmationDialog, type NextSigner } from '../../dialogs/assistant-confirmation-dialog';
-import { DocumentSigningCompleteDialog } from './document-signing-complete-dialog';
+import { DocumentSigningCompleteDialog, type EsignConsentPayload } from './document-signing-complete-dialog';
 import { useRequiredDocumentSigningContext } from './document-signing-provider';
 
 export type DocumentSigningFormProps = {
@@ -39,6 +39,7 @@ export type DocumentSigningFormProps = {
   completeDocument: (options: {
     accessAuthOptions?: TRecipientAccessAuth;
     nextSigner?: { email: string; name: string };
+    esignConsent?: EsignConsentPayload;
   }) => Promise<void>;
   isSubmitting: boolean;
   fieldsValidated: () => void;
@@ -72,6 +73,11 @@ export const DocumentSigningForm = ({
   const [validateUninsertedFields, setValidateUninsertedFields] = useState(false);
   const [isConfirmationDialogOpen, setIsConfirmationDialogOpen] = useState(false);
   const [isAssistantSubmitting, setIsAssistantSubmitting] = useState(false);
+  const [canGoBack, setCanGoBack] = useState(false);
+
+  useEffect(() => {
+    setCanGoBack(window.history.length > 1);
+  }, []);
 
   const assistantForm = useForm<{ selectedSignerId: number | undefined }>({
     defaultValues: {
@@ -147,7 +153,7 @@ export const DocumentSigningForm = ({
                   className="w-full bg-black/5 hover:bg-black/10 dark:bg-muted dark:hover:bg-muted/80"
                   variant="secondary"
                   size="lg"
-                  disabled={typeof window !== 'undefined' && window.history.length <= 1}
+                  disabled={!canGoBack}
                   onClick={async () => navigate(-1)}
                 >
                   <Trans>Cancel</Trans>
@@ -158,8 +164,8 @@ export const DocumentSigningForm = ({
                   documentTitle={document.title}
                   isComplete={!fieldsContainUnsignedRequiredField(fields)}
                   fieldsValidated={localFieldsValidated}
-                  onSignatureComplete={async (nextSigner, accessAuthOptions) =>
-                    completeDocument({ nextSigner, accessAuthOptions })
+                  onSignatureComplete={async (nextSigner, accessAuthOptions, _directRecipient, esignConsent) =>
+                    completeDocument({ nextSigner, accessAuthOptions, esignConsent })
                   }
                   recipient={recipient}
                   allowDictateNextSigner={allowDictateNextSigner}
@@ -281,7 +287,7 @@ export const DocumentSigningForm = ({
                   className="w-full bg-black/5 hover:bg-black/10 dark:bg-muted dark:hover:bg-muted/80"
                   variant="secondary"
                   size="lg"
-                  disabled={typeof window !== 'undefined' && window.history.length <= 1}
+                  disabled={!canGoBack}
                   onClick={async () => navigate(-1)}
                 >
                   <Trans>Cancel</Trans>
@@ -293,10 +299,11 @@ export const DocumentSigningForm = ({
                   isComplete={!fieldsContainUnsignedRequiredField(fields)}
                   fieldsValidated={localFieldsValidated}
                   disabled={!isRecipientsTurn}
-                  onSignatureComplete={async (nextSigner, accessAuthOptions) =>
+                  onSignatureComplete={async (nextSigner, accessAuthOptions, _directRecipient, esignConsent) =>
                     completeDocument({
                       accessAuthOptions,
                       nextSigner,
+                      esignConsent,
                     })
                   }
                   recipient={recipient}
