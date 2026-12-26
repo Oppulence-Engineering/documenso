@@ -818,6 +818,11 @@ export const formatDocumentAuditLogAction = (i18n: I18n, auditLog: TDocumentAudi
       you: msg`Recipient ${data.recipientName || data.recipientEmail} was skipped (condition not met)`,
       user: msg`Recipient ${data.recipientName || data.recipientEmail} was skipped (condition not met)`,
     }))
+    .with({ type: DOCUMENT_AUDIT_LOG_TYPE.RECIPIENT_REASSIGNED }, ({ data }) => ({
+      anonymous: msg`Recipient reassigned from ${data.previousEmail} to ${data.newEmail}`,
+      you: msg`You reassigned recipient from ${data.previousEmail} to ${data.newEmail}`,
+      user: msg`${user} reassigned recipient from ${data.previousEmail} to ${data.newEmail}`,
+    }))
     .with({ type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_STEP_UP_VERIFIED }, ({ data }) => ({
       anonymous: msg`Recipient completed step-up authentication (${data.stepUpMethod})`,
       you: msg`You completed step-up authentication (${data.stepUpMethod})`,

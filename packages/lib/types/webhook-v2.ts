@@ -63,6 +63,7 @@ export const WEBHOOK_V2_EVENT_TYPE = {
   OTP_DISPATCH: 'otp.dispatch',
   SIEM_AUDIT_EVENT: 'siem.audit_event',
   ENVELOPE_ACTIVITY: 'envelope.activity',
+  RECIPIENT_REASSIGNED: 'recipient.reassigned',
 } as const;
 
 export type TWebhookV2EventType = (typeof WEBHOOK_V2_EVENT_TYPE)[keyof typeof WEBHOOK_V2_EVENT_TYPE];
@@ -209,6 +210,18 @@ export type TWebhookV2EventData = {
     sessionHash: string | null;
     occurredAt: string;
   };
+  [WEBHOOK_V2_EVENT_TYPE.RECIPIENT_REASSIGNED]: {
+    envelopeId: string;
+    recipientId: number;
+    previousEmail: string;
+    previousName: string;
+    newEmail: string;
+    newName: string;
+    reason: string | null;
+    policy: string;
+    initiatedBy: 'RECIPIENT' | 'TEAM_MEMBER';
+    reassignedAt: string;
+  };
 };
 
 /**
@@ -237,6 +250,7 @@ export const WEBHOOK_V2_REDACTED_FIELDS: Record<TWebhookV2EventType, string[]> =
   [WEBHOOK_V2_EVENT_TYPE.OTP_DISPATCH]: ['code', 'destinationMaskedOrRef'],
   [WEBHOOK_V2_EVENT_TYPE.SIEM_AUDIT_EVENT]: [],
   [WEBHOOK_V2_EVENT_TYPE.ENVELOPE_ACTIVITY]: [],
+  [WEBHOOK_V2_EVENT_TYPE.RECIPIENT_REASSIGNED]: [],
 };
 
 export const isWebhookV2ReplayableEventType = (eventType: string | null | undefined): boolean => {

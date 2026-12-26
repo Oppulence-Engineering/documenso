@@ -16,7 +16,7 @@ import {
 import { ZEnvelopeFieldAndMetaSchema } from '@documenso/lib/types/field-meta';
 import { ZEnvelopeAccessPolicySchema } from '@documenso/lib/utils/access-policy';
 import { zEmail } from '@documenso/lib/utils/zod';
-import { EnvelopeType, ValidationFailMode } from '@prisma/client';
+import { EnvelopeType, ReassignmentPolicy, ValidationFailMode } from '@prisma/client';
 import { z } from 'zod';
 import { zfd } from 'zod-form-data';
 
@@ -59,6 +59,7 @@ export const ZCreateEnvelopePayloadSchema = z.object({
   requireIdv: z.boolean().optional(),
   accessPolicyJson: ZEnvelopeAccessPolicySchema.nullish(),
   retentionExpiresAt: z.string().datetime().nullish(),
+  reassignmentPolicy: z.nativeEnum(ReassignmentPolicy).optional(),
   folderId: z
     .string()
     .describe(

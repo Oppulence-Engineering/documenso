@@ -52,6 +52,7 @@ import { getEnvelopeSignerAttachmentsRoute } from './get-envelope-signer-attachm
 import { getEnvelopeStructuredValuesRoute } from './get-envelope-structured-values';
 import { getEnvelopesByIdsRoute } from './get-envelopes-by-ids';
 import { issueStepUpReceiptRoute } from './issue-step-up-receipt';
+import { reassignEnvelopeRecipientRoute } from './reassign-envelope-recipient';
 import { redistributeEnvelopeRoute } from './redistribute-envelope';
 import { replaceEnvelopeItemPdfRoute } from './replace-envelope-item-pdf';
 import { saveAsTemplateRoute } from './save-as-template';
@@ -102,6 +103,7 @@ export const envelopeRouter = router({
     set: setEnvelopeRecipientsRoute,
     report: reportRecipientRoute,
     rejectOnBehalfOf: rejectEnvelopeRecipientOnBehalfOfRoute,
+    reassign: reassignEnvelopeRecipientRoute,
   },
   field: {
     get: getEnvelopeFieldRoute,

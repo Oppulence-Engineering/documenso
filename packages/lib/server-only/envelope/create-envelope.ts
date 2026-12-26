@@ -11,7 +11,13 @@ import { generateDatabaseId, nanoid, prefixedId } from '@documenso/lib/universal
 import type { CreateDocumentAuditLogDataResponse } from '@documenso/lib/utils/document-audit-logs';
 import { createDocumentAuditLogData } from '@documenso/lib/utils/document-audit-logs';
 import { prisma } from '@documenso/prisma';
-import type { DocumentMeta, DocumentVisibility, TemplateType, ValidationFailMode } from '@prisma/client';
+import type {
+  DocumentMeta,
+  DocumentVisibility,
+  ReassignmentPolicy,
+  TemplateType,
+  ValidationFailMode,
+} from '@prisma/client';
 import {
   DocumentSource,
   EnvelopeType,
@@ -140,6 +146,7 @@ export type CreateEnvelopeOptions = {
     requireIdv?: boolean;
     accessPolicyJson?: EnvelopeAccessPolicy | null;
     retentionExpiresAt?: Date | null;
+    reassignmentPolicy?: ReassignmentPolicy;
   };
   attachments?: Array<{
     label: string;
@@ -200,6 +207,7 @@ export const createEnvelope = async ({
     requireIdv,
     accessPolicyJson,
     retentionExpiresAt,
+    reassignmentPolicy,
   } = data;
 
   if (requireFreshStepUp) {
@@ -564,6 +572,7 @@ export const createEnvelope = async ({
         requireIdv: requireIdv ?? false,
         accessPolicyJson: validatedAccessPolicy,
         retentionExpiresAt: retentionExpiresAt ?? undefined,
+        reassignmentPolicy: reassignmentPolicy ?? undefined,
         source: type === EnvelopeType.DOCUMENT ? DocumentSource.DOCUMENT : DocumentSource.TEMPLATE,
         documentMetaId: documentMeta.id,
 

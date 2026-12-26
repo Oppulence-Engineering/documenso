@@ -1,0 +1,405 @@
+import crypto from 'node:crypto';
+
+import { prisma } from '@documenso/prisma';
+import {
+  DocumentStatus,
+  EnvelopeType,
+  IdvVerificationStatus,
+  ReadStatus,
+  SendStatus,
+  SigningStatus,
+  WebhookScope,
+} from '@prisma/client';
+
+import { AppError, AppErrorCode } from '../../errors/app-error';
+import { DOCUMENT_AUDIT_LOG_TYPE } from '../../types/document-audit-logs';
+import { type TWebhookV2EventData, WEBHOOK_V2_EVENT_TYPE, WEBHOOK_VERSION } from '../../types/webhook-v2';
+import type { ApiRequestMetadata } from '../../universal/extract-request-metadata';
+import { createDocumentAuditLogData } from '../../utils/document-audit-logs';
+import { isRecipientExpired } from '../../utils/recipients';
+import { resendDocument } from '../document/resend-document';
+import { getEnvelopeWhereInput } from '../envelope/get-envelope-by-id';
+import { lockEnvelope } from '../envelope/lock-envelope';
+import { assertSenderNotDisabled } from '../user/assert-user-not-disabled';
+import { type SendWebhookSyncResult, Webhook } from '../webhooks/v2/webhook';
+import { assertReassignmentAllowed, extractEmailDomain } from './reassign-recipient-policy';
+
+export { assertReassignmentAllowed, extractEmailDomain };
+
+export type RecipientReassignedWebhookPayload = TWebhookV2EventData[typeof WEBHOOK_V2_EVENT_TYPE.RECIPIENT_REASSIGNED];
+
+export type ReassignRecipientOptions = {
+  envelopeId?: string;
+  recipientId?: number;
+  recipientToken?: string;
+  newEmail: string;
+  newName: string;
+  reason?: string | null;
+  sendEmail?: boolean;
+  actorUser?: {
+    id: number;
+    email: string;
+    name: string | null;
+  };
+  teamId?: number;
+  apiRequestMetadata: ApiRequestMetadata;
+  sendWebhookEvent?: (options: {
+    webhook: { id: string; webhookUrl: string; secret: string | null };
+    data: RecipientReassignedWebhookPayload;
+  }) => Promise<SendWebhookSyncResult>;
+};
+
+export const reassignRecipient = async ({
+  envelopeId,
+  recipientId,
+  recipientToken,
+  newEmail,
+  newName,
+  reason,
+  sendEmail = true,
+  actorUser,
+  teamId,
+  apiRequestMetadata,
+  sendWebhookEvent,
+}: ReassignRecipientOptions) => {
+  const normalizedNewEmail = newEmail.trim().toLowerCase();
+  const normalizedNewName = newName.trim();
+  const normalizedReason = reason?.trim() ? reason.trim() : null;
+
+  let resolvedEnvelopeId: string;
+  let resolvedRecipientId: number;
+  let initiatedBy: 'RECIPIENT' | 'TEAM_MEMBER';
+
+  if (recipientToken) {
+    const recipient = await prisma.recipient.findFirst({
+      where: {
+        token: recipientToken,
+      },
+      select: {
+        id: true,
+        envelopeId: true,
+        signingStatus: true,
+        expiresAt: true,
+        envelope: {
+          select: {
+            id: true,
+            userId: true,
+            type: true,
+            deletedAt: true,
+            shreddedAt: true,
+          },
+        },
+      },
+    });
+
+    if (
+      !recipient ||
+      recipient.envelope.type !== EnvelopeType.DOCUMENT ||
+      recipient.envelope.deletedAt !== null ||
+      recipient.envelope.shreddedAt !== null
+    ) {
+      throw new AppError(AppErrorCode.NOT_FOUND, {
+        message: 'Envelope recipient not found',
+        statusCode: 404,
+      });
+    }
+
+    await assertSenderNotDisabled({ userId: recipient.envelope.userId });
+
+    resolvedEnvelopeId = recipient.envelopeId;
+    resolvedRecipientId = recipient.id;
+    initiatedBy = 'RECIPIENT';
+  } else if (actorUser && teamId && envelopeId && recipientId) {
+    const { envelopeWhereInput } = await getEnvelopeWhereInput({
+      id: {
+        type: 'envelopeId',
+        id: envelopeId,
+      },
+      type: EnvelopeType.DOCUMENT,
+      userId: actorUser.id,
+      teamId,
+    });
+
+    const envelope = await prisma.envelope.findFirst({
+      where: envelopeWhereInput,
+      select: {
+        id: true,
+      },
+    });
+
+    if (!envelope) {
+      throw new AppError(AppErrorCode.NOT_FOUND, {
+        message: 'Envelope not found',
+        statusCode: 404,
+      });
+    }
+
+    resolvedEnvelopeId = envelope.id;
+    resolvedRecipientId = recipientId;
+    initiatedBy = 'TEAM_MEMBER';
+  } else {
+    throw new AppError(AppErrorCode.UNAUTHORIZED, {
+      message: 'Provide either recipientToken or authenticated envelopeId and recipientId',
+      statusCode: 401,
+    });
+  }
+
+  const newToken = crypto.randomBytes(24).toString('base64url');
+  const reassignedAt = new Date();
+
+  const txResult = await prisma.$transaction(async (tx) => {
+    const lockedEnvelope = await lockEnvelope(tx, resolvedEnvelopeId);
+
+    const freshEnvelope = await tx.envelope.findUnique({
+      where: {
+        id: resolvedEnvelopeId,
+      },
+      select: {
+        id: true,
+        userId: true,
+        teamId: true,
+        status: true,
+        deletedAt: true,
+        shreddedAt: true,
+        requireIdv: true,
+        reassignmentPolicy: true,
+        team: {
+          select: {
+            organisationId: true,
+          },
+        },
+      },
+    });
+
+    if (!freshEnvelope || lockedEnvelope.deletedAt !== null || lockedEnvelope.shreddedAt !== null) {
+      throw new AppError(AppErrorCode.NOT_FOUND, {
+        message: 'Envelope not found',
+        statusCode: 404,
+      });
+    }
+
+    if (initiatedBy === 'RECIPIENT' && freshEnvelope.status !== DocumentStatus.PENDING) {
+      throw new AppError(AppErrorCode.FORBIDDEN, {
+        message: 'Envelope is not in a reassignable state',
+        statusCode: 403,
+      });
+    }
+
+    if (
+      initiatedBy === 'TEAM_MEMBER' &&
+      freshEnvelope.status !== DocumentStatus.PENDING &&
+      freshEnvelope.status !== DocumentStatus.DRAFT
+    ) {
+      throw new AppError(AppErrorCode.FORBIDDEN, {
+        message: 'Completed or rejected envelopes cannot reassign recipients',
+        statusCode: 403,
+      });
+    }
+
+    const recipient = await tx.recipient.findFirst({
+      where: {
+        id: resolvedRecipientId,
+        envelopeId: freshEnvelope.id,
+      },
+    });
+
+    if (!recipient) {
+      throw new AppError(AppErrorCode.NOT_FOUND, {
+        message: 'Recipient not found',
+        statusCode: 404,
+      });
+    }
+
+    if (recipient.signingStatus !== SigningStatus.NOT_SIGNED || isRecipientExpired(recipient)) {
+      throw new AppError(AppErrorCode.FORBIDDEN, {
+        message: 'Recipient can no longer be reassigned',
+        statusCode: 403,
+      });
+    }
+
+    assertReassignmentAllowed({
+      policy: freshEnvelope.reassignmentPolicy,
+      currentEmail: recipient.email,
+      newEmail: normalizedNewEmail,
+    });
+
+    const duplicateRecipient = await tx.recipient.findFirst({
+      where: {
+        envelopeId: freshEnvelope.id,
+        email: normalizedNewEmail,
+        id: {
+          not: recipient.id,
+        },
+      },
+      select: {
+        id: true,
+      },
+    });
+
+    if (duplicateRecipient) {
+      throw new AppError(AppErrorCode.INVALID_BODY, {
+        message: 'A recipient with the target email already exists on this envelope',
+        statusCode: 400,
+      });
+    }
+
+    const requiresIdv = freshEnvelope.requireIdv || recipient.requireIdv;
+
+    const updatedRecipient = await tx.recipient.update({
+      where: {
+        id: recipient.id,
+      },
+      data: {
+        email: normalizedNewEmail,
+        name: normalizedNewName,
+        token: newToken,
+        readStatus: ReadStatus.NOT_OPENED,
+        sendStatus: SendStatus.NOT_SENT,
+        idvStatus: requiresIdv ? IdvVerificationStatus.PENDING : IdvVerificationStatus.NOT_REQUIRED,
+        idvSessionId: null,
+        idvVerifiedAt: null,
+      },
+    });
+
+    await tx.documentAuditLog.create({
+      data: createDocumentAuditLogData({
+        type: DOCUMENT_AUDIT_LOG_TYPE.RECIPIENT_REASSIGNED,
+        envelopeId: freshEnvelope.id,
+        user:
+          initiatedBy === 'TEAM_MEMBER' && actorUser
+            ? {
+                id: actorUser.id,
+                email: actorUser.email,
+                name: actorUser.name,
+              }
+            : {
+                email: recipient.email,
+                name: recipient.name,
+              },
+        requestMetadata: apiRequestMetadata.requestMetadata,
+        data: {
+          recipientId: recipient.id,
+          previousEmail: recipient.email,
+          previousName: recipient.name,
+          newEmail: updatedRecipient.email,
+          newName: updatedRecipient.name,
+          reason: normalizedReason,
+          policy: freshEnvelope.reassignmentPolicy,
+          initiatedBy,
+        },
+      }),
+    });
+
+    return {
+      envelopeId: freshEnvelope.id,
+      envelopeOwnerUserId: freshEnvelope.userId,
+      teamId: freshEnvelope.teamId,
+      organisationId: freshEnvelope.team.organisationId,
+      envelopeStatus: freshEnvelope.status,
+      policy: freshEnvelope.reassignmentPolicy,
+      recipientId: updatedRecipient.id,
+      previousEmail: recipient.email,
+      previousName: recipient.name,
+      newEmail: updatedRecipient.email,
+      newName: updatedRecipient.name,
+    };
+  });
+
+  const webhookPayload: RecipientReassignedWebhookPayload = {
+    envelopeId: txResult.envelopeId,
+    recipientId: txResult.recipientId,
+    previousEmail: txResult.previousEmail,
+    previousName: txResult.previousName,
+    newEmail: txResult.newEmail,
+    newName: txResult.newName,
+    reason: normalizedReason,
+    policy: txResult.policy,
+    initiatedBy,
+    reassignedAt: reassignedAt.toISOString(),
+  };
+
+  const receivers = await prisma.webhook.findMany({
+    where: {
+      enabled: true,
+      version: WEBHOOK_VERSION.V2,
+      events: {
+        has: WEBHOOK_V2_EVENT_TYPE.RECIPIENT_REASSIGNED,
+      },
+      OR: [
+        {
+          scope: WebhookScope.TEAM,
+          teamId: txResult.teamId,
+        },
+        {
+          scope: WebhookScope.ORGANISATION,
+          organisationId: txResult.organisationId,
+        },
+        {
+          scope: WebhookScope.INSTANCE,
+        },
+      ],
+    },
+    select: {
+      id: true,
+      webhookUrl: true,
+      secret: true,
+    },
+  });
+
+  let webhooksDelivered = 0;
+
+  if (receivers.length > 0) {
+    const dispatch =
+      sendWebhookEvent ??
+      (async ({ webhook, data }) =>
+        await Webhook.sendSync({
+          webhook,
+          type: WEBHOOK_V2_EVENT_TYPE.RECIPIENT_REASSIGNED,
+          data,
+          timeoutMs: 5000,
+        }));
+
+    const results = await Promise.allSettled(
+      receivers.map((webhook) =>
+        dispatch({
+          webhook,
+          data: webhookPayload,
+        }),
+      ),
+    );
+
+    webhooksDelivered = results.filter((result) => result.status === 'fulfilled' && result.value.success).length;
+  }
+
+  let emailDispatched = false;
+
+  if (sendEmail && txResult.envelopeStatus === DocumentStatus.PENDING) {
+    try {
+      await resendDocument({
+        id: {
+          type: 'envelopeId',
+          id: txResult.envelopeId,
+        },
+        userId: actorUser?.id ?? txResult.envelopeOwnerUserId,
+        recipients: [txResult.recipientId],
+        teamId: txResult.teamId,
+        requestMetadata: apiRequestMetadata,
+      });
+      emailDispatched = true;
+    } catch {
+      emailDispatched = false;
+    }
+  }
+
+  return {
+    envelopeId: txResult.envelopeId,
+    recipientId: txResult.recipientId,
+    previousEmail: txResult.previousEmail,
+    newEmail: txResult.newEmail,
+    newName: txResult.newName,
+    policy: txResult.policy,
+    tokenRotated: true,
+    emailDispatched,
+    webhooksDelivered,
+  };
+};

@@ -3,7 +3,13 @@ import type { ApiRequestMetadata } from '@documenso/lib/universal/extract-reques
 import type { CreateDocumentAuditLogDataResponse } from '@documenso/lib/utils/document-audit-logs';
 import { createDocumentAuditLogData } from '@documenso/lib/utils/document-audit-logs';
 import { prisma } from '@documenso/prisma';
-import type { DocumentMeta, DocumentVisibility, TemplateType, ValidationFailMode } from '@prisma/client';
+import type {
+  DocumentMeta,
+  DocumentVisibility,
+  ReassignmentPolicy,
+  TemplateType,
+  ValidationFailMode,
+} from '@prisma/client';
 import { DocumentStatus, EnvelopeType, FolderType, Prisma, WebhookTriggerEvents } from '@prisma/client';
 import { isDeepEqual } from 'remeda';
 
@@ -52,6 +58,7 @@ export type UpdateEnvelopeOptions = {
     requireIdv?: boolean;
     accessPolicyJson?: EnvelopeAccessPolicy | null;
     retentionExpiresAt?: string | Date | null;
+    reassignmentPolicy?: ReassignmentPolicy;
   };
   meta?: Partial<Omit<DocumentMeta, 'id'>>;
   requestMetadata: ApiRequestMetadata;
@@ -416,6 +423,7 @@ export const updateEnvelope = async ({
         requireIdv: data.requireIdv,
         accessPolicyJson: nextAccessPolicyJson,
         retentionExpiresAt: nextRetentionExpiresAt,
+        reassignmentPolicy: data.reassignmentPolicy,
         authOptions,
         folder: folderUpdateQuery,
         documentMeta: {
