@@ -14,7 +14,7 @@ describe('governed signer reassignment policy', () => {
     ).toThrow(/disabled/i);
   });
 
-  it('enforces exact lowercased email domain match for SAME_EMAIL_DOMAIN', () => {
+  it('enforces exact canonical ASCII domain match for SAME_EMAIL_DOMAIN and blocks spoofing', () => {
     expect(() =>
       assertReassignmentAllowed({
         policy: ReassignmentPolicy.SAME_EMAIL_DOMAIN,
@@ -30,9 +30,25 @@ describe('governed signer reassignment policy', () => {
         newEmail: 'attacker@evil-acme.com',
       }),
     ).toThrow(/same email domain/i);
+
+    expect(() =>
+      assertReassignmentAllowed({
+        policy: ReassignmentPolicy.SAME_EMAIL_DOMAIN,
+        currentEmail: 'alice@acme.com',
+        newEmail: 'bob@sub.acme.com',
+      }),
+    ).toThrow(/same email domain/i);
+
+    expect(() =>
+      assertReassignmentAllowed({
+        policy: ReassignmentPolicy.SAME_EMAIL_DOMAIN,
+        currentEmail: 'alice@acme.com',
+        newEmail: 'attacker@evil.com@acme.com',
+      }),
+    ).toThrow(/valid email/i);
   });
 
-  it('allows cross-domain delegation under ANY_EMAIL but rejects identical or malformed emails', () => {
+  it('allows cross-domain delegation under ANY_EMAIL but rejects identical, whitespace, or malformed emails', () => {
     expect(() =>
       assertReassignmentAllowed({
         policy: ReassignmentPolicy.ANY_EMAIL,
@@ -45,11 +61,21 @@ describe('governed signer reassignment policy', () => {
       assertReassignmentAllowed({
         policy: ReassignmentPolicy.ANY_EMAIL,
         currentEmail: 'founder@startup.io',
-        newEmail: 'FOUNDER@STARTUP.IO',
+        newEmail: '  FOUNDER@STARTUP.IO  ',
       }),
     ).toThrow(/differ/i);
 
+    expect(() =>
+      assertReassignmentAllowed({
+        policy: ReassignmentPolicy.ANY_EMAIL,
+        currentEmail: 'founder@startup.io',
+        newEmail: 'not-an-email',
+      }),
+    ).toThrow(/valid email/i);
+
     expect(extractEmailDomain('invalid-email')).toBeNull();
+    expect(extractEmailDomain('a@b@acme.com')).toBeNull();
+    expect(extractEmailDomain('user@acme.com.')).toBeNull();
     expect(extractEmailDomain('user@sub.domain.co')).toBe('sub.domain.co');
   });
 });

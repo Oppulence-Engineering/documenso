@@ -1,12 +1,14 @@
 import crypto from 'node:crypto';
 
 import { prisma } from '@documenso/prisma';
-import { EnvelopeEngagementEventType, EnvelopeType, WebhookScope } from '@prisma/client';
+import { DocumentStatus, EnvelopeEngagementEventType, EnvelopeType, WebhookScope } from '@prisma/client';
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
 import { type TWebhookV2EventData, WEBHOOK_V2_EVENT_TYPE, WEBHOOK_VERSION } from '../../types/webhook-v2';
+import { isRecipientExpired } from '../../utils/recipients';
 import { assertSenderNotDisabled } from '../user/assert-user-not-disabled';
 import { type SendWebhookSyncResult, Webhook } from '../webhooks/v2/webhook';
+import { isEnvelopeExpired } from './scheduling-policy';
 
 export const MAX_ENGAGEMENT_DWELL_MS = 3_600_000;
 export const MAX_ENGAGEMENT_EVENTS_PER_ENVELOPE = 5_000;
@@ -266,11 +268,14 @@ export const recordEnvelopeEngagementEvent = async ({
     },
     select: {
       id: true,
+      expiresAt: true,
       envelope: {
         select: {
           id: true,
           userId: true,
           type: true,
+          status: true,
+          expiresAt: true,
           deletedAt: true,
           shreddedAt: true,
           teamId: true,
@@ -287,6 +292,7 @@ export const recordEnvelopeEngagementEvent = async ({
   if (
     !recipient ||
     recipient.envelope.type !== EnvelopeType.DOCUMENT ||
+    recipient.envelope.status === DocumentStatus.DRAFT ||
     recipient.envelope.deletedAt !== null ||
     recipient.envelope.shreddedAt !== null
   ) {
@@ -297,6 +303,16 @@ export const recordEnvelopeEngagementEvent = async ({
   }
 
   await assertSenderNotDisabled({ userId: recipient.envelope.userId });
+
+  if (
+    recipient.envelope.status !== DocumentStatus.COMPLETED &&
+    (isEnvelopeExpired(recipient.envelope) || isRecipientExpired(recipient))
+  ) {
+    throw new AppError(AppErrorCode.RECIPIENT_EXPIRED, {
+      message: 'Envelope has expired',
+      statusCode: 410,
+    });
+  }
 
   const normalizedPage = typeof page === 'number' && Number.isInteger(page) && page >= 1 ? page : null;
 
@@ -312,13 +328,40 @@ export const recordEnvelopeEngagementEvent = async ({
       ? Math.min(Math.trunc(dwellMs), MAX_ENGAGEMENT_DWELL_MS)
       : null;
 
-  const existingCount = await prisma.envelopeEngagementEvent.count({
-    where: {
-      envelopeId: recipient.envelope.id,
-    },
+  const sessionHash = sessionId ? hashEngagementSessionId(recipient.envelope.id, sessionId) : null;
+  const sanitizedDevice = sanitizeDeviceCategory(deviceCategory);
+
+  const created = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`engagement:${recipient.envelope.id}`}, 0))`;
+
+    const existingCount = await tx.envelopeEngagementEvent.count({
+      where: {
+        envelopeId: recipient.envelope.id,
+      },
+    });
+
+    if (existingCount >= MAX_ENGAGEMENT_EVENTS_PER_ENVELOPE) {
+      return null;
+    }
+
+    return await tx.envelopeEngagementEvent.create({
+      data: {
+        envelopeId: recipient.envelope.id,
+        recipientId: recipient.id,
+        eventType,
+        page: normalizedPage,
+        dwellMs: normalizedDwellMs,
+        deviceCategory: sanitizedDevice,
+        sessionHash,
+      },
+      select: {
+        id: true,
+        createdAt: true,
+      },
+    });
   });
 
-  if (existingCount >= MAX_ENGAGEMENT_EVENTS_PER_ENVELOPE) {
+  if (!created) {
     return {
       recorded: false,
       eventId: null,
@@ -326,25 +369,6 @@ export const recordEnvelopeEngagementEvent = async ({
       webhooksDelivered: 0,
     };
   }
-
-  const sessionHash = sessionId ? hashEngagementSessionId(recipient.envelope.id, sessionId) : null;
-  const sanitizedDevice = sanitizeDeviceCategory(deviceCategory);
-
-  const created = await prisma.envelopeEngagementEvent.create({
-    data: {
-      envelopeId: recipient.envelope.id,
-      recipientId: recipient.id,
-      eventType,
-      page: normalizedPage,
-      dwellMs: normalizedDwellMs,
-      deviceCategory: sanitizedDevice,
-      sessionHash,
-    },
-    select: {
-      id: true,
-      createdAt: true,
-    },
-  });
 
   let webhooksDelivered = 0;
 

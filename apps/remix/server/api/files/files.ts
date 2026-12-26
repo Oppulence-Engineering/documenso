@@ -27,8 +27,13 @@ import {
 } from '@documenso/lib/server-only/document/recipient-access-otp-session';
 import { verifyEmbeddingPresignToken } from '@documenso/lib/server-only/embedding-presign/verify-embedding-presign-token';
 import { lockEnvelope } from '@documenso/lib/server-only/envelope/lock-envelope';
+import { isEnvelopeExpired } from '@documenso/lib/server-only/envelope/scheduling-policy';
 import { isRecipientIdvRequired } from '@documenso/lib/server-only/idv/identity-verification-provider';
 import { createStripeIdentityProvider } from '@documenso/lib/server-only/idv/stripe-identity-adapter';
+import {
+  applyPresignWatermarkToPdf,
+  parseWatermarkConfig,
+} from '@documenso/lib/server-only/pdf/apply-presign-watermark';
 import { assertRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limit-middleware';
 import {
   startRecipientIdvRateLimit,
@@ -443,6 +448,7 @@ export const filesRoute = new Hono<HonoEnv>()
           const isValidSmsOtp = await verifySmsOtpCode({
             envelopeId: recipient.envelope.id,
             recipientId: recipient.id,
+            recipientToken: token,
             code,
             ipAddress: requestMetadata?.ipAddress ?? 'unknown',
             skipRateLimit: true,
@@ -576,6 +582,7 @@ export const filesRoute = new Hono<HonoEnv>()
       const cookieValue = createRecipientOtpSessionCookieValue({
         envelopeId: recipient.envelopeId,
         recipientId: recipient.id,
+        recipientToken: token,
         existingCookieHeader: c.req.header('cookie'),
       });
 
@@ -756,6 +763,7 @@ export const filesRoute = new Hono<HonoEnv>()
         envelopeId: recipient.envelopeId,
         recipientId: recipient.id,
         pinHash: effectivePinHash,
+        recipientToken: token,
         existingCookieHeader: c.req.header('cookie'),
       });
 
@@ -872,6 +880,7 @@ export const filesRoute = new Hono<HonoEnv>()
           envelopeId: recipient.envelope.id,
           recipientId: recipient.id,
           pinHash: effectivePinHash,
+          recipientToken: token,
         })
       ) {
         c.header('Cache-Control', 'private, no-store');
@@ -1360,9 +1369,13 @@ export const filesRoute = new Hono<HonoEnv>()
         return accessCheck.response;
       }
 
+      const isQrToken = token.startsWith('qr_');
+
       let envelopeWhereQuery: Prisma.EnvelopeItemWhereUniqueInput = {
         id: envelopeItemId,
         envelope: {
+          deletedAt: null,
+          shreddedAt: null,
           recipients: {
             some: {
               token,
@@ -1371,10 +1384,13 @@ export const filesRoute = new Hono<HonoEnv>()
         },
       };
 
-      if (token.startsWith('qr_')) {
+      if (isQrToken) {
         envelopeWhereQuery = {
           id: envelopeItemId,
           envelope: {
+            deletedAt: null,
+            shreddedAt: null,
+            status: DocumentStatus.COMPLETED,
             qrToken: token,
           },
         };
@@ -1383,7 +1399,21 @@ export const filesRoute = new Hono<HonoEnv>()
       const envelopeItem = await prisma.envelopeItem.findUnique({
         where: envelopeWhereQuery,
         include: {
-          envelope: true,
+          envelope: {
+            include: {
+              recipients: {
+                where: {
+                  token,
+                },
+                select: {
+                  email: true,
+                  signingStatus: true,
+                  expiresAt: true,
+                },
+                take: 1,
+              },
+            },
+          },
           documentData: true,
         },
       });
@@ -1396,6 +1426,35 @@ export const filesRoute = new Hono<HonoEnv>()
         return c.json({ error: 'Document data not found' }, 404);
       }
 
+      if (!isQrToken) {
+        try {
+          await assertSenderNotDisabled({ userId: envelopeItem.envelope.userId });
+        } catch {
+          c.header('Cache-Control', 'private, no-store');
+          return c.json({ error: 'Envelope unavailable' }, 403);
+        }
+
+        const recipient = envelopeItem.envelope.recipients[0];
+        const isSignedOrCompleted =
+          envelopeItem.envelope.status === DocumentStatus.COMPLETED ||
+          recipient?.signingStatus === SigningStatus.SIGNED;
+
+        if (
+          !isSignedOrCompleted &&
+          (isEnvelopeExpired(envelopeItem.envelope) || (recipient && isRecipientExpired(recipient)))
+        ) {
+          c.header('Cache-Control', 'private, no-store');
+          return c.json({ error: 'Envelope has expired' }, 410);
+        }
+      }
+
+      const watermarkConfig = parseWatermarkConfig(envelopeItem.envelope.watermarkConfigJson);
+      const shouldWatermark =
+        envelopeItem.envelope.status !== DocumentStatus.COMPLETED && Boolean(watermarkConfig?.enabled);
+      const recipientEmail = envelopeItem.envelope.recipients[0]?.email ?? null;
+      const requestMetadata = c.get('context')?.requestMetadata;
+      const viewerIp = requestMetadata?.ipAddress ?? requestMetadata?.socketRemoteAddress ?? null;
+
       const response = await handleEnvelopeItemFileRequest({
         title: envelopeItem.title,
         status: envelopeItem.envelope.status,
@@ -1403,6 +1462,17 @@ export const filesRoute = new Hono<HonoEnv>()
         version: 'signed',
         isDownload: false,
         context: c,
+        noStoreCache: shouldWatermark,
+        transformPdf: shouldWatermark
+          ? async (pdfBytes) =>
+              await applyPresignWatermarkToPdf({
+                pdfBytes,
+                config: watermarkConfig,
+                envelopeStatus: envelopeItem.envelope.status,
+                recipientEmail,
+                viewerIp,
+              })
+          : undefined,
         cmekContext: {
           teamId: envelopeItem.envelope.teamId,
           envelopeId: envelopeItem.envelope.id,
@@ -1428,9 +1498,13 @@ export const filesRoute = new Hono<HonoEnv>()
         return accessCheck.response;
       }
 
+      const isQrToken = token.startsWith('qr_');
+
       let envelopeWhereQuery: Prisma.EnvelopeItemWhereUniqueInput = {
         id: envelopeItemId,
         envelope: {
+          deletedAt: null,
+          shreddedAt: null,
           recipients: {
             some: {
               token,
@@ -1439,10 +1513,13 @@ export const filesRoute = new Hono<HonoEnv>()
         },
       };
 
-      if (token.startsWith('qr_')) {
+      if (isQrToken) {
         envelopeWhereQuery = {
           id: envelopeItemId,
           envelope: {
+            deletedAt: null,
+            shreddedAt: null,
+            status: DocumentStatus.COMPLETED,
             qrToken: token,
           },
         };
@@ -1451,7 +1528,21 @@ export const filesRoute = new Hono<HonoEnv>()
       const envelopeItem = await prisma.envelopeItem.findUnique({
         where: envelopeWhereQuery,
         include: {
-          envelope: true,
+          envelope: {
+            include: {
+              recipients: {
+                where: {
+                  token,
+                },
+                select: {
+                  email: true,
+                  signingStatus: true,
+                  expiresAt: true,
+                },
+                take: 1,
+              },
+            },
+          },
           documentData: true,
         },
       });
@@ -1464,6 +1555,35 @@ export const filesRoute = new Hono<HonoEnv>()
         return c.json({ error: 'Document data not found' }, 404);
       }
 
+      if (!isQrToken) {
+        try {
+          await assertSenderNotDisabled({ userId: envelopeItem.envelope.userId });
+        } catch {
+          c.header('Cache-Control', 'private, no-store');
+          return c.json({ error: 'Envelope unavailable' }, 403);
+        }
+
+        const recipient = envelopeItem.envelope.recipients[0];
+        const isSignedOrCompleted =
+          envelopeItem.envelope.status === DocumentStatus.COMPLETED ||
+          recipient?.signingStatus === SigningStatus.SIGNED;
+
+        if (
+          !isSignedOrCompleted &&
+          (isEnvelopeExpired(envelopeItem.envelope) || (recipient && isRecipientExpired(recipient)))
+        ) {
+          c.header('Cache-Control', 'private, no-store');
+          return c.json({ error: 'Envelope has expired' }, 410);
+        }
+      }
+
+      const watermarkConfig = parseWatermarkConfig(envelopeItem.envelope.watermarkConfigJson);
+      const shouldWatermark =
+        envelopeItem.envelope.status !== DocumentStatus.COMPLETED && Boolean(watermarkConfig?.enabled);
+      const recipientEmail = envelopeItem.envelope.recipients[0]?.email ?? null;
+      const requestMetadata = c.get('context')?.requestMetadata;
+      const viewerIp = requestMetadata?.ipAddress ?? requestMetadata?.socketRemoteAddress ?? null;
+
       const response = await handleEnvelopeItemFileRequest({
         title: envelopeItem.title,
         status: envelopeItem.envelope.status,
@@ -1471,6 +1591,17 @@ export const filesRoute = new Hono<HonoEnv>()
         version,
         isDownload: true,
         context: c,
+        noStoreCache: shouldWatermark,
+        transformPdf: shouldWatermark
+          ? async (pdfBytes) =>
+              await applyPresignWatermarkToPdf({
+                pdfBytes,
+                config: watermarkConfig,
+                envelopeStatus: envelopeItem.envelope.status,
+                recipientEmail,
+                viewerIp,
+              })
+          : undefined,
         cmekContext: {
           teamId: envelopeItem.envelope.teamId,
           envelopeId: envelopeItem.envelope.id,

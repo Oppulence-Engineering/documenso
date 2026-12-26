@@ -7,6 +7,7 @@ import { getRecipientFieldsWhereInput } from '@documenso/lib/utils/recipient-que
 import { assertRecipientNotExpired } from '@documenso/lib/utils/recipients';
 import { prisma } from '@documenso/prisma';
 import { DocumentStatus, RecipientRole, SigningStatus } from '@prisma/client';
+import { assertEnvelopeNotExpired } from '../envelope/scheduling-policy';
 
 import { lockFieldForSigning } from './lock-field-for-signing';
 
@@ -59,6 +60,7 @@ export const removeSignedFieldWithToken = async ({
     throw new Error(`Document ${envelope.id} must be pending`);
   }
 
+  assertEnvelopeNotExpired(envelope);
   assertRecipientNotExpired(recipient);
 
   if (recipient?.signingStatus === SigningStatus.SIGNED || field.recipient.signingStatus === SigningStatus.SIGNED) {

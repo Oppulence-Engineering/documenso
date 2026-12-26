@@ -4,6 +4,7 @@ import { AppError, AppErrorCode } from '../../errors/app-error';
 import { getRecipientFieldsWhereInput } from '../../utils/recipient-queries';
 import { assertRecipientNotExpired } from '../../utils/recipients';
 import { lockEnvelope } from '../envelope/lock-envelope';
+import { assertEnvelopeNotExpired } from '../envelope/scheduling-policy';
 
 export type LockFieldForSigningOptions = {
   envelopeId: string;
@@ -33,6 +34,8 @@ export const lockFieldForSigning = async (
       message: `Document ${envelopeId} must be pending for signing`,
     });
   }
+
+  assertEnvelopeNotExpired(envelope);
 
   const recipient = await tx.recipient.findFirst({
     where: {

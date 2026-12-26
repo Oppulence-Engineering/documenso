@@ -9,9 +9,8 @@ import { assertEnvelopeNotExpired } from '../envelope/scheduling-policy';
  * Throws unless the recipient can complete the document right now.
  */
 export const assertRecipientCanComplete = (
-  envelope: Pick<Envelope, 'id' | 'status'> & {
+  envelope: Pick<Envelope, 'id' | 'status' | 'expiresAt'> & {
     shreddedAt?: Date | null;
-    expiresAt?: Date | null;
   },
   recipient: Pick<Recipient, 'id' | 'signingStatus' | 'expiresAt'>,
 ) => {

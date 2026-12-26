@@ -99,6 +99,7 @@ export const mapWebhookTriggerEventToV2Type = (event: WebhookTriggerEvents): TWe
 export const WEBHOOK_V2_SINGLE_SUBSCRIBER_EVENT_TYPES: TWebhookV2EventType[] = [
   WEBHOOK_V2_EVENT_TYPE.RECIPIENT_EXTERNAL_2FA_REQUESTED,
   WEBHOOK_V2_EVENT_TYPE.OTP_DISPATCH,
+  WEBHOOK_V2_EVENT_TYPE.DELIVERY_DISPATCH,
 ];
 
 export type TWebhookV2EventData = {
@@ -141,6 +142,8 @@ export type TWebhookV2EventData = {
     comments: Array<{
       id: string;
       envelopeItemId: string | null;
+      parentCommentId: string | null;
+      status: 'OPEN' | 'RESOLVED' | 'REJECTED';
       page: number;
       bbox: {
         x: number;

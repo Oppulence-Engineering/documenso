@@ -58,6 +58,7 @@ export async function loader({ request }: Route.LoaderArgs) {
         cookieHeader,
         envelopeId: recipient.envelopeId,
         recipientId: recipient.id,
+        recipientToken: token,
       });
 
       let gate: PendingOtpGate | null = null;

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 
 import { prisma } from '@documenso/prisma';
 import {
+  DocumentSigningOrder,
   DocumentStatus,
   EnvelopeType,
   IdvVerificationStatus,
@@ -13,13 +14,16 @@ import {
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
 import { DOCUMENT_AUDIT_LOG_TYPE } from '../../types/document-audit-logs';
+import { isTspEnvelope } from '../../types/signature-level';
 import { type TWebhookV2EventData, WEBHOOK_V2_EVENT_TYPE, WEBHOOK_VERSION } from '../../types/webhook-v2';
 import type { ApiRequestMetadata } from '../../universal/extract-request-metadata';
 import { createDocumentAuditLogData } from '../../utils/document-audit-logs';
+import { isRecipientTurnBySigningOrder } from '../../utils/recipient-groups';
 import { isRecipientExpired } from '../../utils/recipients';
 import { resendDocument } from '../document/resend-document';
 import { getEnvelopeWhereInput } from '../envelope/get-envelope-by-id';
 import { lockEnvelope } from '../envelope/lock-envelope';
+import { assertEnvelopeNotExpired } from '../envelope/scheduling-policy';
 import { assertSenderNotDisabled } from '../user/assert-user-not-disabled';
 import {
   dispatchMultiChannelDelivery,
@@ -28,6 +32,7 @@ import {
 } from '../webhooks/v2/dispatch-multi-channel-delivery';
 import { type SendWebhookSyncResult, Webhook } from '../webhooks/v2/webhook';
 import { assertReassignmentAllowed, extractEmailDomain } from './reassign-recipient-policy';
+import { updateRecipientNextReminder } from './update-recipient-next-reminder';
 
 export { assertReassignmentAllowed, extractEmailDomain };
 
@@ -167,11 +172,27 @@ export const reassignRecipient = async ({
         userId: true,
         teamId: true,
         status: true,
+        signatureLevel: true,
+        expiresAt: true,
         deletedAt: true,
         shreddedAt: true,
         requireIdv: true,
         reassignmentPolicy: true,
         distributionChannels: true,
+        documentMeta: {
+          select: {
+            signingOrder: true,
+            language: true,
+          },
+        },
+        recipients: {
+          select: {
+            id: true,
+            signingOrder: true,
+            signingStatus: true,
+            role: true,
+          },
+        },
         team: {
           select: {
             organisationId: true,
@@ -205,10 +226,17 @@ export const reassignRecipient = async ({
       });
     }
 
+    assertEnvelopeNotExpired(freshEnvelope);
+
     const recipient = await tx.recipient.findFirst({
       where: {
         id: resolvedRecipientId,
         envelopeId: freshEnvelope.id,
+        ...(initiatedBy === 'RECIPIENT' && recipientToken
+          ? {
+              token: recipientToken,
+            }
+          : {}),
       },
     });
 
@@ -226,6 +254,20 @@ export const reassignRecipient = async ({
       });
     }
 
+    const isSequential = freshEnvelope.documentMeta?.signingOrder === DocumentSigningOrder.SEQUENTIAL;
+    const isRecipientsTurn =
+      !isSequential ||
+      isRecipientTurnBySigningOrder(freshEnvelope.recipients, recipient, {
+        strictlySequential: isTspEnvelope(freshEnvelope),
+      });
+
+    if (initiatedBy === 'RECIPIENT' && !isRecipientsTurn) {
+      throw new AppError(AppErrorCode.RECIPIENT_OUT_OF_TURN, {
+        message: 'It is not yet your turn to act on this envelope',
+        statusCode: 400,
+      });
+    }
+
     assertReassignmentAllowed({
       policy: freshEnvelope.reassignmentPolicy,
       currentEmail: recipient.email,
@@ -235,7 +277,10 @@ export const reassignRecipient = async ({
     const duplicateRecipient = await tx.recipient.findFirst({
       where: {
         envelopeId: freshEnvelope.id,
-        email: normalizedNewEmail,
+        email: {
+          equals: normalizedNewEmail,
+          mode: 'insensitive',
+        },
         id: {
           not: recipient.id,
         },
@@ -254,6 +299,36 @@ export const reassignRecipient = async ({
 
     const requiresIdv = freshEnvelope.requireIdv || recipient.requireIdv;
 
+    // Clear any in-progress field entries, signatures, and CSC sessions from the previous signer.
+    await tx.field.updateMany({
+      where: {
+        envelopeId: freshEnvelope.id,
+        recipientId: recipient.id,
+      },
+      data: {
+        inserted: false,
+        customText: '',
+      },
+    });
+
+    await tx.signature.deleteMany({
+      where: {
+        recipientId: recipient.id,
+      },
+    });
+
+    await tx.cscSession.deleteMany({
+      where: {
+        recipientId: recipient.id,
+      },
+    });
+
+    await tx.cscCredential.deleteMany({
+      where: {
+        recipientId: recipient.id,
+      },
+    });
+
     const updatedRecipient = await tx.recipient.update({
       where: {
         id: recipient.id,
@@ -264,6 +339,11 @@ export const reassignRecipient = async ({
         token: newToken,
         readStatus: ReadStatus.NOT_OPENED,
         sendStatus: SendStatus.NOT_SENT,
+        sentAt: null,
+        lastReminderSentAt: null,
+        nextReminderAt: null,
+        reminderCount: 0,
+        idvProvider: null,
         idvStatus: requiresIdv ? IdvVerificationStatus.PENDING : IdvVerificationStatus.NOT_REQUIRED,
         idvSessionId: null,
         idvVerifiedAt: null,
@@ -305,11 +385,13 @@ export const reassignRecipient = async ({
       title: freshEnvelope.title,
       metadata: freshEnvelope.metadata,
       distributionChannels: freshEnvelope.distributionChannels,
+      locale: freshEnvelope.documentMeta?.language ?? 'en',
       envelopeOwnerUserId: freshEnvelope.userId,
       teamId: freshEnvelope.teamId,
       organisationId: freshEnvelope.team.organisationId,
       envelopeStatus: freshEnvelope.status,
       policy: freshEnvelope.reassignmentPolicy,
+      isRecipientsTurn,
       recipientId: updatedRecipient.id,
       recipientRole: updatedRecipient.role,
       recipientToken: updatedRecipient.token,
@@ -388,12 +470,9 @@ export const reassignRecipient = async ({
   }
 
   let emailDispatched = false;
+  const shouldNotifyNow = txResult.envelopeStatus === DocumentStatus.PENDING && txResult.isRecipientsTurn;
 
-  if (
-    sendEmail &&
-    txResult.envelopeStatus === DocumentStatus.PENDING &&
-    shouldDispatchViaEmail(txResult.distributionChannels)
-  ) {
+  if (sendEmail && shouldNotifyNow && shouldDispatchViaEmail(txResult.distributionChannels)) {
     try {
       await resendDocument({
         id: {
@@ -404,6 +483,7 @@ export const reassignRecipient = async ({
         recipients: [txResult.recipientId],
         teamId: txResult.teamId,
         requestMetadata: apiRequestMetadata,
+        skipWebhookDispatch: true,
       });
       emailDispatched = true;
     } catch {
@@ -411,8 +491,8 @@ export const reassignRecipient = async ({
     }
   }
 
-  if (txResult.envelopeStatus === DocumentStatus.PENDING && shouldDispatchViaWebhook(txResult.distributionChannels)) {
-    await dispatchMultiChannelDelivery({
+  if (shouldNotifyNow && shouldDispatchViaWebhook(txResult.distributionChannels)) {
+    const deliveryResult = await dispatchMultiChannelDelivery({
       envelope: {
         id: txResult.envelopeId,
         externalId: txResult.externalId,
@@ -430,7 +510,29 @@ export const reassignRecipient = async ({
         expiresAt: txResult.recipientExpiresAt,
       },
       deliveryKind: 'REASSIGNED',
-    }).catch(() => undefined);
+      locale: txResult.locale,
+    }).catch(() => ({ delivered: 0, attempted: 0 }));
+
+    if (!shouldDispatchViaEmail(txResult.distributionChannels) && deliveryResult.delivered > 0) {
+      const sentAt = new Date();
+      await prisma.recipient.updateMany({
+        where: {
+          id: txResult.recipientId,
+          sendStatus: SendStatus.NOT_SENT,
+        },
+        data: {
+          sendStatus: SendStatus.SENT,
+          sentAt,
+        },
+      });
+      await updateRecipientNextReminder({
+        recipientId: txResult.recipientId,
+        envelopeId: txResult.envelopeId,
+        sentAt,
+        lastReminderSentAt: null,
+        resetReminderCount: true,
+      });
+    }
   }
 
   return {

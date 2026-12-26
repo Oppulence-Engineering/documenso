@@ -279,6 +279,7 @@ test.describe('Wave 3 Contracts — Enterprise Identity, CMEK, Access Policy, Le
       envelopeId: envelope.id,
       recipientId: recipient.id,
       pinHash,
+      recipientToken: recipient.token,
     })}`;
 
     // Still blocked by IDV until verified.

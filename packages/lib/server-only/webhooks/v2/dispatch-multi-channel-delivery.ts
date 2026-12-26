@@ -135,44 +135,55 @@ export const dispatchMultiChannelDelivery = async ({
     resolvedOrgId = team?.organisationId ?? null;
   }
 
-  const receivers = await prisma.webhook.findMany({
-    where: {
-      enabled: true,
-      version: WEBHOOK_VERSION.V2,
-      events: {
-        has: WEBHOOK_V2_EVENT_TYPE.DELIVERY_DISPATCH,
+  // Hierarchical single-subscriber resolution (TEAM > ORGANISATION > INSTANCE) so live
+  // signing bearer credentials are never broadcast to fallback scopes when a narrower scope exists.
+  const findScopeSubscriber = async (scopeWhere: Prisma.WebhookWhereInput) => {
+    return await prisma.webhook.findFirst({
+      where: {
+        ...scopeWhere,
+        enabled: true,
+        version: WEBHOOK_VERSION.V2,
+        events: {
+          has: WEBHOOK_V2_EVENT_TYPE.DELIVERY_DISPATCH,
+        },
       },
-      OR: [
-        {
-          scope: WebhookScope.TEAM,
-          teamId,
-        },
-        ...(resolvedOrgId
-          ? [
-              {
-                scope: WebhookScope.ORGANISATION,
-                organisationId: resolvedOrgId,
-              },
-            ]
-          : []),
-        {
-          scope: WebhookScope.INSTANCE,
-        },
-      ],
-    },
-    select: {
-      id: true,
-      webhookUrl: true,
-      secret: true,
-    },
+      orderBy: {
+        createdAt: 'asc',
+      },
+      select: {
+        id: true,
+        webhookUrl: true,
+        secret: true,
+      },
+    });
+  };
+
+  let receiver = await findScopeSubscriber({
+    scope: WebhookScope.TEAM,
+    teamId,
   });
 
-  if (receivers.length === 0) {
+  if (!receiver && resolvedOrgId) {
+    receiver = await findScopeSubscriber({
+      scope: WebhookScope.ORGANISATION,
+      organisationId: resolvedOrgId,
+    });
+  }
+
+  if (!receiver) {
+    receiver = await findScopeSubscriber({
+      scope: WebhookScope.INSTANCE,
+    });
+  }
+
+  if (!receiver) {
     return {
       delivered: 0,
       attempted: 0,
     };
   }
+
+  const receivers = [receiver];
 
   const payload = buildDeliveryDispatchPayload({
     envelope,

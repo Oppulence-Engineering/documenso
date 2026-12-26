@@ -28,8 +28,8 @@ export const ZDryRunFieldValidateRequestSchema = z.object({
         fieldId: z.string().min(1),
         externalId: z.string().nullable().optional().default(null),
         groupId: z.string().nullable().optional().default(null),
-        type: z.string().min(1),
-        value: z.string(),
+        type: z.string().min(1).max(64),
+        value: z.string().max(10_000),
         inserted: z.boolean().optional().default(true),
       }),
     )

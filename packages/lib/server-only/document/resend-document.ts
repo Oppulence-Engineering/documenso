@@ -35,7 +35,11 @@ import { assertOrganisationRatesAndLimits } from '../rate-limit/assert-organisat
 import { updateRecipientNextReminder } from '../recipient/update-recipient-next-reminder';
 import { assertUserNotDisabled } from '../user/assert-user-not-disabled';
 import { triggerWebhook } from '../webhooks/trigger/trigger-webhook';
-import { dispatchMultiChannelDelivery, shouldDispatchViaWebhook } from '../webhooks/v2/dispatch-multi-channel-delivery';
+import {
+  dispatchMultiChannelDelivery,
+  shouldDispatchViaEmail,
+  shouldDispatchViaWebhook,
+} from '../webhooks/v2/dispatch-multi-channel-delivery';
 
 export type ResendDocumentOptions = {
   id: EnvelopeIdOptions;
@@ -43,9 +47,17 @@ export type ResendDocumentOptions = {
   recipients: number[];
   teamId: number;
   requestMetadata: ApiRequestMetadata;
+  skipWebhookDispatch?: boolean;
 };
 
-export const resendDocument = async ({ id, userId, recipients, teamId, requestMetadata }: ResendDocumentOptions) => {
+export const resendDocument = async ({
+  id,
+  userId,
+  recipients,
+  teamId,
+  requestMetadata,
+  skipWebhookDispatch = false,
+}: ResendDocumentOptions) => {
   const user = await prisma.user.findFirstOrThrow({
     where: {
       id: userId,
@@ -160,6 +172,55 @@ export const resendDocument = async ({ id, userId, recipients, teamId, requestMe
       }),
     ),
   );
+
+  const dispatchEmailChannel = shouldDispatchViaEmail(envelope.distributionChannels);
+  const dispatchWebhookChannel = !skipWebhookDispatch && shouldDispatchViaWebhook(envelope.distributionChannels);
+
+  if (dispatchWebhookChannel) {
+    await Promise.allSettled(
+      recipientsToRemind.map(async (recipient) => {
+        if (recipient.role === RecipientRole.CC) {
+          return;
+        }
+
+        const delivery = await dispatchMultiChannelDelivery({
+          envelope: {
+            id: envelope.id,
+            externalId: envelope.externalId,
+            title: envelope.title,
+            metadata: envelope.metadata,
+          },
+          teamId: envelope.teamId,
+          recipient,
+          deliveryKind: 'REMINDER',
+          locale: envelope.documentMeta?.language ?? 'en',
+        });
+
+        if (!dispatchEmailChannel && delivery.delivered > 0) {
+          await prisma.recipient.updateMany({
+            where: {
+              id: recipient.id,
+              sendStatus: SendStatus.NOT_SENT,
+            },
+            data: {
+              sendStatus: SendStatus.SENT,
+              sentAt: resentAt,
+            },
+          });
+        }
+      }),
+    );
+  }
+
+  if (!dispatchEmailChannel) {
+    await triggerWebhook({
+      event: WebhookTriggerEvents.DOCUMENT_REMINDER_SENT,
+      data: ZWebhookDocumentSchema.parse(mapEnvelopeToWebhookDocumentPayload(envelope)),
+      teamId: envelope.teamId,
+    });
+
+    return envelope;
+  }
 
   const isRecipientSigningRequestEmailEnabled = extractDerivedDocumentEmailSettings(
     envelope.documentMeta,
@@ -335,21 +396,6 @@ export const resendDocument = async ({ id, userId, recipients, teamId, requestMe
           },
         }),
       });
-
-      if (shouldDispatchViaWebhook(envelope.distributionChannels)) {
-        await dispatchMultiChannelDelivery({
-          envelope: {
-            id: envelope.id,
-            externalId: envelope.externalId,
-            title: envelope.title,
-            metadata: envelope.metadata,
-          },
-          teamId: envelope.teamId,
-          recipient,
-          deliveryKind: 'REMINDER',
-          locale: envelope.documentMeta?.language ?? 'en',
-        });
-      }
     }),
   );
 

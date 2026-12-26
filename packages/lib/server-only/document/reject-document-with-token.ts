@@ -18,6 +18,7 @@ import type { EnvelopeIdOptions } from '../../utils/envelope';
 import { mapSecondaryIdToDocumentId, unsafeBuildEnvelopeIdQuery } from '../../utils/envelope';
 import { assertRecipientNotExpired } from '../../utils/recipients';
 import { lockEnvelope } from '../envelope/lock-envelope';
+import { assertEnvelopeNotExpired } from '../envelope/scheduling-policy';
 import { assertSenderNotDisabled } from '../user/assert-user-not-disabled';
 
 export type RejectDocumentWithTokenOptions = {
@@ -61,6 +62,7 @@ export async function rejectDocumentWithToken({ token, id, reason, requestMetada
     });
   }
 
+  assertEnvelopeNotExpired(envelope);
   assertRecipientNotExpired(recipient);
 
   // Update the recipient status to rejected
@@ -72,6 +74,8 @@ export async function rejectDocumentWithToken({ token, id, reason, requestMetada
         message: `Document ${envelope.id} must be pending to reject`,
       });
     }
+
+    assertEnvelopeNotExpired(lockedEnvelope);
 
     const [lockedRecipient, documentMeta] = await Promise.all([
       tx.recipient.findFirst({

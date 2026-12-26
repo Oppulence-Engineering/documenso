@@ -61,6 +61,7 @@ CREATE TABLE "EnvelopeItemVersion" (
 
 CREATE UNIQUE INDEX "EnvelopeItemVersion_envelopeItemId_versionNumber_key" ON "EnvelopeItemVersion"("envelopeItemId", "versionNumber");
 CREATE INDEX "EnvelopeItemVersion_envelopeId_createdAt_idx" ON "EnvelopeItemVersion"("envelopeId", "createdAt");
+CREATE INDEX "EnvelopeItemVersion_documentDataId_idx" ON "EnvelopeItemVersion"("documentDataId");
 
 ALTER TABLE "EnvelopeItemVersion"
   ADD CONSTRAINT "EnvelopeItemVersion_envelopeId_fkey"
@@ -81,8 +82,12 @@ CREATE TABLE "RecipientAttestation" (
   CONSTRAINT "RecipientAttestation_pkey" PRIMARY KEY ("id")
 );
 
-CREATE INDEX "RecipientAttestation_organisationId_recipientEmailHash_attestationType_idx" ON "RecipientAttestation"("organisationId", "recipientEmailHash", "attestationType");
+CREATE INDEX "RecipientAttestation_org_email_type_idx" ON "RecipientAttestation"("organisationId", "recipientEmailHash", "attestationType");
 CREATE INDEX "RecipientAttestation_envelopeId_idx" ON "RecipientAttestation"("envelopeId");
+
+ALTER TABLE "RecipientAttestation"
+  ADD CONSTRAINT "RecipientAttestation_organisationId_fkey"
+  FOREIGN KEY ("organisationId") REFERENCES "Organisation"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 ALTER TABLE "RecipientAttestation"
   ADD CONSTRAINT "RecipientAttestation_envelopeId_fkey"

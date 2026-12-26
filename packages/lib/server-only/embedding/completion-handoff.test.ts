@@ -10,32 +10,64 @@ import {
 describe('signed post-completion handoff tokens', () => {
   const secret = 'test-secondary-encryption-key-for-handoff-32bytes!';
 
-  it('signs and verifies financial handoff payloads and rejects tampered or expired tokens', () => {
+  it('signs and verifies deterministic financial handoff payloads and rejects tampered, expired, or wrong-secret tokens', () => {
     const summary = extractCompletionFinancialSummary([
       {
+        id: 1,
         externalId: 'proposal.packages',
         type: 'TEXT',
         inserted: true,
         customText: JSON.stringify({
-          kind: 'line_item_table',
-          currency: 'USD',
-          grandTotalMinor: 160_000,
+          selections: [{ itemKey: 'platform', selected: true, quantity: 2 }],
         }),
-        fieldMeta: { lineItemTable: { currency: 'USD', rows: [] } },
+        fieldMeta: {
+          lineItemTable: {
+            currency: 'USD',
+            rows: [
+              {
+                itemKey: 'platform',
+                label: 'Platform',
+                unitAmountMinor: 80_000,
+                currency: 'USD',
+                selectable: false,
+                selectedDefault: true,
+                quantityEditable: true,
+                defaultQty: 1,
+                minQty: 1,
+                maxQty: 10,
+                taxRateBps: 0,
+              },
+            ],
+          },
+        },
       },
       {
+        id: 2,
         externalId: 'proposal.net_total_minor',
         type: 'TEXT',
         inserted: true,
         customText: '136000',
-        fieldMeta: { formula: { currency: 'USD' } },
+        fieldMeta: {
+          typedFormat: { kind: 'currency_minor', currency: 'USD' },
+        },
       },
       {
+        id: 3,
         externalId: 'proposal.deposit_minor',
         type: 'TEXT',
         inserted: true,
         customText: '34000',
-        fieldMeta: { formula: { currency: 'USD' } },
+        fieldMeta: {
+          typedFormat: { kind: 'currency_minor', currency: 'USD' },
+        },
+      },
+      {
+        id: 4,
+        externalId: 'proposal.uninserted_spoof',
+        type: 'TEXT',
+        inserted: false,
+        customText: '99999999',
+        fieldMeta: null,
       },
     ]);
 
@@ -61,14 +93,27 @@ describe('signed post-completion handoff tokens', () => {
       expect(verified.payload.depositMinor).toBe(34_000);
     }
 
-    // Tampered token must fail signature check
+    expect(
+      verifyCompletionHandoffToken(token, {
+        secret: 'wrong-secret-key',
+        nowSeconds: now,
+      }),
+    ).toEqual({
+      valid: false,
+      reason: 'signature_mismatch',
+    });
+
+    expect(verifyCompletionHandoffToken('v2.abc.def', { secret, nowSeconds: now })).toEqual({
+      valid: false,
+      reason: 'malformed',
+    });
+
     const tampered = `${token.slice(0, -4)}AAAA`;
     expect(verifyCompletionHandoffToken(tampered, { secret, nowSeconds: now })).toEqual({
       valid: false,
       reason: 'signature_mismatch',
     });
 
-    // Expired token must fail
     expect(verifyCompletionHandoffToken(token, { secret, nowSeconds: now + 600 })).toEqual({
       valid: false,
       reason: 'expired',
@@ -77,5 +122,35 @@ describe('signed post-completion handoff tokens', () => {
     const redirect = appendHandoffTokenToRedirectUrl('https://app.conduitt.io/checkout?deal=900', token);
     expect(redirect).toContain(`handoff=${encodeURIComponent(token)}`);
     expect(() => appendHandoffTokenToRedirectUrl('javascript:alert(1)', token)).toThrow(/http\(s\)/i);
+  });
+
+  it('extracts currency from typedFormat without lineItemTable and ignores uninserted/spoofed JSON', () => {
+    const summary = extractCompletionFinancialSummary([
+      {
+        id: 10,
+        externalId: 'deal.net_total_minor',
+        type: 'TEXT',
+        inserted: true,
+        customText: '50000',
+        fieldMeta: {
+          typedFormat: { kind: 'currency_minor', currency: 'EUR' },
+        },
+      },
+      {
+        id: 11,
+        externalId: 'deal.spoofed_json',
+        type: 'TEXT',
+        inserted: true,
+        customText: JSON.stringify({
+          kind: 'line_item_table',
+          currency: 'GBP',
+          grandTotalMinor: 1,
+        }),
+        fieldMeta: null,
+      },
+    ]);
+
+    expect(summary.netTotalMinor).toBe(50_000);
+    expect(summary.currency).toBe('EUR');
   });
 });

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   createDocumensoClient,
+  DOCUMENSO_IDEMPOTENT_MUTATING_PATHS,
   DOCUMENSO_OPENAPI_OPERATIONS,
   DOCUMENSO_OPENAPI_PATH_COUNT,
   DOCUMENSO_OPENAPI_VERSION,
@@ -279,7 +280,7 @@ describe('2. Unified Standard Webhooks V2 & Biometric IDV consumer', () => {
       valid: false,
       fieldErrors: [
         {
-          fieldExternalId: 'order.discount_percent',
+          externalId: 'order.discount_percent',
           message: 'Discount above 25% requires Deal Desk approval',
         },
       ],
@@ -825,6 +826,7 @@ describe('4. Typst contract template library & structured-values extractor', () 
 describe('5. Wave 5-6 SDK helpers, webhooks & completion handoff verification', () => {
   it('exposes all Wave 5-6 OpenAPI v2 endpoints and routes Wave 5-6 webhooks', async () => {
     expect(DOCUMENSO_OPENAPI_PATH_COUNT).toBeGreaterThanOrEqual(186);
+    expect(DOCUMENSO_IDEMPOTENT_MUTATING_PATHS.has('/envelope/compile')).toBe(true);
 
     const requiredPaths = [
       '/envelope/compile',
@@ -1027,6 +1029,28 @@ describe('5. Wave 5-6 SDK helpers, webhooks & completion handoff verification', 
     expect(tampered).toEqual({
       valid: false,
       reason: 'signature_mismatch',
+    });
+
+    expect(
+      verifyCompletionHandoffToken({
+        token,
+        secret: '',
+        nowSeconds: 1_760_000_100,
+      }),
+    ).toEqual({
+      valid: false,
+      reason: 'signature_mismatch',
+    });
+
+    expect(
+      verifyCompletionHandoffToken({
+        token: 'v2.abc.def',
+        secret: sharedSecret,
+        nowSeconds: 1_760_000_100,
+      }),
+    ).toEqual({
+      valid: false,
+      reason: 'malformed',
     });
   });
 });

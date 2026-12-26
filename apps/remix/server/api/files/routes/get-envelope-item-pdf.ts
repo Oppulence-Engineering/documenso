@@ -180,7 +180,19 @@ export const handleEnvelopeItemPdfRequest = async ({
   }
 
   if (transformPdf) {
-    file = await transformPdf(file);
+    try {
+      file = await transformPdf(file);
+    } catch (error) {
+      c.header('Cache-Control', 'private, no-store');
+
+      if (error instanceof AppError) {
+        const { status, body } = AppError.toRestAPIError(error);
+        return c.json({ error: body.message, code: error.code }, status);
+      }
+
+      console.error(error);
+      return c.json({ error: 'Unable to prepare document preview' }, 500);
+    }
   }
 
   // Note: Only set these headers on success.

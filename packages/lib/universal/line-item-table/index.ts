@@ -41,6 +41,7 @@ export const ZLineItemTableConfigSchema = z.object({
 });
 
 export type LineItemTableConfig = z.infer<typeof ZLineItemTableConfigSchema>;
+export type LineItemTableConfigInput = z.input<typeof ZLineItemTableConfigSchema>;
 
 export const ZLineItemSignerRowInputSchema = z
   .object({
@@ -99,8 +100,10 @@ const assertSafeMinorInt = (val: bigint, label: string, allowNegative = false): 
   return Number(val);
 };
 
-export const validateLineItemTableConfig = (config: LineItemTableConfig): void => {
+export const validateLineItemTableConfig = (config: LineItemTableConfigInput): void => {
   const seenKeys = new Set<string>();
+  const rowsPerGroup = new Map<string, number>();
+  const selectableOrDefaultPerGroup = new Map<string, number>();
   const defaultSelectedPerGroup = new Map<string, number>();
 
   for (const row of config.rows) {
@@ -116,13 +119,19 @@ export const validateLineItemTableConfig = (config: LineItemTableConfig): void =
       );
     }
 
-    if (row.minQty > row.maxQty) {
-      throw lineItemError(`Line item "${row.itemKey}" minQty (${row.minQty}) cannot exceed maxQty (${row.maxQty})`);
+    const minQty = row.minQty ?? 1;
+    const maxQty = row.maxQty ?? 100;
+    const defaultQty = row.defaultQty ?? 1;
+    const selectable = row.selectable ?? true;
+    const selectedDefault = row.selectedDefault ?? true;
+
+    if (minQty > maxQty) {
+      throw lineItemError(`Line item "${row.itemKey}" minQty (${minQty}) cannot exceed maxQty (${maxQty})`);
     }
 
-    if (row.defaultQty < row.minQty || row.defaultQty > row.maxQty) {
+    if (defaultQty < minQty || defaultQty > maxQty) {
       throw lineItemError(
-        `Line item "${row.itemKey}" defaultQty (${row.defaultQty}) must be between ${row.minQty} and ${row.maxQty}`,
+        `Line item "${row.itemKey}" defaultQty (${defaultQty}) must be between ${minQty} and ${maxQty}`,
       );
     }
 
@@ -134,24 +143,55 @@ export const validateLineItemTableConfig = (config: LineItemTableConfig): void =
       throw lineItemError(`Line item "${row.itemKey}" has negative unitAmountMinor without allowNegative enabled`);
     }
 
-    if (row.selectionGroup && row.selectedDefault) {
-      const nextCount = (defaultSelectedPerGroup.get(row.selectionGroup) ?? 0) + 1;
+    if (row.selectionGroup) {
+      rowsPerGroup.set(row.selectionGroup, (rowsPerGroup.get(row.selectionGroup) ?? 0) + 1);
 
-      if (nextCount > 1) {
-        throw lineItemError(
-          `Line item selection group "${row.selectionGroup}" cannot have multiple default selected rows`,
+      if (selectable || selectedDefault) {
+        selectableOrDefaultPerGroup.set(
+          row.selectionGroup,
+          (selectableOrDefaultPerGroup.get(row.selectionGroup) ?? 0) + 1,
         );
       }
 
-      defaultSelectedPerGroup.set(row.selectionGroup, nextCount);
+      if (selectedDefault) {
+        const nextCount = (defaultSelectedPerGroup.get(row.selectionGroup) ?? 0) + 1;
+
+        if (nextCount > 1) {
+          throw lineItemError(
+            `Line item selection group "${row.selectionGroup}" cannot have multiple default selected rows`,
+          );
+        }
+
+        defaultSelectedPerGroup.set(row.selectionGroup, nextCount);
+      }
     }
 
-    if (
-      !Number.isSafeInteger(row.minQty) ||
-      !Number.isSafeInteger(row.maxQty) ||
-      !Number.isSafeInteger(row.defaultQty)
-    ) {
+    if (!Number.isSafeInteger(minQty) || !Number.isSafeInteger(maxQty) || !Number.isSafeInteger(defaultQty)) {
       throw lineItemError(`Line item "${row.itemKey}" quantity bounds exceed safe integer limits`);
+    }
+  }
+
+  if (config.requiredSelectionGroups && config.requiredSelectionGroups.length > 0) {
+    const seenGroups = new Set<string>();
+
+    for (const group of config.requiredSelectionGroups) {
+      if (seenGroups.has(group)) {
+        throw lineItemError(`Duplicate required selection group "${group}"`);
+      }
+
+      seenGroups.add(group);
+
+      if ((rowsPerGroup.get(group) ?? 0) === 0) {
+        throw lineItemError(`Required selection group "${group}" has no rows in table configuration`);
+      }
+
+      if ((selectableOrDefaultPerGroup.get(group) ?? 0) === 0) {
+        throw lineItemError(`Required selection group "${group}" has no selectable or default-selected rows`);
+      }
+
+      if ((defaultSelectedPerGroup.get(group) ?? 0) !== 1) {
+        throw lineItemError(`Required selection group "${group}" must have exactly one default selected row`);
+      }
     }
   }
 };
@@ -162,9 +202,10 @@ export const validateLineItemTableConfig = (config: LineItemTableConfig): void =
  * `quantity` (for quantityEditable rows) are signer-mutable.
  */
 export const computeLineItemTableTotals = (
-  config: LineItemTableConfig,
+  configInput: LineItemTableConfigInput,
   selections: readonly LineItemSignerSelection[] = [],
 ): ComputedLineItemTable => {
+  const config = ZLineItemTableConfigSchema.parse(configInput);
   validateLineItemTableConfig(config);
 
   const selectionMap = new Map<string, LineItemSignerSelection>();
@@ -291,10 +332,11 @@ export const computeLineItemTableTotals = (
  * payload containing tampered financial fields (`unitAmountMinor`, `grandTotalMinor`, etc.).
  */
 export const parseAndRecomputeLineItemTableValue = (
-  config: LineItemTableConfig,
+  configInput: LineItemTableConfigInput,
   rawJson: string,
   options: { allowExistingComputed?: boolean } = {},
 ): ComputedLineItemTable => {
+  const config = ZLineItemTableConfigSchema.parse(configInput);
   const trimmed = rawJson.trim();
 
   if (!trimmed) {
@@ -358,9 +400,10 @@ export const parseAndRecomputeLineItemTableValue = (
 };
 
 export const extractLineItemSelectionsPayload = (
-  config: LineItemTableConfig,
+  configInput: LineItemTableConfigInput,
   rawJson: string,
 ): { selections: LineItemSignerSelection[] } => {
+  const config = ZLineItemTableConfigSchema.parse(configInput);
   const computed = parseAndRecomputeLineItemTableValue(config, rawJson, {
     allowExistingComputed: true,
   });
@@ -410,7 +453,7 @@ export const formatLineItemTableSummaryText = (
     `${labels?.subtotal ?? 'Subtotal'}: ${formatCurrencyMinorDisplay(computed.subtotalMinor, computed.currency)}`,
   );
 
-  if (computed.taxTotalMinor > 0) {
+  if (computed.taxTotalMinor !== 0) {
     lines.push(`${labels?.tax ?? 'Tax'}: ${formatCurrencyMinorDisplay(computed.taxTotalMinor, computed.currency)}`);
   }
 

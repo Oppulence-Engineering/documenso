@@ -82,6 +82,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     cookieHeader: request.headers.get('cookie'),
     envelopeId: document.envelopeId,
     recipientId: recipient.id,
+    recipientToken: token,
   });
 
   const { derivedRecipientAccessAuth } = extractDocumentAuthMethods({

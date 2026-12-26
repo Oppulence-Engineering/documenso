@@ -3,11 +3,29 @@ import crypto from 'node:crypto';
 import { prisma } from '@documenso/prisma';
 import type { Prisma, RecipientAttestationType } from '@prisma/client';
 
+import { env } from '../../utils/env';
+
 export const DEFAULT_IDV_ATTESTATION_TTL_DAYS = 90;
 
+const ATTESTATION_HKDF_SALT = 'documenso-attestation-email-salt-v1';
+const ATTESTATION_HKDF_INFO = 'documenso:attestation-email:v1';
+
+const deriveAttestationHashKey = (): Buffer => {
+  const secret =
+    env('NEXT_PRIVATE_ENCRYPTION_SECONDARY_KEY')?.trim() ||
+    env('NEXT_PRIVATE_ENCRYPTION_KEY')?.trim() ||
+    'documenso-attestation-fallback-key';
+
+  return Buffer.from(
+    crypto.hkdfSync('sha256', Buffer.from(secret, 'utf8'), ATTESTATION_HKDF_SALT, ATTESTATION_HKDF_INFO, 32),
+  );
+};
+
 export const hashRecipientEmailForAttestation = (organisationId: string, recipientEmail: string): string => {
+  const key = deriveAttestationHashKey();
+
   return crypto
-    .createHash('sha256')
+    .createHmac('sha256', key)
     .update(`${organisationId.trim()}:${recipientEmail.trim().toLowerCase()}`, 'utf8')
     .digest('hex');
 };

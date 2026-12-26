@@ -105,6 +105,8 @@ type HandleEnvelopeItemFileRequestOptions = {
   isDownload: boolean;
   context: Context<HonoEnv>;
   cmekContext?: CmekContext;
+  noStoreCache?: boolean;
+  transformPdf?: (pdfBytes: Uint8Array) => Promise<Uint8Array>;
 } & (
   | {
       version: 'signed' | 'original';
@@ -159,13 +161,16 @@ const handleStaticFileRequest = async ({
   isDownload,
   context: c,
   cmekContext,
+  noStoreCache = false,
+  transformPdf,
 }: StaticFileRequestOptions) => {
   const documentDataToUse = version === 'signed' ? documentData.data : documentData.initialData;
   const isCmekProtected = await hasEnvelopeCmekKey(cmekContext);
+  const disableCaching = isCmekProtected || noStoreCache || Boolean(transformPdf);
 
   const etag = Buffer.from(sha256(documentDataToUse)).toString('hex');
 
-  if (!isCmekProtected && c.req.header('If-None-Match') === etag && !isDownload) {
+  if (!disableCaching && c.req.header('If-None-Match') === etag && !isDownload) {
     return c.body(null, 304);
   }
 
@@ -188,14 +193,30 @@ const handleStaticFileRequest = async ({
     return c.json({ error: 'File not found' }, 404);
   }
 
+  if (transformPdf) {
+    try {
+      file = await transformPdf(file);
+    } catch (error) {
+      c.header('Cache-Control', 'private, no-store');
+
+      if (error instanceof AppError) {
+        const { status: errorStatus, body } = AppError.toRestAPIError(error);
+        return c.json({ error: body.message, code: error.code }, errorStatus);
+      }
+
+      console.error(error);
+      return c.json({ error: 'Unable to prepare document preview' }, 500);
+    }
+  }
+
   c.header('Content-Type', 'application/pdf');
 
-  if (!isCmekProtected) {
+  if (!disableCaching) {
     c.header('ETag', etag);
   }
 
   if (!isDownload) {
-    if (isCmekProtected) {
+    if (disableCaching) {
       c.header('Cache-Control', 'private, no-store');
     } else if (status === DocumentStatus.COMPLETED) {
       c.header('Cache-Control', 'public, max-age=31536000, immutable');

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHmac, hkdfSync } from 'node:crypto';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { verifyTwoFactorAuthenticationToken } from '@documenso/lib/server-only/2fa/verify-2fa-token';
 import {
@@ -8,11 +8,15 @@ import {
 } from '@documenso/lib/server-only/auth/step-up-assertion';
 import { assertRecipientTokenAccess } from '@documenso/lib/server-only/document/assert-recipient-token-access';
 import { isRecipientAuthorized } from '@documenso/lib/server-only/document/is-recipient-authorized';
+import { assertEnvelopeNotExpired } from '@documenso/lib/server-only/envelope/scheduling-policy';
 import { recordRecipientAttestation } from '@documenso/lib/server-only/organisation/recipient-attestations';
 import { assertRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limit-middleware';
 import { issueStepUpReceiptRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limits';
+import { assertSenderNotDisabled } from '@documenso/lib/server-only/user/assert-user-not-disabled';
 import { DocumentAuth } from '@documenso/lib/types/document-auth';
 import { createDocumentAuthOptions } from '@documenso/lib/utils/document-auth';
+import { env } from '@documenso/lib/utils/env';
+import { assertRecipientNotExpired } from '@documenso/lib/utils/recipients';
 import { prisma } from '@documenso/prisma';
 import { DocumentStatus, EnvelopeType, Prisma, RecipientAttestationType, SigningStatus } from '@prisma/client';
 
@@ -69,8 +73,13 @@ export const issueStepUpReceiptRoute = authenticatedProcedure
         email: true,
         envelopeId: true,
         authOptions: true,
+        expiresAt: true,
         envelope: {
           select: {
+            id: true,
+            userId: true,
+            status: true,
+            expiresAt: true,
             team: {
               select: {
                 organisationId: true,
@@ -87,6 +96,10 @@ export const issueStepUpReceiptRoute = authenticatedProcedure
         statusCode: 404,
       });
     }
+
+    await assertSenderNotDisabled({ userId: recipient.envelope.userId });
+    assertEnvelopeNotExpired(recipient.envelope);
+    assertRecipientNotExpired(recipient);
 
     if (ctx.user.email.toLowerCase() !== recipient.email.toLowerCase()) {
       throw new AppError(AppErrorCode.FORBIDDEN, {
@@ -130,7 +143,20 @@ export const issueStepUpReceiptRoute = authenticatedProcedure
       }
 
       // Single-use TOTP consumption prevents minting multiple step-up receipts within the 90s TOTP window.
-      const totpReplayDigest = createHash('sha256')
+      const replaySecret =
+        env('NEXT_PRIVATE_ENCRYPTION_SECONDARY_KEY')?.trim() ||
+        env('NEXT_PRIVATE_ENCRYPTION_KEY')?.trim() ||
+        'documenso-stepup-replay-key';
+      const replayKey = Buffer.from(
+        hkdfSync(
+          'sha256',
+          Buffer.from(replaySecret, 'utf8'),
+          'documenso-stepup-totp-salt-v1',
+          'documenso:stepup-totp-replay:v1',
+          32,
+        ),
+      );
+      const totpReplayDigest = createHmac('sha256', replayKey)
         .update(`stepup-totp-v1:${userRecord.id}:${input.totpCode.trim()}`, 'utf8')
         .digest('hex');
 

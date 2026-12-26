@@ -45,6 +45,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     cookieHeader: request.headers.get('cookie'),
     envelopeId: recipient.envelopeId,
     recipientId: recipient.id,
+    recipientToken: token,
   });
 
   // The waiting screen exposes no document contents or metadata — only "Waiting for your turn"

@@ -1,9 +1,13 @@
+import { PDF_SIZE_A4_72PPI } from '@documenso/lib/constants/pdf';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { buildEvidenceBundleZip } from '@documenso/lib/server-only/envelope/evidence-bundle';
 import { getEnvelopeWhereInput } from '@documenso/lib/server-only/envelope/get-envelope-by-id';
+import { extractPreSealSha256FromProof } from '@documenso/lib/server-only/pdf/certificate-metadata';
+import { generateCertificatePdf } from '@documenso/lib/server-only/pdf/generate-certificate-pdf';
 import { getFileServerSide } from '@documenso/lib/universal/upload/get-file.server';
 import { verifyAuditLogChain } from '@documenso/lib/utils/audit-log-chain';
 import { prisma } from '@documenso/prisma';
+import { DocumentStatus } from '@prisma/client';
 
 import { authenticatedProcedure } from '../trpc';
 import {
@@ -42,6 +46,19 @@ export const getEnvelopeEvidenceBundleRoute = authenticatedProcedure
           },
         },
         sealProof: true,
+        documentMeta: true,
+        recipients: true,
+        fields: {
+          include: {
+            signature: true,
+          },
+        },
+        user: {
+          select: {
+            email: true,
+            name: true,
+          },
+        },
       },
     });
 
@@ -109,6 +126,27 @@ export const getEnvelopeEvidenceBundleRoute = authenticatedProcedure
 
     const auditChainVerification = verifyAuditLogChain(auditLogs);
 
+    let completionCertificatePdf: Buffer | null = null;
+
+    if (envelope.status === DocumentStatus.COMPLETED && !redactPii) {
+      const certPdf = await generateCertificatePdf({
+        envelope,
+        recipients: envelope.recipients,
+        fields: envelope.fields,
+        language: envelope.documentMeta.language,
+        envelopeOwner: {
+          email: envelope.user.email,
+          name: envelope.user.name || '',
+        },
+        preSealDocumentSha256: extractPreSealSha256FromProof(envelope.sealProof?.proof),
+        completedAt: envelope.completedAt,
+        pageWidth: PDF_SIZE_A4_72PPI.width,
+        pageHeight: PDF_SIZE_A4_72PPI.height,
+      });
+
+      completionCertificatePdf = Buffer.from(await certPdf.save());
+    }
+
     const bundle = buildEvidenceBundleZip({
       envelope: {
         id: envelope.id,
@@ -120,10 +158,13 @@ export const getEnvelopeEvidenceBundleRoute = authenticatedProcedure
         legalHoldReason: envelope.legalHoldReason,
       },
       documents,
+      completionCertificatePdf,
       sealProof: (envelope.sealProof?.proof as Record<string, unknown> | null) ?? null,
       auditChainVerification: {
         valid: auditChainVerification.valid,
-        verifiedCount: auditChainVerification.eventCount,
+        verifiedCount: auditChainVerification.valid
+          ? auditChainVerification.eventCount
+          : Math.max(0, (auditChainVerification.brokenAtSequence ?? 1) - 1),
         brokenAtSequence: auditChainVerification.brokenAtSequence ?? null,
         chainHeadSha256: auditChainVerification.headSha256,
       },

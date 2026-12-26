@@ -11,6 +11,14 @@ type RecipientOtpGrant = {
   envelopeId: string;
   recipientId: number;
   exp: number;
+  tfp?: string;
+};
+
+const computeRecipientTokenFingerprint = (recipientToken: string): string => {
+  return createHash('sha256')
+    .update(`recipient-otp-token-v1:${recipientToken}`, 'utf8')
+    .digest('base64url')
+    .slice(0, 22);
 };
 
 type RecipientOtpSessionPayload =
@@ -85,6 +93,7 @@ const parseVerifiedGrants = ({
         typeof grant?.envelopeId === 'string' &&
         typeof grant?.recipientId === 'number' &&
         typeof grant?.exp === 'number' &&
+        (grant.tfp === undefined || typeof grant.tfp === 'string') &&
         grant.exp > nowMs,
     );
   } catch {
@@ -100,6 +109,7 @@ const parseVerifiedGrants = ({
 export const createRecipientOtpSessionCookieValue = ({
   envelopeId,
   recipientId,
+  recipientToken,
   ttlMs = DEFAULT_RECIPIENT_OTP_SESSION_TTL_MS,
   nowMs = Date.now(),
   secret,
@@ -107,6 +117,7 @@ export const createRecipientOtpSessionCookieValue = ({
 }: {
   envelopeId: string;
   recipientId: number;
+  recipientToken?: string;
   ttlMs?: number;
   nowMs?: number;
   secret?: string;
@@ -124,6 +135,7 @@ export const createRecipientOtpSessionCookieValue = ({
     envelopeId,
     recipientId,
     exp: nowMs + ttlMs,
+    ...(recipientToken ? { tfp: computeRecipientTokenFingerprint(recipientToken) } : {}),
   };
 
   const grants = [...existingGrants, nextGrant].slice(-MAX_OTP_SESSION_GRANTS);
@@ -163,12 +175,14 @@ export const verifyRecipientOtpSessionCookie = ({
   cookieHeader,
   envelopeId,
   recipientId,
+  recipientToken,
   nowMs = Date.now(),
   secret,
 }: {
   cookieHeader: string | null | undefined;
   envelopeId: string;
   recipientId: number;
+  recipientToken?: string;
   nowMs?: number;
   secret?: string;
 }): boolean => {
@@ -178,7 +192,26 @@ export const verifyRecipientOtpSessionCookie = ({
     secret,
   });
 
-  return grants.some((grant) => grant.envelopeId === envelopeId && grant.recipientId === recipientId);
+  const expectedTfp = recipientToken ? computeRecipientTokenFingerprint(recipientToken) : undefined;
+
+  return grants.some((grant) => {
+    if (grant.envelopeId !== envelopeId || grant.recipientId !== recipientId) {
+      return false;
+    }
+
+    if (expectedTfp !== undefined) {
+      if (typeof grant.tfp !== 'string') {
+        return false;
+      }
+
+      const providedBuf = Buffer.from(grant.tfp, 'utf8');
+      const expectedBuf = Buffer.from(expectedTfp, 'utf8');
+
+      return providedBuf.length === expectedBuf.length && timingSafeEqual(providedBuf, expectedBuf);
+    }
+
+    return true;
+  });
 };
 
 export const buildRecipientOtpSetCookieHeader = (

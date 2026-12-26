@@ -1,6 +1,8 @@
 import { createHash, createHmac, hkdfSync, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 
+import { parseAndRecomputeLineItemTableValue, ZLineItemTableConfigSchema } from '../../universal/line-item-table';
+import { buildSafeCompletionRedirectUrl } from '../../utils/completion-redirect-url';
 import { env } from '../../utils/env';
 
 const HANDOFF_VERSION = 'v1';
@@ -25,23 +27,38 @@ export const ZCompletionHandoffPayloadSchema = z.object({
 
 export type CompletionHandoffPayload = z.infer<typeof ZCompletionHandoffPayloadSchema>;
 
+const resolveRawHandoffSecret = (secretOverride?: string): string => {
+  const candidate =
+    secretOverride?.trim() ||
+    env('NEXT_PRIVATE_COMPLETION_HANDOFF_SECRET')?.trim() ||
+    env('NEXT_PRIVATE_ENCRYPTION_SECONDARY_KEY')?.trim() ||
+    env('NEXT_PRIVATE_ENCRYPTION_KEY')?.trim() ||
+    '';
+
+  return candidate;
+};
+
 const deriveHandoffKey = (secretOverride?: string): Buffer => {
-  const rawSecret =
-    secretOverride ?? env('NEXT_PRIVATE_ENCRYPTION_SECONDARY_KEY') ?? env('NEXT_PRIVATE_ENCRYPTION_KEY');
+  const rawSecret = resolveRawHandoffSecret(secretOverride);
 
   if (!rawSecret) {
-    throw new Error('Missing encryption key for signing completion handoff tokens');
+    throw new Error('Missing secret for signing completion handoff tokens');
   }
 
   return Buffer.from(hkdfSync('sha256', Buffer.from(rawSecret, 'utf8'), HKDF_SALT, HKDF_INFO, 32));
 };
 
 export type FieldSummaryInput = {
+  id?: number | string;
   externalId: string | null;
   type: string;
   customText: string;
   inserted: boolean;
   fieldMeta: unknown;
+};
+
+const compareUtf8 = (a: string, b: string): number => {
+  return Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
 };
 
 /**
@@ -56,72 +73,108 @@ export const extractCompletionFinancialSummary = (
   currency: string | null;
   structuredValuesSha256: string;
 } => {
-  let netTotalMinor: number | null = null;
-  let depositMinor: number | null = null;
-  let currency: string | null = null;
-
-  const canonicalEntries = [...fields]
+  const sortedInserted = [...fields]
     .filter((f) => f.inserted)
-    .sort((a, b) => (a.externalId ?? '').localeCompare(b.externalId ?? '') || a.type.localeCompare(b.type))
-    .map((f) => ({
-      externalId: f.externalId,
-      type: f.type,
-      value: f.customText,
-    }));
+    .sort(
+      (a, b) =>
+        compareUtf8(a.externalId ?? '', b.externalId ?? '') ||
+        compareUtf8(a.type, b.type) ||
+        compareUtf8(String(a.id ?? ''), String(b.id ?? '')) ||
+        compareUtf8(a.customText, b.customText),
+    );
+
+  const canonicalEntries = sortedInserted.map((f) => ({
+    externalId: f.externalId,
+    type: f.type,
+    value: f.customText,
+  }));
 
   const structuredValuesSha256 = createHash('sha256').update(JSON.stringify(canonicalEntries), 'utf8').digest('hex');
 
-  for (const field of fields) {
-    if (!field.inserted || !field.customText.trim()) {
+  let lineItemGrandTotalMinor: number | null = null;
+  let explicitNetTotalMinor: number | null = null;
+  let depositMinor: number | null = null;
+  let currency: string | null = null;
+
+  for (const field of sortedInserted) {
+    const trimmed = field.customText.trim();
+
+    if (!trimmed) {
       continue;
     }
 
     const meta =
       field.fieldMeta && typeof field.fieldMeta === 'object' ? (field.fieldMeta as Record<string, unknown>) : null;
 
-    if (meta?.lineItemTable && field.customText.trim().startsWith('{')) {
-      try {
-        const parsed = JSON.parse(field.customText) as {
-          kind?: unknown;
-          currency?: unknown;
-          grandTotalMinor?: unknown;
-        };
+    if (meta?.lineItemTable) {
+      const parsedConfig = ZLineItemTableConfigSchema.safeParse(meta.lineItemTable);
 
-        if (
-          parsed.kind === 'line_item_table' &&
-          typeof parsed.grandTotalMinor === 'number' &&
-          Number.isSafeInteger(parsed.grandTotalMinor)
-        ) {
-          if (netTotalMinor === null) {
-            netTotalMinor = parsed.grandTotalMinor;
+      if (parsedConfig.success) {
+        try {
+          const recomputed = parseAndRecomputeLineItemTableValue(parsedConfig.data, trimmed, {
+            allowExistingComputed: true,
+          });
+
+          if (lineItemGrandTotalMinor === null) {
+            lineItemGrandTotalMinor = recomputed.grandTotalMinor;
+          } else {
+            const sum: number = lineItemGrandTotalMinor + recomputed.grandTotalMinor;
+            if (Number.isSafeInteger(sum)) {
+              lineItemGrandTotalMinor = sum;
+            }
           }
 
-          if (typeof parsed.currency === 'string' && /^[A-Z]{3}$/.test(parsed.currency)) {
-            currency = parsed.currency;
+          if (!currency && /^[A-Z]{3}$/.test(recomputed.currency)) {
+            currency = recomputed.currency;
           }
+        } catch {
+          // Ignore malformed or non-recomputable line-item payloads.
         }
-      } catch {
-        // Ignore malformed non-JSON text
+      } else if (trimmed.startsWith('{')) {
+        try {
+          const parsed = JSON.parse(trimmed) as {
+            kind?: unknown;
+            currency?: unknown;
+            grandTotalMinor?: unknown;
+          };
+
+          if (
+            parsed.kind === 'line_item_table' &&
+            typeof parsed.grandTotalMinor === 'number' &&
+            Number.isSafeInteger(parsed.grandTotalMinor)
+          ) {
+            if (lineItemGrandTotalMinor === null) {
+              lineItemGrandTotalMinor = parsed.grandTotalMinor;
+            }
+
+            if (!currency && typeof parsed.currency === 'string' && /^[A-Z]{3}$/.test(parsed.currency)) {
+              currency = parsed.currency;
+            }
+          }
+        } catch {
+          // Ignore malformed non-JSON text.
+        }
       }
     }
 
     const ext = (field.externalId ?? '').toLowerCase();
 
-    if (/^-?\d+$/.test(field.customText.trim())) {
-      const parsedInt = Number(field.customText.trim());
+    if (/^-?\d+$/.test(trimmed)) {
+      const parsedInt = Number(trimmed);
 
       if (Number.isSafeInteger(parsedInt)) {
         if (ext.includes('net_total_minor') || ext.includes('grand_total_minor')) {
-          netTotalMinor = parsedInt;
+          explicitNetTotalMinor = parsedInt;
         } else if (ext.includes('deposit_minor')) {
           depositMinor = parsedInt;
         }
       }
     }
 
-    const formulaMeta = meta?.formula as { currency?: unknown } | undefined;
-    const typedMeta = meta?.typedField as { currency?: unknown } | undefined;
-    const candidateCurrency = formulaMeta?.currency ?? typedMeta?.currency;
+    const typedFormat = meta?.typedFormat as { kind?: unknown; currency?: unknown } | undefined;
+    const lineItemTableMeta = meta?.lineItemTable as { currency?: unknown } | undefined;
+    const candidateCurrency =
+      typedFormat?.kind === 'currency_minor' ? typedFormat.currency : lineItemTableMeta?.currency;
 
     if (!currency && typeof candidateCurrency === 'string' && /^[A-Z]{3}$/.test(candidateCurrency)) {
       currency = candidateCurrency;
@@ -129,7 +182,7 @@ export const extractCompletionFinancialSummary = (
   }
 
   return {
-    netTotalMinor,
+    netTotalMinor: explicitNetTotalMinor ?? lineItemGrandTotalMinor,
     depositMinor,
     currency,
     structuredValuesSha256,
@@ -172,6 +225,12 @@ export const verifyCompletionHandoffToken = (
     nowSeconds?: number;
   } = {},
 ): VerifyCompletionHandoffResult => {
+  const rawSecret = resolveRawHandoffSecret(options.secret);
+
+  if (!rawSecret) {
+    return { valid: false, reason: 'signature_mismatch' };
+  }
+
   const parts = token.split('.');
 
   if (parts.length !== 3 || parts[0] !== HANDOFF_VERSION || !parts[1] || !parts[2]) {
@@ -179,7 +238,7 @@ export const verifyCompletionHandoffToken = (
   }
 
   const signingInput = `${parts[0]}.${parts[1]}`;
-  const key = deriveHandoffKey(options.secret);
+  const key = Buffer.from(hkdfSync('sha256', Buffer.from(rawSecret, 'utf8'), HKDF_SALT, HKDF_INFO, 32));
   const expectedSig = Buffer.from(createHmac('sha256', key).update(signingInput, 'utf8').digest('base64url'), 'utf8');
   const providedSig = Buffer.from(parts[2], 'utf8');
 
@@ -214,13 +273,11 @@ export const verifyCompletionHandoffToken = (
 };
 
 export const appendHandoffTokenToRedirectUrl = (redirectUrl: string, handoffToken: string): string => {
-  const parsed = new URL(redirectUrl);
+  const safeUrl = buildSafeCompletionRedirectUrl(redirectUrl, handoffToken);
 
-  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+  if (!safeUrl) {
     throw new Error('Redirect URL must use http(s) protocol');
   }
 
-  parsed.searchParams.set('handoff', handoffToken);
-
-  return parsed.toString();
+  return safeUrl;
 };

@@ -128,6 +128,7 @@ export const enforceRecipientTokenPageAccess = async ({
       envelopeId: recipient.envelopeId,
       recipientId: recipient.id,
       pinHash: effectivePinHash,
+      recipientToken: token,
     });
 
     if (!hasVerifiedPin) {

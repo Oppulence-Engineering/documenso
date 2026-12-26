@@ -272,5 +272,43 @@ describe('selectable line-item & quantity table block (F015 / #47)', () => {
         rows: [{ ...tieredConfig.rows[2], allowNegative: false }],
       }),
     ).toThrow(/allowNegative/i);
+
+    // Negative grandTotalMinor rejected unless allowNegativeTotal is true, and signed tax is symmetric
+    const negativeCreditOnlyConfig = {
+      currency: 'USD',
+      rows: [{ ...tieredConfig.rows[2], taxRateBps: 1000 }],
+    };
+
+    expect(() => computeLineItemTableTotals(negativeCreditOnlyConfig, [])).toThrow(/allowNegativeTotal/i);
+
+    const allowedNegative = computeLineItemTableTotals(
+      {
+        ...negativeCreditOnlyConfig,
+        allowNegativeTotal: true,
+      },
+      [],
+    );
+    expect(allowedNegative.subtotalMinor).toBe(-15_000);
+    expect(allowedNegative.taxTotalMinor).toBe(-1_500);
+    expect(allowedNegative.grandTotalMinor).toBe(-16_500);
+
+    // Duplicate default selection or missing requiredSelectionGroups row must fail config validation
+    expect(() =>
+      validateLineItemTableConfig({
+        currency: 'USD',
+        requiredSelectionGroups: ['nonexistent_group'],
+        rows: [tieredConfig.rows[0]],
+      }),
+    ).toThrow(/has no rows/i);
+
+    expect(() =>
+      validateLineItemTableConfig({
+        currency: 'USD',
+        rows: [
+          { ...tieredConfig.rows[0], selectedDefault: true },
+          { ...tieredConfig.rows[1], selectedDefault: true },
+        ],
+      }),
+    ).toThrow(/multiple default selected rows/i);
   });
 });

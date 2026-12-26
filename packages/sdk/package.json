@@ -11,6 +11,7 @@
     "./webhooks": "./src/webhooks.ts",
     "./embed": "./src/embed.tsx",
     "./embed-protocol": "./src/embed-protocol.ts",
+    "./handoff": "./src/handoff.ts",
     "./templates": "./src/templates/index.ts",
     "./openapi-types": "./src/generated/openapi-types.ts",
     "./openapi-manifest": "./src/generated/openapi-manifest.ts"

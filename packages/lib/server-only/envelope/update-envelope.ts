@@ -443,6 +443,29 @@ export const updateEnvelope = async ({
   const updatedEnvelope = await prisma.$transaction(async (tx) => {
     await assertEnvelopeMutable(envelope, tx);
 
+    if (nextScheduledSendAt !== undefined && envelope.status !== DocumentStatus.DRAFT) {
+      throw new AppError(AppErrorCode.INVALID_REQUEST, {
+        message: 'scheduledSendAt can only be modified while the envelope is in DRAFT status',
+        statusCode: 400,
+      });
+    }
+
+    const currentSchedule = await tx.envelope.findUnique({
+      where: {
+        id: envelope.id,
+      },
+      select: {
+        scheduledSendAt: true,
+        expiresAt: true,
+      },
+    });
+
+    assertValidScheduleWindow({
+      scheduledSendAt:
+        nextScheduledSendAt === undefined ? (currentSchedule?.scheduledSendAt ?? null) : nextScheduledSendAt,
+      expiresAt: nextExpiresAt === undefined ? (currentSchedule?.expiresAt ?? null) : nextExpiresAt,
+    });
+
     const result = await tx.envelope.update({
       where: {
         id: envelope.id,
@@ -501,8 +524,8 @@ export const updateEnvelope = async ({
     return result;
   });
 
-  // Recompute reminders for active recipients when reminder settings change.
-  if (meta && 'reminderSettings' in meta) {
+  // Recompute reminders for active recipients when reminder settings or schedule change.
+  if ((meta && 'reminderSettings' in meta) || data.reminderScheduleJson !== undefined) {
     await recomputeNextReminderForEnvelope(envelope.id);
   }
 

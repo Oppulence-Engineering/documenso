@@ -19,6 +19,7 @@ import { assertRecipientNotExpired } from '../../utils/recipients';
 import { buildTeamWhereQuery } from '../../utils/teams';
 import { getEnvelopeWhereInput } from '../envelope/get-envelope-by-id';
 import { lockEnvelope } from '../envelope/lock-envelope';
+import { assertEnvelopeNotExpired } from '../envelope/scheduling-policy';
 import { findUserByProvidedEmail } from '../user/find-user-by-provided-email';
 
 export type RejectDocumentOnBehalfOfOptions = {
@@ -104,6 +105,7 @@ export async function rejectDocumentOnBehalfOf({
     });
   }
 
+  assertEnvelopeNotExpired(envelope);
   assertRecipientNotExpired(recipient);
 
   // Resolve the user the rejection should be attributed to. When `actAsEmail`

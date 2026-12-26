@@ -34,6 +34,23 @@ export const UNSAFE_deleteEnvelopeItem = async ({
       };
     }
 
+    const itemVersions = await tx.envelopeItemVersion.findMany({
+      where: {
+        envelopeId,
+        envelopeItemId,
+      },
+      select: {
+        documentDataId: true,
+      },
+    });
+
+    await tx.envelopeItemVersion.deleteMany({
+      where: {
+        envelopeId,
+        envelopeItemId,
+      },
+    });
+
     const deletedEnvelopeItem = await tx.envelopeItem.delete({
       where: {
         id: envelopeItemId,
@@ -73,6 +90,7 @@ export const UNSAFE_deleteEnvelopeItem = async ({
     return {
       legalHoldBlocked: false as const,
       deletedEnvelopeItem,
+      versionDocumentDataIds: Array.from(new Set(itemVersions.map((version) => version.documentDataId))),
     };
   });
 
@@ -90,9 +108,15 @@ export const UNSAFE_deleteEnvelopeItem = async ({
     return;
   }
 
-  await prisma.documentData.delete({
+  const candidateDocDataIds = Array.from(
+    new Set([result.deletedEnvelopeItem.documentData.id, ...result.versionDocumentDataIds]),
+  );
+
+  await prisma.documentData.deleteMany({
     where: {
-      id: result.deletedEnvelopeItem.documentData.id,
+      id: {
+        in: candidateDocDataIds,
+      },
       envelopeItem: {
         is: null,
       },

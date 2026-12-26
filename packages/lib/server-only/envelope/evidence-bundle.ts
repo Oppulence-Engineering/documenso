@@ -32,40 +32,83 @@ export const computeCrc32 = (buffer: Buffer): number => {
   return (crc ^ 0xffffffff) >>> 0;
 };
 
-const sanitizeZipPath = (rawPath: string): string => {
-  const normalized = rawPath.replace(/\\/g, '/').replace(/^\/+/, '');
+const compareUtf8 = (a: string, b: string): number => {
+  return Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
+};
 
-  if (
-    !normalized ||
-    normalized.includes('\0') ||
-    normalized.split('/').some((seg) => seg === '' || seg === '.' || seg === '..')
-  ) {
+const hasControlChar = (value: string): boolean => {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 32 || code === 127) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
+const sanitizeZipPath = (rawPath: string): string => {
+  if (!rawPath || rawPath.startsWith('/') || rawPath.startsWith('\\') || hasControlChar(rawPath)) {
+    throw new Error(`Unsafe ZIP entry path: "${rawPath}"`);
+  }
+
+  const normalized = rawPath.replace(/\\/g, '/');
+
+  if (/^[A-Za-z]:/.test(normalized) || normalized.split('/').some((seg) => seg === '' || seg === '.' || seg === '..')) {
     throw new Error(`Unsafe ZIP entry path: "${rawPath}"`);
   }
 
   return normalized;
 };
 
+const MAX_ZIP32_ENTRIES = 0xffff;
+const MAX_ZIP32_UINT16 = 0xffff;
+const MAX_ZIP32_UINT32 = 0xffffffff;
+
 /**
  * Builds a deterministic standard PKZIP archive (DEFLATE via `node:zlib` with fixed
  * 1980-01-01 DOS timestamp so identical inputs always yield byte-identical ZIPs).
  */
 export const buildDeterministicZip = (entries: readonly ZipEntryInput[]): Buffer => {
+  if (entries.length > MAX_ZIP32_ENTRIES) {
+    throw new Error(`ZIP entry count (${entries.length}) exceeds ZIP32 limit (${MAX_ZIP32_ENTRIES})`);
+  }
+
   const localParts: Buffer[] = [];
   const centralParts: Buffer[] = [];
   let offset = 0;
 
+  const seenPaths = new Set<string>();
   const sortedEntries = [...entries]
-    .map((entry) => ({
-      path: sanitizeZipPath(entry.path),
-      data: entry.data,
-    }))
-    .sort((a, b) => a.path.localeCompare(b.path));
+    .map((entry) => {
+      const safePath = sanitizeZipPath(entry.path);
+
+      if (seenPaths.has(safePath)) {
+        throw new Error(`Duplicate ZIP entry path: "${safePath}"`);
+      }
+
+      seenPaths.add(safePath);
+
+      return {
+        path: safePath,
+        data: entry.data,
+      };
+    })
+    .sort((a, b) => compareUtf8(a.path, b.path));
 
   for (const entry of sortedEntries) {
     const nameBytes = Buffer.from(entry.path, 'utf8');
     const crc = computeCrc32(entry.data);
     const compressed = deflateRawSync(entry.data, { level: 6 });
+
+    if (
+      nameBytes.length > MAX_ZIP32_UINT16 ||
+      entry.data.length > MAX_ZIP32_UINT32 ||
+      compressed.length > MAX_ZIP32_UINT32 ||
+      offset > MAX_ZIP32_UINT32
+    ) {
+      throw new Error(`ZIP entry "${entry.path}" exceeds ZIP32 bounds`);
+    }
 
     const localHeader = Buffer.alloc(30);
     localHeader.writeUInt32LE(0x04034b50, 0);
@@ -106,6 +149,11 @@ export const buildDeterministicZip = (entries: readonly ZipEntryInput[]): Buffer
   }
 
   const centralDirectory = Buffer.concat(centralParts);
+
+  if (centralDirectory.length > MAX_ZIP32_UINT32 || offset > MAX_ZIP32_UINT32) {
+    throw new Error('ZIP archive exceeds ZIP32 central directory bounds');
+  }
+
   const eocd = Buffer.alloc(22);
   eocd.writeUInt32LE(0x06054b50, 0);
   eocd.writeUInt16LE(0, 4);
@@ -165,7 +213,18 @@ export type BuildEvidenceBundleInput = {
 
 const sanitizeFilenameSegment = (raw: string): string => {
   const cleaned = raw.trim().replace(/[^a-zA-Z0-9._-]+/g, '_');
-  return cleaned.replace(/^_+|_+$/g, '') || 'document';
+  let start = 0;
+  let end = cleaned.length;
+
+  while (start < end && cleaned.charCodeAt(start) === 95) {
+    start += 1;
+  }
+
+  while (end > start && cleaned.charCodeAt(end - 1) === 95) {
+    end -= 1;
+  }
+
+  return cleaned.slice(start, end) || 'document';
 };
 
 export const buildEvidenceBundleZip = ({
@@ -268,7 +327,7 @@ export const buildEvidenceBundleZip = ({
   addEntry('05-bates-index.json', Buffer.from(JSON.stringify(batesIndex, null, 2), 'utf8'), false);
 
   const manifestLines = [...rawEntries]
-    .sort((a, b) => a.path.localeCompare(b.path))
+    .sort((a, b) => compareUtf8(a.path, b.path))
     .map((entry) => `${createHash('sha256').update(entry.data).digest('hex')}  ${entry.path}`);
 
   const manifestBuffer = Buffer.from(`${manifestLines.join('\n')}\n`, 'utf8');

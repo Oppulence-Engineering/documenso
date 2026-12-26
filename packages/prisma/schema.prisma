@@ -982,6 +982,7 @@ model EnvelopeItemVersion {
 
   @@unique([envelopeItemId, versionNumber])
   @@index([envelopeId, createdAt])
+  @@index([documentDataId])
 }
 
 model RecipientAttestation {
@@ -997,9 +998,10 @@ model RecipientAttestation {
   expiresAt          DateTime?
   createdAt          DateTime                 @default(now())
 
-  envelope Envelope? @relation(fields: [envelopeId], references: [id], onDelete: SetNull)
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  envelope     Envelope?    @relation(fields: [envelopeId], references: [id], onDelete: SetNull)
 
-  @@index([organisationId, recipientEmailHash, attestationType])
+  @@index([organisationId, recipientEmailHash, attestationType], map: "RecipientAttestation_org_email_type_idx")
   @@index([envelopeId])
 }
 
@@ -1298,8 +1300,9 @@ model Organisation {
   organisationAuthenticationPortalId String                           @unique
   organisationAuthenticationPortal   OrganisationAuthenticationPortal @relation(fields: [organisationAuthenticationPortalId], references: [id])
 
-  encryptionKey   OrganisationEncryptionKey?
-  retentionPolicy RetentionPolicy?
+  encryptionKey         OrganisationEncryptionKey?
+  retentionPolicy       RetentionPolicy?
+  recipientAttestations RecipientAttestation[]
 
   @@index([name])
   @@index([ownerUserId])

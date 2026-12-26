@@ -280,6 +280,7 @@ const manifestLines = [
   '',
   'export const DOCUMENSO_IDEMPOTENT_MUTATING_PATHS = new Set<string>([',
   "  '/envelope/create',",
+  "  '/envelope/compile',",
   "  '/envelope/use',",
   "  '/envelope/batch-use',",
   "  '/envelope/distribute',",

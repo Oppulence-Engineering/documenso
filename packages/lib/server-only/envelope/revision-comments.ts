@@ -1,5 +1,12 @@
 import { prisma } from '@documenso/prisma';
-import { DocumentSigningOrder, DocumentStatus, EnvelopeType, SigningStatus, WebhookScope } from '@prisma/client';
+import {
+  DocumentSigningOrder,
+  DocumentStatus,
+  EnvelopeType,
+  RevisionCommentStatus,
+  SigningStatus,
+  WebhookScope,
+} from '@prisma/client';
 import { z } from 'zod';
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
@@ -12,6 +19,7 @@ import { getIsRecipientsTurnToSign } from '../recipient/get-is-recipient-turn';
 import { assertSenderNotDisabled } from '../user/assert-user-not-disabled';
 import { type SendWebhookSyncResult, Webhook } from '../webhooks/v2/webhook';
 import { lockEnvelope } from './lock-envelope';
+import { isEnvelopeExpired } from './scheduling-policy';
 
 const BBOX_EPSILON = 1e-6;
 export const MAX_REVISION_COMMENTS_PER_ENVELOPE = 200;
@@ -71,6 +79,8 @@ export const buildRevisionRequestedWebhookPayload = ({
   comments: ReadonlyArray<{
     id: string;
     envelopeItemId: string | null;
+    parentCommentId?: string | null;
+    status?: RevisionCommentStatus;
     page: number;
     x: number;
     y: number;
@@ -86,6 +96,8 @@ export const buildRevisionRequestedWebhookPayload = ({
     comments: comments.map((comment) => ({
       id: comment.id,
       envelopeItemId: comment.envelopeItemId,
+      parentCommentId: comment.parentCommentId ?? null,
+      status: comment.status ?? RevisionCommentStatus.OPEN,
       page: comment.page,
       bbox: {
         x: comment.x,
@@ -139,6 +151,7 @@ export const submitEnvelopeRevisionComments = async ({
           userId: true,
           type: true,
           status: true,
+          expiresAt: true,
           deletedAt: true,
           shreddedAt: true,
           teamId: true,
@@ -183,6 +196,7 @@ export const submitEnvelopeRevisionComments = async ({
   if (
     recipient.envelope.status !== DocumentStatus.PENDING ||
     recipient.signingStatus !== SigningStatus.NOT_SIGNED ||
+    isEnvelopeExpired(recipient.envelope) ||
     isRecipientExpired(recipient)
   ) {
     throw new AppError(AppErrorCode.FORBIDDEN, {
@@ -247,6 +261,7 @@ export const submitEnvelopeRevisionComments = async ({
       lockedEnvelope.deletedAt !== null ||
       lockedEnvelope.shreddedAt !== null ||
       lockedEnvelope.status !== DocumentStatus.PENDING ||
+      isEnvelopeExpired(lockedEnvelope) ||
       !freshEnvelope?.allowNegotiation ||
       lockedRecipient.signingStatus !== SigningStatus.NOT_SIGNED ||
       isRecipientExpired(lockedRecipient)

@@ -57,6 +57,7 @@ import {
 } from '../envelope-content/insert-contents-into-envelope-item';
 import { External2FA } from '../external-2fa/external-2fa';
 import { insertFormValuesInPdf } from '../pdf/insert-form-values-in-pdf';
+import { updateRecipientNextReminder } from '../recipient/update-recipient-next-reminder';
 import { assertUserNotDisabled } from '../user/assert-user-not-disabled';
 import { triggerWebhook } from '../webhooks/trigger/trigger-webhook';
 import {
@@ -550,6 +551,7 @@ export const sendDocument = async ({ id, userId, teamId, sendEmail, requestMetad
       },
       data: {
         status: DocumentStatus.PENDING,
+        scheduledSendAt: null,
       },
       include: {
         documentMeta: true,
@@ -584,6 +586,7 @@ export const sendDocument = async ({ id, userId, teamId, sendEmail, requestMetad
   }
 
   if (shouldDispatchViaWebhook(updatedEnvelope.distributionChannels)) {
+    const emailSuppressed = !shouldDispatchViaEmail(updatedEnvelope.distributionChannels);
     const webhookRecipients = getSigningRequestRecipients({
       envelope: {
         ...envelope,
@@ -594,8 +597,8 @@ export const sendDocument = async ({ id, userId, teamId, sendEmail, requestMetad
     });
 
     await Promise.allSettled(
-      webhookRecipients.map((recipient) =>
-        dispatchMultiChannelDelivery({
+      webhookRecipients.map(async (recipient) => {
+        const delivery = await dispatchMultiChannelDelivery({
           envelope: {
             id: updatedEnvelope.id,
             externalId: updatedEnvelope.externalId,
@@ -606,8 +609,28 @@ export const sendDocument = async ({ id, userId, teamId, sendEmail, requestMetad
           recipient,
           deliveryKind: 'INVITE',
           locale: updatedEnvelope.documentMeta?.language ?? 'en',
-        }),
-      ),
+        });
+
+        if (emailSuppressed && delivery.delivered > 0) {
+          const sentAt = new Date();
+          await prisma.recipient.updateMany({
+            where: {
+              id: recipient.id,
+              sendStatus: SendStatus.NOT_SENT,
+            },
+            data: {
+              sendStatus: SendStatus.SENT,
+              sentAt,
+            },
+          });
+          await updateRecipientNextReminder({
+            recipientId: recipient.id,
+            envelopeId: updatedEnvelope.id,
+            sentAt,
+            lastReminderSentAt: null,
+          });
+        }
+      }),
     );
   }
 

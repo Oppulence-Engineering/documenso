@@ -191,9 +191,18 @@ describe('sandboxed AST formula & calculated total fields (F013 / #45)', () => {
   });
 
   it('evaluates PRORATE, SPLIT_PCT, and TIERED_PRICE deterministically and rejects invalid inputs', () => {
+    const fixed = (raw: string): bigint => {
+      const parsed = parseDecimalToFixed(raw);
+      if (parsed === null) {
+        throw new Error(`Invalid test decimal: ${raw}`);
+      }
+      return parsed;
+    };
+
     const vars = new Map<string, bigint>([
-      ['annual_fee', parseDecimalToFixed('120000')!],
-      ['seats', parseDecimalToFixed('25')!],
+      ['annual_fee', fixed('120000')],
+      ['seats', fixed('25')],
+      ['small_seats', fixed('5')],
     ]);
 
     const prorated = evaluateFormulaAst(parseFormulaAst('PRORATE(annual_fee, 91, 365)'), vars);
@@ -206,12 +215,27 @@ describe('sandboxed AST formula & calculated total fields (F013 / #45)', () => {
     const tiered = evaluateFormulaAst(parseFormulaAst('TIERED_PRICE(seats, 10, 100, 20, 80, 999999, 60)'), vars);
     expect(formatFixedValue(tiered, 0, 'integer_minor')).toBe('2100');
 
+    // Overflow past final tier cap uses final tier rate (10*100 + 15*80 = 2200)
+    const overflowTiered = evaluateFormulaAst(parseFormulaAst('TIERED_PRICE(seats, 10, 100, 20, 80)'), vars);
+    expect(formatFixedValue(overflowTiered, 0, 'integer_minor')).toBe('2200');
+
     expect(() => evaluateFormulaAst(parseFormulaAst('PRORATE(annual_fee, 10, 0)'), vars)).toThrow(/strictly positive/i);
+    expect(() => evaluateFormulaAst(parseFormulaAst('PRORATE(annual_fee, -5, 365)'), vars)).toThrow(/negative/i);
     expect(() => evaluateFormulaAst(parseFormulaAst('SPLIT_PCT(annual_fee, 15000)'), vars)).toThrow(
       /between 0 and 10000/i,
     );
-    expect(() => evaluateFormulaAst(parseFormulaAst('TIERED_PRICE(seats, 20, 100, 10, 80)'), vars)).toThrow(
+    expect(() => evaluateFormulaAst(parseFormulaAst('SPLIT_PCT(annual_fee, -100)'), vars)).toThrow(
+      /between 0 and 10000/i,
+    );
+    // Unreached invalid tiers must STILL be rejected even when qty <= cap1
+    expect(() => evaluateFormulaAst(parseFormulaAst('TIERED_PRICE(small_seats, 10, 100, 5, 80)'), vars)).toThrow(
       /strictly increasing/i,
     );
+    expect(() => evaluateFormulaAst(parseFormulaAst('TIERED_PRICE(small_seats, 10, 100, 20, -10)'), vars)).toThrow(
+      /cannot be negative/i,
+    );
+    expect(() => parseFormulaAst('PRORATE(1, 2)')).toThrow();
+    expect(() => parseFormulaAst('SPLIT_PCT(1)')).toThrow();
+    expect(() => parseFormulaAst('TIERED_PRICE(10, 5)')).toThrow();
   });
 });

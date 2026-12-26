@@ -5,7 +5,11 @@ import { describe, expect, it } from 'vitest';
 import { applyPresignWatermarkToPdf, buildWatermarkText, parseWatermarkConfig } from './apply-presign-watermark';
 
 describe('viewer-attributed pre-sign watermarking', () => {
-  it('builds sanitized viewer-attributed watermark text with email, date, and optional IP hash', () => {
+  it('builds sanitized viewer-attributed watermark text and rejects out-of-bounds configs', () => {
+    expect(parseWatermarkConfig(null)).toBeNull();
+    expect(parseWatermarkConfig({ enabled: true, opacity: 0.95 })).toBeNull();
+    expect(parseWatermarkConfig({ enabled: true, fontSize: 4 })).toBeNull();
+
     const config = parseWatermarkConfig({
       enabled: true,
       textTemplate: 'DEAL ROOM\nCOPY',
@@ -17,9 +21,12 @@ describe('viewer-attributed pre-sign watermarking', () => {
     });
 
     expect(config).not.toBeNull();
+    if (!config) {
+      throw new Error('Expected valid watermark config');
+    }
 
     const text = buildWatermarkText({
-      config: config!,
+      config,
       recipientEmail: 'Buyer@Acme.com',
       viewerIp: '203.0.113.42',
       now: new Date('2026-12-26T15:00:00.000Z'),
@@ -30,11 +37,26 @@ describe('viewer-attributed pre-sign watermarking', () => {
     expect(text).toContain('2026-12-26');
     expect(text).toMatch(/IP:[0-9a-f]{10}$/);
     expect(text).not.toContain('203.0.113.42');
+
+    const fallbackText = buildWatermarkText({
+      config: {
+        enabled: true,
+        textTemplate: '\u2603\u2603\u2603',
+        opacity: 0.2,
+        fontSize: 20,
+        includeEmail: false,
+        includeDate: false,
+        includeIpHash: false,
+      },
+    });
+    expect(fallbackText).toBe('CONFIDENTIAL');
   });
 
-  it('stamps pre-sign PDF bytes while leaving COMPLETED sealed PDF bytes byte-identical', async () => {
+  it('stamps pre-sign PDFs (including rotated pages) while leaving COMPLETED or disabled PDFs untouched', async () => {
     const doc = PDF.create();
     doc.addPage({ width: 612, height: 792 });
+    const rotatedPage = doc.addPage({ width: 612, height: 792 });
+    rotatedPage.setRotation(90);
     const rawBytes = await doc.save();
 
     const config = parseWatermarkConfig({
@@ -42,7 +64,11 @@ describe('viewer-attributed pre-sign watermarking', () => {
       textTemplate: 'PREVIEW ONLY',
       includeEmail: true,
       includeDate: false,
-    })!;
+    });
+
+    if (!config) {
+      throw new Error('Expected valid watermark config');
+    }
 
     const completedOutput = await applyPresignWatermarkToPdf({
       pdfBytes: rawBytes,
@@ -52,6 +78,15 @@ describe('viewer-attributed pre-sign watermarking', () => {
     });
 
     expect(completedOutput).toBe(rawBytes);
+
+    const disabledOutput = await applyPresignWatermarkToPdf({
+      pdfBytes: rawBytes,
+      config: { ...config, enabled: false },
+      envelopeStatus: DocumentStatus.PENDING,
+      recipientEmail: 'signer@acme.com',
+    });
+
+    expect(disabledOutput).toBe(rawBytes);
 
     const pendingOutput = await applyPresignWatermarkToPdf({
       pdfBytes: rawBytes,
@@ -63,6 +98,6 @@ describe('viewer-attributed pre-sign watermarking', () => {
     expect(pendingOutput.byteLength).toBeGreaterThan(rawBytes.byteLength);
 
     const reloaded = await PDF.load(pendingOutput);
-    expect(reloaded.getPages()).toHaveLength(1);
+    expect(reloaded.getPages()).toHaveLength(2);
   });
 });

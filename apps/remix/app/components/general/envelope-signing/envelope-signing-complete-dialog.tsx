@@ -5,6 +5,7 @@ import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import type { TRecipientAccessAuth } from '@documenso/lib/types/document-auth';
 import { extractFormulaConfigFromMeta } from '@documenso/lib/universal/formula-ast';
 import { extractLineItemSelectionsPayload } from '@documenso/lib/universal/line-item-table';
+import { buildSafeCompletionRedirectUrl } from '@documenso/lib/utils/completion-redirect-url';
 import { mapSecondaryIdToDocumentId } from '@documenso/lib/utils/envelope';
 import { FIELD_VALIDATION_FAILED_CODE } from '@documenso/lib/utils/field-validation-errors';
 import { clearSigningSessionDraft, getSafeSessionStorage } from '@documenso/lib/utils/signing-session-draft';
@@ -114,8 +115,7 @@ export const EnvelopeSignerCompleteDialog = () => {
         });
       }
 
-      const handoffToken =
-        'handoffToken' in result && typeof result.handoffToken === 'string' ? result.handoffToken : undefined;
+      const handoffToken = result.handoffToken;
 
       if (onDocumentCompleted) {
         onDocumentCompleted({
@@ -131,22 +131,10 @@ export const EnvelopeSignerCompleteDialog = () => {
         return;
       }
 
-      if (envelope.documentMeta.redirectUrl) {
-        if (handoffToken) {
-          try {
-            const parsedRedirect = new URL(envelope.documentMeta.redirectUrl);
+      const safeRedirectUrl = buildSafeCompletionRedirectUrl(envelope.documentMeta.redirectUrl, handoffToken);
 
-            if (parsedRedirect.protocol === 'https:' || parsedRedirect.protocol === 'http:') {
-              parsedRedirect.searchParams.set('handoff', handoffToken);
-              window.location.href = parsedRedirect.toString();
-              return;
-            }
-          } catch {
-            // Fall through to raw redirectUrl when unparseable.
-          }
-        }
-
-        window.location.href = envelope.documentMeta.redirectUrl;
+      if (safeRedirectUrl) {
+        window.location.href = safeRedirectUrl;
       } else {
         window.location.href = `/sign/${recipient.token}/complete`;
       }
@@ -246,8 +234,10 @@ export const EnvelopeSignerCompleteDialog = () => {
         return;
       }
 
-      if (redirectUrl) {
-        window.location.href = redirectUrl;
+      const safeRedirectUrl = buildSafeCompletionRedirectUrl(redirectUrl);
+
+      if (safeRedirectUrl) {
+        window.location.href = safeRedirectUrl;
       } else {
         window.location.href = `/sign/${token}/complete`;
       }

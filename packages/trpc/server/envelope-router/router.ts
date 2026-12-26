@@ -8,18 +8,19 @@ import { bulkCancelEnvelopesRoute } from './bulk-cancel-envelopes';
 import { bulkDeleteEnvelopesRoute } from './bulk-delete-envelopes';
 import { bulkMoveEnvelopesRoute } from './bulk-move-envelopes';
 import { cancelEnvelopeRoute } from './cancel-envelope';
-import { compileEnvelopeRoute, compileReplaceEnvelopeItemRoute } from './compile-envelope';
+import { compileEnvelopeRoute } from './compile-envelope';
+import { compileReplaceEnvelopeItemRoute } from './compile-replace-envelope-item';
 import { createEnvelopeRoute } from './create-envelope';
 import { createEnvelopeItemsRoute } from './create-envelope-items';
 import { createEnvelopeRelationRoute } from './create-envelope-relation';
 import { deleteEnvelopeRoute } from './delete-envelope';
 import { deleteEnvelopeItemRoute } from './delete-envelope-item';
+import { diffEnvelopeVersionsRoute } from './diff-envelope-versions';
 import { distributeEnvelopeRoute } from './distribute-envelope';
 import { downloadEnvelopeAuditLogPdfRoute } from './download-envelope-audit-log-pdf';
 import { downloadEnvelopeCertificatePdfRoute } from './download-envelope-certificate-pdf';
 import { downloadEnvelopeItemRoute } from './download-envelope-item';
 import { duplicateEnvelopeRoute } from './duplicate-envelope';
-import { getEnvelopeEngagementRoute, recordEnvelopeEngagementRoute } from './envelope-engagement';
 import { createEnvelopeFieldsRoute } from './envelope-fields/create-envelope-fields';
 import { deleteEnvelopeFieldRoute } from './envelope-fields/delete-envelope-field';
 import { getEnvelopeFieldRoute } from './envelope-fields/get-envelope-field';
@@ -32,17 +33,13 @@ import { rejectEnvelopeRecipientOnBehalfOfRoute } from './envelope-recipients/re
 import { reportRecipientRoute } from './envelope-recipients/report-recipient';
 import { updateEnvelopeRecipientsRoute } from './envelope-recipients/update-envelope-recipients';
 import { setEnvelopeScheduleRoute } from './envelope-schedule';
-import {
-  diffEnvelopeVersionsRoute,
-  getEnvelopeVersionsRoute,
-  resolveEnvelopeRevisionCommentsRoute,
-} from './envelope-versions';
 import { findEnvelopeAuditLogsRoute } from './find-envelope-audit-logs';
 import { findEnvelopesRoute } from './find-envelopes';
 import { getEditorEnvelopeRoute } from './get-editor-envelope';
 import { getEnvelopeRoute } from './get-envelope';
 import { getEnvelopeBatchRoute } from './get-envelope-batch';
 import { getEnvelopeChangesRoute } from './get-envelope-changes';
+import { getEnvelopeEngagementRoute } from './get-envelope-engagement';
 import { getEnvelopeEvidenceBundleRoute } from './get-envelope-evidence-bundle';
 import { getEnvelopeItemsRoute } from './get-envelope-items';
 import { getEnvelopeItemsByTokenRoute } from './get-envelope-items-by-token';
@@ -51,11 +48,14 @@ import { getEnvelopeRevisionCommentsRoute } from './get-envelope-revision-commen
 import { getEnvelopeSealProofRoute } from './get-envelope-seal-proof';
 import { getEnvelopeSignerAttachmentsRoute } from './get-envelope-signer-attachments';
 import { getEnvelopeStructuredValuesRoute } from './get-envelope-structured-values';
+import { getEnvelopeVersionsRoute } from './get-envelope-versions';
 import { getEnvelopesByIdsRoute } from './get-envelopes-by-ids';
 import { issueStepUpReceiptRoute } from './issue-step-up-receipt';
 import { reassignEnvelopeRecipientRoute } from './reassign-envelope-recipient';
+import { recordEnvelopeEngagementRoute } from './record-envelope-engagement';
 import { redistributeEnvelopeRoute } from './redistribute-envelope';
 import { replaceEnvelopeItemPdfRoute } from './replace-envelope-item-pdf';
+import { resolveEnvelopeRevisionCommentsRoute } from './resolve-envelope-revision-comments';
 import { saveAsTemplateRoute } from './save-as-template';
 import { setEnvelopeContentsRoute } from './set-envelope-contents';
 import { setEnvelopeFieldsRoute } from './set-envelope-fields';

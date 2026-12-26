@@ -610,15 +610,14 @@ export const evaluateFormulaAst = (ast: FormulaAstNode, valuesByExternalId: Read
           throw formulaError('TIERED_PRICE quantity cannot be negative');
         }
 
-        let remaining = qty;
-        let prevCap = BigInt(0);
-        let total = BigInt(0);
+        // Validate every tier cap and rate upfront so unreached tiers cannot hide invalid configs.
+        let prevValidationCap = BigInt(0);
 
         for (let idx = 1; idx < evaluated.length; idx += 2) {
           const cap = evaluated[idx];
           const rate = evaluated[idx + 1];
 
-          if (cap <= prevCap) {
+          if (cap <= prevValidationCap) {
             throw formulaError('TIERED_PRICE tier caps must be strictly increasing');
           }
 
@@ -626,6 +625,16 @@ export const evaluateFormulaAst = (ast: FormulaAstNode, valuesByExternalId: Read
             throw formulaError('TIERED_PRICE tier rates cannot be negative');
           }
 
+          prevValidationCap = cap;
+        }
+
+        let remaining = qty;
+        let prevCap = BigInt(0);
+        let total = BigInt(0);
+
+        for (let idx = 1; idx < evaluated.length; idx += 2) {
+          const cap = evaluated[idx];
+          const rate = evaluated[idx + 1];
           const tierCapacity = cap - prevCap;
           const isLastTier = idx + 2 >= evaluated.length;
           const unitsInTier = isLastTier ? remaining : remaining < tierCapacity ? remaining : tierCapacity;

@@ -175,6 +175,44 @@ export const shredEnvelope = async ({
       }
     }
 
+    const versionRows = await tx.envelopeItemVersion.findMany({
+      where: {
+        envelopeId: envelope.id,
+      },
+      select: {
+        documentDataId: true,
+      },
+    });
+
+    const versionDocDataIds = Array.from(new Set(versionRows.map((row) => row.documentDataId)));
+
+    if (versionDocDataIds.length > 0) {
+      const versionDocDataRows = await tx.documentData.findMany({
+        where: {
+          id: {
+            in: versionDocDataIds,
+          },
+        },
+        select: {
+          type: true,
+          data: true,
+          initialData: true,
+        },
+      });
+
+      for (const docData of versionDocDataRows) {
+        if (docData.type === DocumentDataType.S3_PATH) {
+          if (docData.data) {
+            objectKeySet.add(docData.data);
+          }
+
+          if (docData.initialData) {
+            objectKeySet.add(docData.initialData);
+          }
+        }
+      }
+    }
+
     for (const attachment of envelope.signerAttachments) {
       if (attachment.storageType === DocumentDataType.S3_PATH && attachment.storageKey) {
         objectKeySet.add(attachment.storageKey);
@@ -322,6 +360,31 @@ export const shredEnvelope = async ({
       await tx.documentData.update({
         where: {
           id: item.documentData.id,
+        },
+        data: {
+          data: '',
+          initialData: '',
+        },
+      });
+    }
+
+    const historicalVersions = await tx.envelopeItemVersion.findMany({
+      where: {
+        envelopeId: envelope.id,
+      },
+      select: {
+        documentDataId: true,
+      },
+    });
+
+    const historicalDocDataIds = Array.from(new Set(historicalVersions.map((version) => version.documentDataId)));
+
+    if (historicalDocDataIds.length > 0) {
+      await tx.documentData.updateMany({
+        where: {
+          id: {
+            in: historicalDocDataIds,
+          },
         },
         data: {
           data: '',

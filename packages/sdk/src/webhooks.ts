@@ -166,7 +166,9 @@ export const verifyStandardWebhookSignature = ({
 };
 
 export const ZFieldValidationErrorSchema = z.object({
-  fieldExternalId: z.string().min(1),
+  fieldId: z.string().min(1).optional(),
+  externalId: z.string().min(1).optional(),
+  fieldExternalId: z.string().min(1).optional(),
   message: z.string().min(1),
 });
 
@@ -196,6 +198,8 @@ export const ZEnvelopeRevisionRequestedDataSchema = z.object({
     z.object({
       id: z.string(),
       envelopeItemId: z.string().nullable(),
+      parentCommentId: z.string().nullable().optional(),
+      status: z.enum(['OPEN', 'RESOLVED', 'REJECTED']).optional(),
       page: z.number().int(),
       bbox: z.object({
         x: z.number(),
@@ -620,7 +624,11 @@ export const createDocumensoWebhookConsumer = ({
 
       return jsonResult(422, {
         valid: false,
-        fieldErrors: outcome.fieldErrors,
+        fieldErrors: outcome.fieldErrors.map((err) => ({
+          ...(err.fieldId ? { fieldId: err.fieldId } : {}),
+          ...(err.externalId || err.fieldExternalId ? { externalId: err.externalId ?? err.fieldExternalId } : {}),
+          message: err.message,
+        })),
       });
     }
 

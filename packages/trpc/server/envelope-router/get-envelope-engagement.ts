@@ -1,47 +1,17 @@
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
-import { assertRecipientTokenAccess } from '@documenso/lib/server-only/document/assert-recipient-token-access';
 import {
   aggregateEnvelopeEngagement,
   MAX_ENGAGEMENT_EVENTS_PER_ENVELOPE,
-  recordEnvelopeEngagementEvent,
 } from '@documenso/lib/server-only/envelope/engagement';
 import { getEnvelopeWhereInput } from '@documenso/lib/server-only/envelope/get-envelope-by-id';
 import { prisma } from '@documenso/prisma';
 
-import { authenticatedProcedure, maybeAuthenticatedProcedure } from '../trpc';
+import { authenticatedProcedure } from '../trpc';
 import {
   getEnvelopeEngagementMeta,
-  recordEnvelopeEngagementMeta,
   ZGetEnvelopeEngagementRequestSchema,
   ZGetEnvelopeEngagementResponseSchema,
-  ZRecordEnvelopeEngagementRequestSchema,
-  ZRecordEnvelopeEngagementResponseSchema,
-} from './envelope-engagement.types';
-
-export const recordEnvelopeEngagementRoute = maybeAuthenticatedProcedure
-  .meta(recordEnvelopeEngagementMeta)
-  .input(ZRecordEnvelopeEngagementRequestSchema)
-  .output(ZRecordEnvelopeEngagementResponseSchema)
-  .mutation(async ({ input, ctx }) => {
-    const { token, eventType, page, dwellMs, deviceCategory, sessionId } = input;
-
-    await assertRecipientTokenAccess({
-      token,
-      cookieHeader: ctx.req.headers.get('cookie'),
-      userId: ctx.user?.id,
-      getHeader: (headerName) => ctx.req.headers.get(headerName),
-      socketRemoteAddress: ctx.metadata.requestMetadata.socketRemoteAddress,
-    });
-
-    return await recordEnvelopeEngagementEvent({
-      token,
-      eventType,
-      page,
-      dwellMs,
-      deviceCategory,
-      sessionId,
-    });
-  });
+} from './get-envelope-engagement.types';
 
 export const getEnvelopeEngagementRoute = authenticatedProcedure
   .meta(getEnvelopeEngagementMeta)

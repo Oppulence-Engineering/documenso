@@ -255,13 +255,18 @@ const deriveSmsOtpSecret = (
   envelopeId: string,
   recipientId: number,
   encryptionKey: string = DOCUMENSO_ENCRYPTION_KEY ?? '',
+  recipientToken?: string,
 ): Buffer => {
   if (!encryptionKey) {
     throw new Error('Missing DOCUMENSO_ENCRYPTION_KEY');
   }
 
+  const tokenPart = recipientToken
+    ? `|tfp:${createHash('sha256').update(recipientToken, 'utf8').digest('hex').slice(0, 32)}`
+    : '';
+
   return createHmac('sha256', encryptionKey)
-    .update(`sms-otp|v1|recipient:${recipientId}|envelope:${envelopeId}`, 'utf8')
+    .update(`sms-otp|v1|recipient:${recipientId}|envelope:${envelopeId}${tokenPart}`, 'utf8')
     .digest();
 };
 
@@ -290,15 +295,17 @@ const constantTimeHashEqual = (a: string, b: string): boolean => {
 export const generateSmsOtpCode = ({
   envelopeId,
   recipientId,
+  recipientToken,
   now = Date.now(),
   encryptionKey,
 }: {
   envelopeId: string;
   recipientId: number;
+  recipientToken?: string;
   now?: number;
   encryptionKey?: string;
 }): { code: string; counter: number; expiresAt: Date } => {
-  const secret = deriveSmsOtpSecret(envelopeId, recipientId, encryptionKey);
+  const secret = deriveSmsOtpSecret(envelopeId, recipientId, encryptionKey, recipientToken);
   const counter = Math.floor(now / SMS_OTP_PERIOD_MS);
 
   return {
@@ -433,6 +440,7 @@ export const enforceSmsOtpVerifyRateLimit = async ({
 export const verifySmsOtpCode = async ({
   envelopeId,
   recipientId,
+  recipientToken,
   code,
   ipAddress = 'unknown',
   now = Date.now(),
@@ -445,6 +453,7 @@ export const verifySmsOtpCode = async ({
 }: {
   envelopeId: string;
   recipientId: number;
+  recipientToken?: string;
   code: string;
   ipAddress?: string;
   now?: number;
@@ -473,7 +482,7 @@ export const verifySmsOtpCode = async ({
     ? (dispatchMarkerStore ?? createDispatchMarkerStore(getOptionalRedisClient()))
     : null;
 
-  const secret = deriveSmsOtpSecret(envelopeId, recipientId, encryptionKey);
+  const secret = deriveSmsOtpSecret(envelopeId, recipientId, encryptionKey, recipientToken);
   const currentCounter = Math.floor(now / SMS_OTP_PERIOD_MS);
 
   for (let step = 0; step < SMS_OTP_WINDOW_STEPS; step += 1) {
@@ -585,6 +594,7 @@ export const findSmsOtpWebhook = async (teamId: number): Promise<SmsOtpWebhookTa
 export type DispatchSmsOtpOptions = {
   envelopeId: string;
   recipientId: number;
+  recipientToken?: string;
   recipientEmail: string;
   recipientName: string;
   locale: string;
@@ -627,6 +637,7 @@ export type DispatchSmsOtpOptions = {
 export const dispatchSmsOtp = async ({
   envelopeId,
   recipientId,
+  recipientToken,
   recipientEmail,
   recipientName,
   locale,
@@ -658,6 +669,7 @@ export const dispatchSmsOtp = async ({
   const { code, counter, expiresAt } = generateSmsOtpCode({
     envelopeId,
     recipientId,
+    recipientToken,
     now,
     encryptionKey,
   });
@@ -759,6 +771,7 @@ export const requestRecipientSmsOtp = async ({
         select: {
           id: true,
           status: true,
+          expiresAt: true,
           authOptions: true,
           userId: true,
           teamId: true,
@@ -849,6 +862,7 @@ export const requestRecipientSmsOtp = async ({
   return await dispatchSmsOtp({
     envelopeId: envelope.id,
     recipientId: recipient.id,
+    recipientToken: recipient.token,
     recipientEmail: recipient.email,
     recipientName: recipient.name,
     locale: envelope.documentMeta?.language ?? 'en',

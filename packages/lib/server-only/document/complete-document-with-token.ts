@@ -13,6 +13,7 @@ import {
   FieldType,
   Prisma,
   RecipientRole,
+  SendStatus,
   SigningStatus,
   WebhookTriggerEvents,
 } from '@prisma/client';
@@ -45,8 +46,14 @@ import {
 import { lockEnvelope } from '../envelope/lock-envelope';
 import { isRecipientIdvSatisfied } from '../idv/identity-verification-provider';
 import { getIsRecipientsTurnToSign } from '../recipient/get-is-recipient-turn';
+import { updateRecipientNextReminder } from '../recipient/update-recipient-next-reminder';
 import { assertSenderNotDisabled } from '../user/assert-user-not-disabled';
 import { triggerWebhook } from '../webhooks/trigger/trigger-webhook';
+import {
+  dispatchMultiChannelDelivery,
+  shouldDispatchViaEmail,
+  shouldDispatchViaWebhook,
+} from '../webhooks/v2/dispatch-multi-channel-delivery';
 import { runFieldValidationWebhookHook } from '../webhooks/v2/run-field-validation-hook';
 import { assertRecipientAccess2FA } from './assert-recipient-access-2fa';
 import { assertRecipientCanComplete } from './assert-recipient-can-complete';
@@ -244,6 +251,7 @@ export const completeDocumentWithToken = async ({
       envelopeId: envelope.id,
       recipientId: recipient.id,
       pinHash: effectivePinHash,
+      recipientToken: recipient.token,
     });
 
     if (!hasVerifiedPin) {
@@ -396,6 +404,7 @@ export const completeDocumentWithToken = async ({
           envelopeId: lockedEnvelope.id,
           recipientId: lockedRecipient.id,
           pinHash: lockedEffectivePinHash,
+          recipientToken: lockedRecipient.token,
         })
       ) {
         throw new AppError(AppErrorCode.FORBIDDEN, {
@@ -1047,6 +1056,8 @@ export const completeDocumentWithToken = async ({
           name: true,
           email: true,
           role: true,
+          token: true,
+          expiresAt: true,
           routingConditionJson: true,
         },
         where: {
@@ -1070,7 +1081,14 @@ export const completeDocumentWithToken = async ({
       });
 
       let skippedIntermediateCount = 0;
-      let nextRecipientsToNotify: Array<{ id: number }> = [];
+      let nextRecipientsToNotify: Array<{
+        id: number;
+        email: string;
+        name: string;
+        role: RecipientRole;
+        token: string;
+        expiresAt: Date | null;
+      }> = [];
 
       if (pendingRecipients.length > 0 && envelope.documentMeta?.signingOrder === DocumentSigningOrder.SEQUENTIAL) {
         const sequencing = { strictlySequential: isTspEnvelope(envelope) };
@@ -1221,8 +1239,19 @@ export const completeDocumentWithToken = async ({
               });
             }
 
-            nextRecipientsToNotify = nextRecipients.map((nextRecipient) => ({
+            nextRecipientsToNotify = nextRecipients.map((nextRecipient, index) => ({
               id: nextRecipient.id,
+              email:
+                canDictateNextSigner && dictatedNextSigner && index === 0
+                  ? dictatedNextSigner.email.toLowerCase()
+                  : nextRecipient.email,
+              name:
+                canDictateNextSigner && dictatedNextSigner && index === 0
+                  ? dictatedNextSigner.name
+                  : nextRecipient.name,
+              role: nextRecipient.role,
+              token: nextRecipient.token,
+              expiresAt: nextRecipient.expiresAt,
             }));
           }
         }
@@ -1470,19 +1499,63 @@ export const completeDocumentWithToken = async ({
     });
 
     if (nextRecipientsToNotify.length > 0) {
-      await Promise.allSettled(
-        nextRecipientsToNotify.map((nextRecipient) =>
-          jobs.triggerJob({
-            name: 'send.signing.requested.email',
-            payload: {
-              userId: envelope.userId,
-              documentId: legacyDocumentId,
-              recipientId: nextRecipient.id,
-              requestMetadata,
-            },
+      const dispatchEmail = shouldDispatchViaEmail(envelope.distributionChannels);
+      const dispatchWebhook = shouldDispatchViaWebhook(envelope.distributionChannels);
+
+      if (dispatchEmail) {
+        await Promise.allSettled(
+          nextRecipientsToNotify.map((nextRecipient) =>
+            jobs.triggerJob({
+              name: 'send.signing.requested.email',
+              payload: {
+                userId: envelope.userId,
+                documentId: legacyDocumentId,
+                recipientId: nextRecipient.id,
+                requestMetadata,
+              },
+            }),
+          ),
+        );
+      }
+
+      if (dispatchWebhook) {
+        await Promise.allSettled(
+          nextRecipientsToNotify.map(async (nextRecipient) => {
+            const delivery = await dispatchMultiChannelDelivery({
+              envelope: {
+                id: envelope.id,
+                externalId: envelope.externalId,
+                title: envelope.title,
+                metadata: envelope.metadata,
+              },
+              teamId: envelope.teamId,
+              recipient: nextRecipient,
+              deliveryKind: 'INVITE',
+              locale: envelope.documentMeta?.language ?? 'en',
+            });
+
+            if (!dispatchEmail && delivery.delivered > 0) {
+              const sentAt = new Date();
+              await prisma.recipient.updateMany({
+                where: {
+                  id: nextRecipient.id,
+                  sendStatus: SendStatus.NOT_SENT,
+                },
+                data: {
+                  sendStatus: SendStatus.SENT,
+                  sentAt,
+                },
+              });
+              await updateRecipientNextReminder({
+                recipientId: nextRecipient.id,
+                envelopeId: envelope.id,
+                sentAt,
+                lastReminderSentAt: null,
+              });
+            }
           }),
-        ),
-      );
+        );
+      }
     }
   }
 

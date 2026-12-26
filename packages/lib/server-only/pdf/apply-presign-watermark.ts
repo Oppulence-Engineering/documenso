@@ -4,6 +4,12 @@ import { PDF, rgb } from '@libpdf/core';
 import { DocumentStatus } from '@prisma/client';
 import { z } from 'zod';
 
+import { AppError } from '../../errors/app-error';
+import { env } from '../../utils/env';
+
+const WATERMARK_IP_HKDF_SALT = 'documenso-watermark-ip-salt-v1';
+const WATERMARK_IP_HKDF_INFO = 'documenso:watermark-ip:v1';
+
 export const ZWatermarkConfigSchema = z.object({
   enabled: z.boolean(),
   textTemplate: z.string().trim().min(1).max(120).optional(),
@@ -37,7 +43,7 @@ export const parseWatermarkConfig = (raw: unknown): WatermarkConfig | null => {
 const sanitizeWatermarkAscii = (text: string): string => {
   let out = '';
 
-  for (let i = 0; i < text.length; i++) {
+  for (let i = 0; i < text.length; i += 1) {
     const code = text.charCodeAt(i);
     if (code >= 32 && code <= 126) {
       out += text[i];
@@ -47,6 +53,19 @@ const sanitizeWatermarkAscii = (text: string): string => {
   }
 
   return out.trim().slice(0, 180);
+};
+
+const computeViewerIpTag = (viewerIp: string): string => {
+  const secret =
+    env('NEXT_PRIVATE_ENCRYPTION_SECONDARY_KEY')?.trim() ||
+    env('NEXT_PRIVATE_ENCRYPTION_KEY')?.trim() ||
+    'documenso-watermark-fallback-key';
+
+  const key = Buffer.from(
+    crypto.hkdfSync('sha256', Buffer.from(secret, 'utf8'), WATERMARK_IP_HKDF_SALT, WATERMARK_IP_HKDF_INFO, 32),
+  );
+
+  return crypto.createHmac('sha256', key).update(viewerIp.trim(), 'utf8').digest('hex').slice(0, 10);
 };
 
 export const buildWatermarkText = ({
@@ -73,8 +92,7 @@ export const buildWatermarkText = ({
   }
 
   if (config.includeIpHash && viewerIp) {
-    const ipHash = crypto.createHash('sha256').update(viewerIp.trim()).digest('hex').slice(0, 10);
-    parts.push(`IP:${ipHash}`);
+    parts.push(`IP:${computeViewerIpTag(viewerIp)}`);
   }
 
   return sanitizeWatermarkAscii(parts.join(' | ')) || 'CONFIDENTIAL';
@@ -107,27 +125,54 @@ export const applyPresignWatermarkToPdf = async ({
     now,
   });
 
-  const pdf = await PDF.load(pdfBytes);
-  const pages = pdf.getPages();
+  try {
+    const pdf = await PDF.load(pdfBytes);
 
-  for (const page of pages) {
-    const { width, height } = page;
-    const estimatedTextWidth = watermarkText.length * config.fontSize * 0.52;
-    const x = Math.max(24, (width - estimatedTextWidth) / 2);
-    const y = height / 2;
+    if (pdf.isEncrypted && !pdf.isAuthenticated) {
+      throw new AppError('WATERMARK_FAILED', {
+        message: 'Encrypted PDF cannot be watermarked prior to signing',
+        statusCode: 422,
+      });
+    }
 
-    page.drawText(watermarkText, {
-      x,
-      y,
-      size: config.fontSize,
-      color: rgb(0.45, 0.45, 0.45),
-      opacity: config.opacity,
-      rotate: {
-        angle: 35,
-        origin: 'center',
-      },
+    const pages = pdf.getPages();
+
+    for (const page of pages) {
+      const cropBox = page.getCropBox();
+      const rotation = ((page.rotation % 360) + 360) % 360;
+      const cx = cropBox.x + cropBox.width / 2;
+      const cy = cropBox.y + cropBox.height / 2;
+      const maxSpan = Math.hypot(cropBox.width, cropBox.height) * 0.78;
+
+      const rawTextWidthAtUnitSize = Math.max(1, watermarkText.length * 0.56);
+      const effectiveFontSize = Math.max(8, Math.min(config.fontSize, Math.floor(maxSpan / rawTextWidthAtUnitSize)));
+      const estimatedTextWidth = rawTextWidthAtUnitSize * effectiveFontSize;
+
+      page.drawText(watermarkText, {
+        x: cx - estimatedTextWidth / 2,
+        y: cy - effectiveFontSize * 0.35,
+        size: effectiveFontSize,
+        color: rgb(0.45, 0.45, 0.45),
+        opacity: config.opacity,
+        rotate: {
+          angle: (35 + rotation) % 360,
+          origin: {
+            x: cx,
+            y: cy,
+          },
+        },
+      });
+    }
+
+    return await pdf.save();
+  } catch (err) {
+    if (err instanceof AppError) {
+      throw err;
+    }
+
+    throw new AppError('WATERMARK_FAILED', {
+      message: `Failed to apply pre-sign watermark: ${err instanceof Error ? err.message : String(err)}`,
+      statusCode: 422,
     });
   }
-
-  return await pdf.save();
 };

@@ -6,6 +6,7 @@ import {
   DocumentStatus,
   OrganisationType,
   RecipientRole,
+  RevisionCommentStatus,
   SendStatus,
   SigningStatus,
   WebhookTriggerEvents,
@@ -17,9 +18,15 @@ import { NEXT_PUBLIC_WEBAPP_URL } from '../../../constants/app';
 import { RECIPIENT_ROLES_DESCRIPTION } from '../../../constants/recipient-roles';
 import { buildEnvelopeEmailHeaders } from '../../../server-only/email/build-envelope-email-headers';
 import { getEmailContext } from '../../../server-only/email/get-email-context';
+import { shouldPauseReminderForOpenRevisions } from '../../../server-only/envelope/scheduling-policy';
 import { assertOrganisationRatesAndLimits } from '../../../server-only/rate-limit/assert-organisation-rates-and-limits';
 import { updateRecipientNextReminder } from '../../../server-only/recipient/update-recipient-next-reminder';
 import { triggerWebhook } from '../../../server-only/webhooks/trigger/trigger-webhook';
+import {
+  dispatchMultiChannelDelivery,
+  shouldDispatchViaEmail,
+  shouldDispatchViaWebhook,
+} from '../../../server-only/webhooks/v2/dispatch-multi-channel-delivery';
 import { DOCUMENT_AUDIT_LOG_TYPE, DOCUMENT_EMAIL_TYPE } from '../../../types/document-audit-logs';
 import { extractDerivedDocumentEmailSettings } from '../../../types/document-email';
 import { mapEnvelopeToWebhookDocumentPayload, ZWebhookDocumentSchema } from '../../../types/webhook-payload';
@@ -34,6 +41,39 @@ export const run = async ({ payload, io }: { payload: TProcessSigningReminderJob
   const { recipientId } = payload;
   const now = new Date();
 
+  const precheck = await prisma.recipient.findUnique({
+    where: {
+      id: recipientId,
+    },
+    select: {
+      envelope: {
+        select: {
+          reminderScheduleJson: true,
+          _count: {
+            select: {
+              revisionComments: {
+                where: {
+                  status: RevisionCommentStatus.OPEN,
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+
+  if (
+    precheck &&
+    shouldPauseReminderForOpenRevisions({
+      openRevisionCount: precheck.envelope._count.revisionComments,
+      reminderScheduleJson: precheck.envelope.reminderScheduleJson,
+    })
+  ) {
+    io.logger.info(`Recipient ${recipientId} reminder paused due to open revision comments`);
+    return;
+  }
+
   // Atomically claim this reminder by setting lastReminderSentAt and clearing
   // nextReminderAt so no other sweep picks it up. The expiration filter
   // guards against races where the expiration sweep hasn't yet flagged
@@ -43,17 +83,41 @@ export const run = async ({ payload, io }: { payload: TProcessSigningReminderJob
       id: recipientId,
       signingStatus: SigningStatus.NOT_SIGNED,
       sendStatus: SendStatus.SENT,
-      role: { not: RecipientRole.CC },
-      OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+      role: {
+        not: RecipientRole.CC,
+      },
+      OR: [
+        {
+          expiresAt: null,
+        },
+        {
+          expiresAt: {
+            gt: now,
+          },
+        },
+      ],
       envelope: {
         status: DocumentStatus.PENDING,
         deletedAt: null,
+        shreddedAt: null,
+        OR: [
+          {
+            expiresAt: null,
+          },
+          {
+            expiresAt: {
+              gt: now,
+            },
+          },
+        ],
       },
     },
     data: {
       lastReminderSentAt: now,
       nextReminderAt: null,
-      reminderCount: { increment: 1 },
+      reminderCount: {
+        increment: 1,
+      },
     },
   });
 
@@ -89,6 +153,38 @@ export const run = async ({ payload, io }: { payload: TProcessSigningReminderJob
 
   if (!envelope.documentMeta) {
     io.logger.warn(`Envelope ${envelope.id} missing documentMeta`);
+    return;
+  }
+
+  const dispatchEmail = shouldDispatchViaEmail(envelope.distributionChannels);
+  const dispatchWebhook = shouldDispatchViaWebhook(envelope.distributionChannels);
+
+  if (dispatchWebhook) {
+    await dispatchMultiChannelDelivery({
+      envelope: {
+        id: envelope.id,
+        externalId: envelope.externalId,
+        title: envelope.title,
+        metadata: envelope.metadata,
+      },
+      teamId: envelope.teamId,
+      recipient,
+      deliveryKind: 'REMINDER',
+      locale: envelope.documentMeta.language ?? 'en',
+    }).catch(() => undefined);
+  }
+
+  if (!dispatchEmail) {
+    if (recipient.sentAt) {
+      await updateRecipientNextReminder({
+        recipientId: recipient.id,
+        envelopeId: envelope.id,
+        sentAt: recipient.sentAt,
+        lastReminderSentAt: now,
+        reminderCount: recipient.reminderCount,
+      });
+    }
+
     return;
   }
 

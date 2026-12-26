@@ -1,10 +1,13 @@
+import { isEnvelopeExpired } from '@documenso/lib/server-only/envelope/scheduling-policy';
 import {
   applyPresignWatermarkToPdf,
   parseWatermarkConfig,
 } from '@documenso/lib/server-only/pdf/apply-presign-watermark';
+import { assertSenderNotDisabled } from '@documenso/lib/server-only/user/assert-user-not-disabled';
+import { isRecipientExpired } from '@documenso/lib/utils/recipients';
 import { prisma } from '@documenso/prisma';
 import { sValidator } from '@hono/standard-validator';
-import { DocumentStatus, type Prisma } from '@prisma/client';
+import { DocumentStatus, type Prisma, SigningStatus } from '@prisma/client';
 import { Hono } from 'hono';
 import { z } from 'zod';
 
@@ -41,12 +44,16 @@ route.get(
       return accessCheck.response;
     }
 
+    const isQrToken = token.startsWith('qr_');
+
     // Recipient token based query.
     let envelopeItemWhereQuery: Prisma.EnvelopeItemWhereInput = {
       id: envelopeItemId,
       documentDataId,
       envelope: {
         id: envelopeId,
+        deletedAt: null,
+        shreddedAt: null,
         recipients: {
           some: {
             token,
@@ -55,13 +62,16 @@ route.get(
       },
     };
 
-    // QR token based query.
-    if (token.startsWith('qr_')) {
+    // QR token is only valid for completed envelopes.
+    if (isQrToken) {
       envelopeItemWhereQuery = {
         id: envelopeItemId,
         documentDataId,
         envelope: {
           id: envelopeId,
+          deletedAt: null,
+          shreddedAt: null,
+          status: DocumentStatus.COMPLETED,
           qrToken: token,
         },
       };
@@ -75,8 +85,10 @@ route.get(
         envelope: {
           select: {
             id: true,
+            userId: true,
             teamId: true,
             status: true,
+            expiresAt: true,
             watermarkConfigJson: true,
             recipients: {
               where: {
@@ -84,6 +96,8 @@ route.get(
               },
               select: {
                 email: true,
+                signingStatus: true,
+                expiresAt: true,
               },
               take: 1,
             },
@@ -96,14 +110,34 @@ route.get(
       return c.json({ error: 'Not found' }, 404);
     }
 
+    if (!isQrToken) {
+      try {
+        await assertSenderNotDisabled({ userId: envelopeItem.envelope.userId });
+      } catch {
+        c.header('Cache-Control', 'private, no-store');
+        return c.json({ error: 'Envelope unavailable' }, 403);
+      }
+
+      const recipient = envelopeItem.envelope.recipients[0];
+      const isSignedOrCompleted =
+        envelopeItem.envelope.status === DocumentStatus.COMPLETED || recipient?.signingStatus === SigningStatus.SIGNED;
+
+      if (
+        !isSignedOrCompleted &&
+        (isEnvelopeExpired(envelopeItem.envelope) || (recipient && isRecipientExpired(recipient)))
+      ) {
+        c.header('Cache-Control', 'private, no-store');
+        return c.json({ error: 'Envelope has expired' }, 410);
+      }
+    }
+
     const watermarkConfig = parseWatermarkConfig(envelopeItem.envelope.watermarkConfigJson);
     const shouldWatermark =
-      !token.startsWith('qr_') &&
-      envelopeItem.envelope.status !== DocumentStatus.COMPLETED &&
-      Boolean(watermarkConfig?.enabled);
+      envelopeItem.envelope.status !== DocumentStatus.COMPLETED && Boolean(watermarkConfig?.enabled);
 
     const recipientEmail = envelopeItem.envelope.recipients[0]?.email ?? null;
-    const viewerIp = c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ?? c.req.header('x-real-ip') ?? null;
+    const requestMetadata = c.get('context')?.requestMetadata;
+    const viewerIp = requestMetadata?.ipAddress ?? requestMetadata?.socketRemoteAddress ?? null;
 
     const response = await handleEnvelopeItemPdfRequest({
       c,

@@ -9,6 +9,7 @@ import { verifyRecipientOtpSessionCookie } from '@documenso/lib/server-only/docu
 import { viewedDocument } from '@documenso/lib/server-only/document/viewed-document';
 import { getEnvelopeForRecipientSigning } from '@documenso/lib/server-only/envelope/get-envelope-for-recipient-signing';
 import { getEnvelopeRequiredAccessData } from '@documenso/lib/server-only/envelope/get-envelope-required-access-data';
+import { isEnvelopeExpired } from '@documenso/lib/server-only/envelope/scheduling-policy';
 import { getCompletedFieldsForToken } from '@documenso/lib/server-only/field/get-completed-fields-for-token';
 import { getFieldsForToken } from '@documenso/lib/server-only/field/get-fields-for-token';
 import { getIsRecipientsTurnToSign } from '@documenso/lib/server-only/recipient/get-is-recipient-turn';
@@ -118,6 +119,7 @@ const handleV1Loader = async ({ params, request }: Route.LoaderArgs) => {
     cookieHeader: request.headers.get('cookie'),
     envelopeId: document.envelopeId,
     recipientId: recipient.id,
+    recipientToken: token,
   });
 
   const isAccessAuthValid = derivedRecipientAccessAuth.every((accesssAuth) =>
@@ -141,6 +143,7 @@ const handleV1Loader = async ({ params, request }: Route.LoaderArgs) => {
     const isTerminalRecipient =
       document.status !== DocumentStatus.PENDING ||
       recipient.signingStatus !== SigningStatus.NOT_SIGNED ||
+      isEnvelopeExpired(document) ||
       isRecipientExpired(recipient);
 
     const effectiveAccessAuth = isTerminalRecipient
@@ -178,7 +181,7 @@ const handleV1Loader = async ({ params, request }: Route.LoaderArgs) => {
     throw redirect(`/sign/${token}/rejected`);
   }
 
-  if (isRecipientExpired(recipient)) {
+  if (isEnvelopeExpired(document) || isRecipientExpired(recipient)) {
     throw redirect(`/sign/${token}/expired`);
   }
 
@@ -243,6 +246,7 @@ const handleV2Loader = async ({ params, request }: Route.LoaderArgs) => {
         cookieHeader: request.headers.get('cookie'),
         envelopeId: recipientLookup.envelopeId,
         recipientId: recipientLookup.id,
+        recipientToken: token,
       })
     : false;
 

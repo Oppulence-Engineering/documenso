@@ -1,22 +1,50 @@
+import { domainToASCII } from 'node:url';
+
 import { ReassignmentPolicy } from '@prisma/client';
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
 
+const STRICT_ASCII_DOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+
+const hasWhitespaceOrControlChar = (value: string): boolean => {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+
+    if (code <= 32 || code === 127 || code === 0x00a0 || code === 0x200b) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
 export const extractEmailDomain = (email: string): string | null => {
-  const normalized = email.trim().toLowerCase();
-  const atIndex = normalized.lastIndexOf('@');
+  const trimmed = email.trim();
 
-  if (atIndex <= 0 || atIndex === normalized.length - 1) {
+  if (!trimmed || hasWhitespaceOrControlChar(trimmed)) {
     return null;
   }
 
-  const domain = normalized.slice(atIndex + 1);
+  const firstAt = trimmed.indexOf('@');
+  const lastAt = trimmed.lastIndexOf('@');
 
-  if (domain.includes(' ') || !domain.includes('.')) {
+  if (firstAt <= 0 || firstAt !== lastAt || lastAt === trimmed.length - 1) {
     return null;
   }
 
-  return domain;
+  const rawDomain = trimmed.slice(lastAt + 1);
+
+  if (rawDomain.endsWith('.') || rawDomain.startsWith('.')) {
+    return null;
+  }
+
+  const asciiDomain = domainToASCII(rawDomain).toLowerCase();
+
+  if (!asciiDomain || !STRICT_ASCII_DOMAIN_RE.test(asciiDomain)) {
+    return null;
+  }
+
+  return asciiDomain;
 };
 
 export const assertReassignmentAllowed = ({
@@ -35,17 +63,20 @@ export const assertReassignmentAllowed = ({
     });
   }
 
-  const normalizedCurrent = currentEmail.trim().toLowerCase();
-  const normalizedNew = newEmail.trim().toLowerCase();
+  const currentDomain = extractEmailDomain(currentEmail);
+  const newDomain = extractEmailDomain(newEmail);
 
-  if (!normalizedNew || !extractEmailDomain(normalizedNew)) {
+  if (!newDomain) {
     throw new AppError(AppErrorCode.INVALID_BODY, {
       message: 'New recipient email must be a valid email address',
       statusCode: 400,
     });
   }
 
-  if (normalizedCurrent === normalizedNew) {
+  const currentLocal = currentEmail.trim().slice(0, currentEmail.trim().indexOf('@')).toLowerCase();
+  const newLocal = newEmail.trim().slice(0, newEmail.trim().indexOf('@')).toLowerCase();
+
+  if (currentDomain && currentLocal === newLocal && currentDomain === newDomain) {
     throw new AppError(AppErrorCode.INVALID_BODY, {
       message: 'New recipient email must differ from current recipient email',
       statusCode: 400,
@@ -53,10 +84,7 @@ export const assertReassignmentAllowed = ({
   }
 
   if (policy === ReassignmentPolicy.SAME_EMAIL_DOMAIN) {
-    const currentDomain = extractEmailDomain(normalizedCurrent);
-    const newDomain = extractEmailDomain(normalizedNew);
-
-    if (!currentDomain || !newDomain || currentDomain !== newDomain) {
+    if (!currentDomain || currentDomain !== newDomain) {
       throw new AppError(AppErrorCode.FORBIDDEN, {
         message: 'Reassignment is restricted to recipients on the same email domain',
         statusCode: 403,

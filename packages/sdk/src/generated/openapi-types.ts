@@ -10319,6 +10319,8 @@ export type DocumensoApiPaths = {
         comments: Array<{
           id: string;
           envelopeItemId: string | null;
+          parentCommentId: string | null;
+          status: 'OPEN' | 'RESOLVED' | 'REJECTED';
           page: number;
           bbox: { x: number; y: number; w: number; h: number };
           text: string;

@@ -182,6 +182,7 @@ export class External2FA {
           select: {
             id: true,
             status: true,
+            expiresAt: true,
             authOptions: true,
             userId: true,
             teamId: true,

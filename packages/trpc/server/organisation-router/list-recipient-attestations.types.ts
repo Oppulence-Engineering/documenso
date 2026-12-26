@@ -19,7 +19,17 @@ export const ZListOrganisationRecipientAttestationsRequestSchema = z.object({
   recipientEmail: z.string().email().optional(),
   envelopeId: z.string().min(1).optional(),
   attestationType: z.nativeEnum(RecipientAttestationType).optional(),
-  includeExpired: z.coerce.boolean().optional().default(false),
+  includeExpired: z.preprocess((val) => {
+    if (typeof val === 'boolean') {
+      return val;
+    }
+
+    if (typeof val === 'string') {
+      return val.toLowerCase() === 'true' || val === '1';
+    }
+
+    return false;
+  }, z.boolean().optional().default(false)),
   limit: z.coerce.number().int().min(1).max(200).optional().default(100),
 });
 

@@ -23,6 +23,14 @@ type PinSessionGrant = {
   rid: number;
   fp: string;
   exp: number;
+  tfp?: string;
+};
+
+const computePinTokenFingerprint = (recipientToken: string): string => {
+  return createHash('sha256')
+    .update(`recipient-pin-token-v1:${recipientToken}`, 'utf8')
+    .digest('base64url')
+    .slice(0, 22);
 };
 
 /**
@@ -215,6 +223,7 @@ const parseVerifiedPinGrants = ({
         typeof (entry as PinSessionGrant).rid === 'number' &&
         typeof (entry as PinSessionGrant).fp === 'string' &&
         typeof (entry as PinSessionGrant).exp === 'number' &&
+        ((entry as PinSessionGrant).tfp === undefined || typeof (entry as PinSessionGrant).tfp === 'string') &&
         (entry as PinSessionGrant).exp >= nowSeconds,
     );
   } catch {
@@ -226,6 +235,7 @@ export const createRecipientPinSessionCookieValue = ({
   envelopeId,
   recipientId,
   pinHash,
+  recipientToken,
   existingCookieHeader,
   nowSeconds = Math.floor(Date.now() / 1000),
   overrideSecret,
@@ -233,6 +243,7 @@ export const createRecipientPinSessionCookieValue = ({
   envelopeId: string;
   recipientId: number;
   pinHash: string;
+  recipientToken?: string;
   existingCookieHeader?: string | null;
   nowSeconds?: number;
   overrideSecret?: string;
@@ -248,6 +259,7 @@ export const createRecipientPinSessionCookieValue = ({
     rid: recipientId,
     fp: computePinHashFingerprint(pinHash),
     exp: nowSeconds + MAX_PIN_SESSION_TTL_SECONDS,
+    ...(recipientToken ? { tfp: computePinTokenFingerprint(recipientToken) } : {}),
   };
 
   const grants = [...existing, nextGrant].slice(-MAX_PIN_SESSION_GRANTS);
@@ -262,6 +274,7 @@ export const verifyRecipientPinSessionCookie = ({
   envelopeId,
   recipientId,
   pinHash,
+  recipientToken,
   nowSeconds = Math.floor(Date.now() / 1000),
   overrideSecret,
 }: {
@@ -269,6 +282,7 @@ export const verifyRecipientPinSessionCookie = ({
   envelopeId: string;
   recipientId: number;
   pinHash: string;
+  recipientToken?: string;
   nowSeconds?: number;
   overrideSecret?: string;
 }): boolean => {
@@ -283,11 +297,26 @@ export const verifyRecipientPinSessionCookie = ({
   }
 
   const expectedFp = computePinHashFingerprint(pinHash);
+  const expectedTfp = recipientToken ? computePinTokenFingerprint(recipientToken) : undefined;
 
-  return grants.some(
-    (grant) =>
-      grant.eid === envelopeId && grant.rid === recipientId && grant.fp === expectedFp && grant.exp >= nowSeconds,
-  );
+  return grants.some((grant) => {
+    if (grant.eid !== envelopeId || grant.rid !== recipientId || grant.fp !== expectedFp || grant.exp < nowSeconds) {
+      return false;
+    }
+
+    if (expectedTfp !== undefined) {
+      if (typeof grant.tfp !== 'string') {
+        return false;
+      }
+
+      const providedBuf = Buffer.from(grant.tfp, 'utf8');
+      const expectedBuf = Buffer.from(expectedTfp, 'utf8');
+
+      return providedBuf.length === expectedBuf.length && timingSafeEqual(providedBuf, expectedBuf);
+    }
+
+    return true;
+  });
 };
 
 export const buildRecipientPinSetCookieHeader = (cookieValue: string, { isSecure }: { isSecure: boolean }): string => {

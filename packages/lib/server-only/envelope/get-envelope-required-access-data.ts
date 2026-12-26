@@ -5,6 +5,7 @@ import { AppError, AppErrorCode } from '../../errors/app-error';
 import { DocumentAccessAuth } from '../../types/document-auth';
 import { extractDocumentAuthMethods } from '../../utils/document-auth';
 import { isRecipientExpired } from '../../utils/recipients';
+import { isEnvelopeExpired } from './scheduling-policy';
 
 export const getEnvelopeRequiredAccessData = async ({
   token,
@@ -68,7 +69,8 @@ export const getEnvelopeRequiredAccessData = async ({
   const isTerminalRecipient =
     envelope.status !== DocumentStatus.PENDING ||
     recipient.signingStatus !== SigningStatus.NOT_SIGNED ||
-    isRecipientExpired(recipient);
+    isRecipientExpired(recipient) ||
+    isEnvelopeExpired(envelope);
 
   const effectiveAccessAuth = isTerminalRecipient
     ? derivedRecipientAccessAuth.map((method) =>
