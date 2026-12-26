@@ -15,6 +15,7 @@ export const ZEnvelopeSealProofArchiveObjectSchema = z.object({
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
   contentMd5: z.string(),
   byteLength: z.number().int().nonnegative(),
+  versionId: z.string().nullable().optional(),
 });
 
 export const ZEnvelopeSealProofArchiveSchema = z.object({

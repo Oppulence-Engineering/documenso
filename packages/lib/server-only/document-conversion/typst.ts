@@ -21,14 +21,90 @@ const RESERVED_ASSET_NAMES = new Set(['main.typ', 'output.pdf']);
 const DEFAULT_MAX_OUTPUT_PDF_BYTES = 50 * 1024 * 1024;
 const MAX_TYPST_ASSETS = 50;
 const RASTER_ASSET_EXT = /\.(?:png|jpe?g|gif|webp)$/i;
+const ALLOWED_TYPST_ASSET_EXTENSIONS = new Set([
+  '.typ',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.gif',
+  '.webp',
+  '.svg',
+  '.ttf',
+  '.otf',
+  '.csv',
+  '.json',
+  '.toml',
+  '.yaml',
+  '.yml',
+  '.xml',
+  '.txt',
+]);
 
-// Reject Typst directives that attempt filesystem traversal, dynamic eval/wasm plugins, or external packages.
+const hasValidTypstRasterMagicBytes = (filename: string, buf: Buffer): boolean => {
+  const lower = filename.toLowerCase();
+
+  if (lower.endsWith('.png')) {
+    return (
+      buf.length >= 8 &&
+      buf[0] === 0x89 &&
+      buf[1] === 0x50 &&
+      buf[2] === 0x4e &&
+      buf[3] === 0x47 &&
+      buf[4] === 0x0d &&
+      buf[5] === 0x0a &&
+      buf[6] === 0x1a &&
+      buf[7] === 0x0a
+    );
+  }
+
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) {
+    return buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  }
+
+  if (lower.endsWith('.gif')) {
+    return (
+      buf.length >= 6 &&
+      (buf.subarray(0, 6).toString('ascii') === 'GIF87a' || buf.subarray(0, 6).toString('ascii') === 'GIF89a')
+    );
+  }
+
+  if (lower.endsWith('.webp')) {
+    return (
+      buf.length >= 12 &&
+      buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buf.subarray(8, 12).toString('ascii') === 'WEBP'
+    );
+  }
+
+  return false;
+};
+
+const isWasmBinary = (buf: Buffer): boolean => {
+  return buf.length >= 4 && buf[0] === 0x00 && buf[1] === 0x61 && buf[2] === 0x73 && buf[3] === 0x6d;
+};
+
+// Reject Typst directives that attempt filesystem traversal, dynamic eval/wasm plugins (including aliases), or external packages.
 const TYPST_DISALLOWED_PATTERNS = [
   /(?:#|\b)(?:read|include|import|image|csv|json|toml|yaml|xml|bytes)\s*\([^)]*(?:\.\.|\/etc\/|\/proc\/|\/sys\/|file:\/\/|@preview\/|@local\/)/i,
   /(?:#|\b)(?:include|import)\s+["'][^"']*(?:\.\.|\/etc\/|\/proc\/|\/sys\/|file:\/\/|@preview\/|@local\/)/i,
   /["']@(?:preview|local)\/[^"']+["']/i,
   /(?:#|\b)(?:eval|plugin)\s*\(/i,
+  /(?:[=:(,[{;]|#)\s*(?:eval|plugin)\b/i,
+  /\b(?:eval|plugin)\s*\./i,
 ];
+
+const hasNonTypIncludeOrImport = (source: string): boolean => {
+  const includeOrImportRegex = /(?:#|\b)(?:include|import)\s*(?:\(\s*)?["']([^"']+)["']/gi;
+
+  for (const match of source.matchAll(includeOrImportRegex)) {
+    const target = match[1]?.trim().toLowerCase() ?? '';
+    if (!target.endsWith('.typ')) {
+      return true;
+    }
+  }
+
+  return false;
+};
 
 export type TypstCompileExecutor = (options: {
   binaryPath: string;
@@ -150,24 +226,43 @@ export const compileTypstToPdf = async ({
 
   for (const asset of assets) {
     const lowerName = asset.filename.toLowerCase();
+    const ext = path.extname(lowerName);
 
     if (
       !SAFE_ASSET_NAME.test(asset.filename) ||
       asset.filename === '.' ||
       asset.filename === '..' ||
-      RESERVED_ASSET_NAMES.has(lowerName)
+      RESERVED_ASSET_NAMES.has(lowerName) ||
+      !ALLOWED_TYPST_ASSET_EXTENSIONS.has(ext)
     ) {
       throw new AppError('CONVERSION_INVALID_ASSET', {
-        message: `Invalid or reserved Typst asset filename: ${asset.filename}`,
+        message: `Invalid or disallowed Typst asset filename: ${asset.filename}`,
         userMessage: 'Invalid template asset filename.',
         statusCode: 422,
       });
     }
 
     const buf = typeof asset.content === 'string' ? Buffer.from(asset.content, 'utf-8') : asset.content;
+
+    if (isWasmBinary(buf)) {
+      throw new AppError('CONVERSION_SSRF_BLOCKED', {
+        message: `Disallowed WebAssembly binary asset in Typst payload: ${asset.filename}`,
+        userMessage: 'WebAssembly plugins are not permitted in template compilation.',
+        statusCode: 422,
+      });
+    }
+
     totalBytes += buf.byteLength;
 
-    if (!RASTER_ASSET_EXT.test(lowerName) || typeof asset.content === 'string') {
+    if (RASTER_ASSET_EXT.test(lowerName)) {
+      if (typeof asset.content === 'string' || !hasValidTypstRasterMagicBytes(lowerName, buf)) {
+        throw new AppError('CONVERSION_INVALID_ASSET', {
+          message: `Invalid raster image magic bytes for Typst asset: ${asset.filename}`,
+          userMessage: 'Invalid image asset in template compilation payload.',
+          statusCode: 422,
+        });
+      }
+    } else {
       typstSourcesToScan.push(buf.toString('utf-8'));
     }
   }
@@ -175,7 +270,10 @@ export const compileTypstToPdf = async ({
   assertConversionPayloadSize(totalBytes, maxBytes);
 
   for (const candidateSource of typstSourcesToScan) {
-    if (TYPST_DISALLOWED_PATTERNS.some((pattern) => pattern.test(candidateSource))) {
+    if (
+      TYPST_DISALLOWED_PATTERNS.some((pattern) => pattern.test(candidateSource)) ||
+      hasNonTypIncludeOrImport(candidateSource)
+    ) {
       throw new AppError('CONVERSION_SSRF_BLOCKED', {
         message: 'Typst source contains disallowed filesystem path traversal or external package import',
         userMessage: 'Template references a disallowed file path or external package.',

@@ -8,6 +8,7 @@ import { Input } from '@documenso/ui/primitives/input';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { CheckCircle2Icon, FileCheck2Icon, LockIcon, ShieldAlertIcon, UploadCloudIcon } from 'lucide-react';
 import { useState } from 'react';
+import { data } from 'react-router';
 
 import type { Route } from './+types/verify';
 
@@ -50,6 +51,8 @@ export async function loader({ request }: Route.LoaderArgs) {
       found: false as const,
       envelopeId: null,
       proof: null,
+      rateLimited: false as const,
+      retryAfterSeconds: null,
     };
   }
 
@@ -61,12 +64,21 @@ export async function loader({ request }: Route.LoaderArgs) {
   if (rateLimitResult.isLimited) {
     const retryAfterSeconds = Math.max(1, Math.ceil((rateLimitResult.reset.getTime() - Date.now()) / 1000));
 
-    throw new Response('Too Many Requests', {
-      status: 429,
-      headers: {
-        'Retry-After': String(retryAfterSeconds),
+    return data(
+      {
+        found: false as const,
+        envelopeId,
+        proof: null,
+        rateLimited: true as const,
+        retryAfterSeconds,
       },
-    });
+      {
+        status: 429,
+        headers: {
+          'Retry-After': String(retryAfterSeconds),
+        },
+      },
+    );
   }
 
   const record = await prisma.envelopeSealProof.findUnique({
@@ -84,6 +96,8 @@ export async function loader({ request }: Route.LoaderArgs) {
       found: false as const,
       envelopeId,
       proof: null,
+      rateLimited: false as const,
+      retryAfterSeconds: null,
     };
   }
 
@@ -94,6 +108,8 @@ export async function loader({ request }: Route.LoaderArgs) {
       found: false as const,
       envelopeId,
       proof: null,
+      rateLimited: false as const,
+      retryAfterSeconds: null,
     };
   }
 
@@ -110,6 +126,8 @@ export async function loader({ request }: Route.LoaderArgs) {
       tsaSerial: parsed.data.tsaSerial,
       itemCount: parsed.data.items.length,
     },
+    rateLimited: false as const,
+    retryAfterSeconds: null,
   };
 }
 
@@ -122,7 +140,7 @@ const computeBrowserSha256Hex = async (file: File): Promise<string> => {
 };
 
 export default function VerifyEnvelopeSealPage({ loaderData }: Route.ComponentProps) {
-  const { found, envelopeId, proof } = loaderData;
+  const { found, envelopeId, proof, rateLimited, retryAfterSeconds } = loaderData;
   const { t } = useLingui();
 
   const [isHashing, setIsHashing] = useState(false);
@@ -179,6 +197,7 @@ export default function VerifyEnvelopeSealPage({ loaderData }: Route.ComponentPr
 
     setSelectedFileName(file.name);
     setLookupError(null);
+    setVerificationResult(null);
     setIsHashing(true);
 
     try {
@@ -187,6 +206,7 @@ export default function VerifyEnvelopeSealPage({ loaderData }: Route.ComponentPr
       await verifySha256Digest(digestHex);
     } catch {
       setLookupError(t`Could not hash the selected file in this browser.`);
+      setVerificationResult(null);
       setIsHashing(false);
     }
   };
@@ -253,6 +273,7 @@ export default function VerifyEnvelopeSealPage({ loaderData }: Route.ComponentPr
             className="sr-only"
             onChange={(event) => {
               const file = event.target.files?.[0];
+              event.target.value = '';
               void handleFileSelected(file);
             }}
           />
@@ -377,7 +398,19 @@ export default function VerifyEnvelopeSealPage({ loaderData }: Route.ComponentPr
 
       {envelopeId && (
         <div className="w-full rounded-xl border bg-card p-6 shadow-sm">
-          {found && proof ? (
+          {rateLimited ? (
+            <div role="alert" className="flex flex-col items-center py-4 text-center">
+              <ShieldAlertIcon className="mb-3 h-8 w-8 text-destructive" />
+              <h2 className="font-semibold text-lg">
+                <Trans>Too Many Requests</Trans>
+              </h2>
+              <p className="mt-1 text-muted-foreground text-sm">
+                <Trans>
+                  Verification lookup rate limit exceeded. Please retry in {retryAfterSeconds ?? 60} seconds.
+                </Trans>
+              </p>
+            </div>
+          ) : found && proof ? (
             <>
               <div className="mb-4 flex items-center gap-2 text-emerald-600 dark:text-emerald-400">
                 <CheckCircle2Icon className="h-6 w-6" />

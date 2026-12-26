@@ -5,14 +5,29 @@ import { PDF } from '@libpdf/core';
 import { DOCUMENT_CONVERSION_MAX_BYTES, DOCUMENT_CONVERSION_MAX_PAGES } from '../../constants/document-conversion';
 
 const ALLOWED_NETWORK_SCHEMES = new Set(['http:', 'https:']);
+const ALLOWED_NON_NETWORK_SCHEMES = new Set(['mailto:', 'tel:']);
 const SAFE_RASTER_DATA_URI = /^data:image\/(?:png|jpeg|jpg|gif|webp);base64,/i;
 const DISALLOWED_HTML_PATTERNS = [
   /<\s*script\b/i,
-  /<\s*(?:iframe|object|embed|base)\b/i,
+  /<\s*(?:iframe|object|embed|base|animate|set|foreignobject)\b/i,
   /<\s*meta\b[^>]*http-equiv\s*=\s*["']?\s*refresh\b/i,
-  /\bsrcdoc\s*=/i,
-  /\bon[a-z]{2,}\s*=/i,
 ];
+
+const hasDisallowedTagAttribute = (source: string): boolean => {
+  const openingTagRegex = /<[a-z][a-z0-9:-]*([\s/][^>]*)>/gi;
+
+  for (const match of source.matchAll(openingTagRegex)) {
+    const rawAttrs = match[1] ?? '';
+    // Strip quoted attribute values so URLs/query params (e.g. `?only=1`) and base64 never false-positive.
+    const attrsWithoutQuotedValues = rawAttrs.replace(/"[^"]*"|'[^']*'/g, '""');
+
+    if (/(?:^|[\s/])(?:on[a-z]{2,}|srcdoc)\s*=/i.test(attrsWithoutQuotedValues)) {
+      return true;
+    }
+  }
+
+  return false;
+};
 
 const BLOCKED_HOSTNAMES = new Set([
   'localhost',
@@ -235,12 +250,13 @@ const decodeHtmlAndCssEscapes = (input: string): string => {
     .replace(/&([a-z]+);/gi, (match, name: string) => HTML_NAMED_ENTITIES[name.toLowerCase()] ?? match);
 
   return htmlDecoded
-    .replace(/\\\r?\n/g, '')
-    .replace(/\\([0-9a-f]{1,6})\s?/gi, (_, hex) => {
+    .replace(/\r\n|\r|\f/g, '\n')
+    .replace(/\\\n/g, '')
+    .replace(/\\([0-9a-f]{1,6})[ \t\n]?/gi, (_, hex) => {
       const codePoint = parseInt(hex, 16);
       return Number.isFinite(codePoint) && codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : '';
     })
-    .replace(/\\([^\n\r\f0-9a-f])/gi, '$1');
+    .replace(/\\([^\n0-9a-f])/gi, '$1');
 };
 
 /**
@@ -289,8 +305,14 @@ export const isBlockedConversionUrl = (rawUrl: string): boolean => {
     return !/^(?:\.\/)?[a-zA-Z0-9._-]+(?:\/[a-zA-Z0-9._-]+)*$/.test(trimmed);
   }
 
+  const protocol = parsed.protocol.toLowerCase();
+
+  if (ALLOWED_NON_NETWORK_SCHEMES.has(protocol)) {
+    return false;
+  }
+
   // Strict scheme allowlist: block file:, ws:, wss:, view-source:, ftp:, gopher:, javascript:, etc.
-  if (!ALLOWED_NETWORK_SCHEMES.has(parsed.protocol.toLowerCase())) {
+  if (!ALLOWED_NETWORK_SCHEMES.has(protocol)) {
     return true;
   }
 
@@ -332,12 +354,49 @@ export const isBlockedConversionUrl = (rawUrl: string): boolean => {
   return false;
 };
 
+const extractBalancedImageSetUrls = (cssContent: string, candidates: Set<string>): void => {
+  const imageSetStartRegex = /(?:-webkit-)?image-set\(/gi;
+
+  for (const match of cssContent.matchAll(imageSetStartRegex)) {
+    const startIdx = (match.index ?? 0) + match[0].length;
+    let depth = 1;
+    let idx = startIdx;
+
+    while (idx < cssContent.length && depth > 0) {
+      const ch = cssContent[idx];
+      if (ch === '(') {
+        depth += 1;
+      } else if (ch === ')') {
+        depth -= 1;
+      }
+      idx += 1;
+    }
+
+    const body = cssContent.slice(startIdx, depth === 0 ? idx - 1 : idx);
+
+    for (const quoted of body.matchAll(/"([^"]+)"|'([^']+)'/g)) {
+      const val = quoted[1] ?? quoted[2];
+      if (val) {
+        candidates.add(val.trim());
+      }
+    }
+
+    for (const urlMatch of body.matchAll(/url\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s]+))\s*\)/gi)) {
+      const val = urlMatch[1] ?? urlMatch[2] ?? urlMatch[3];
+      if (val) {
+        candidates.add(val.trim());
+      }
+    }
+  }
+};
+
 const extractCandidateUrlsFromText = (rawContent: string): string[] => {
   const content = decodeHtmlAndCssEscapes(rawContent);
+  const cssContent = content.replace(/\/\*[\s\S]*?\*\//g, ' ');
   const candidates = new Set<string>();
 
   const attributeRegex =
-    /(?:src|href|action|data|poster|cite|background|xlink:href)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi;
+    /(?:^|[\s</])(?:src|href|action|formaction|data|poster|cite|background|xlink:href)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi;
   for (const match of content.matchAll(attributeRegex)) {
     const value = match[1] ?? match[2] ?? match[3];
     if (value) {
@@ -345,9 +404,9 @@ const extractCandidateUrlsFromText = (rawContent: string): string[] => {
     }
   }
 
-  const srcsetRegex = /srcset\s*=\s*(?:"([^"]+)"|'([^']+)')/gi;
+  const srcsetRegex = /(?:^|[\s</])(?:srcset|imagesrcset)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi;
   for (const match of content.matchAll(srcsetRegex)) {
-    const rawList = match[1] ?? match[2] ?? '';
+    const rawList = match[1] ?? match[2] ?? match[3] ?? '';
     for (const item of rawList.split(',')) {
       const candidate = item.trim().split(/\s+/)[0];
       if (candidate) {
@@ -365,31 +424,25 @@ const extractCandidateUrlsFromText = (rawContent: string): string[] => {
   }
 
   const cssUrlRegex = /url\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s]+))\s*\)/gi;
-  for (const match of content.matchAll(cssUrlRegex)) {
+  for (const match of cssContent.matchAll(cssUrlRegex)) {
     const value = match[1] ?? match[2] ?? match[3];
     if (value) {
       candidates.add(value.trim());
     }
   }
 
-  const cssImportRegex = /@import(?:\s|\/\*[\s\S]*?\*\/)+(?:"([^"]+)"|'([^']+)')/gi;
-  for (const match of content.matchAll(cssImportRegex)) {
+  const cssImportRegex = /@import\s+(?:"([^"]+)"|'([^']+)')/gi;
+  for (const match of cssContent.matchAll(cssImportRegex)) {
     const value = match[1] ?? match[2];
     if (value) {
       candidates.add(value.trim());
     }
   }
 
-  const cssImageSetRegex = /image-set\(\s*(?:"([^"]+)"|'([^']+)')/gi;
-  for (const match of content.matchAll(cssImageSetRegex)) {
-    const value = match[1] ?? match[2];
-    if (value) {
-      candidates.add(value.trim());
-    }
-  }
+  extractBalancedImageSetUrls(cssContent, candidates);
 
   const rawSchemeRegex = /\b(?:https?|wss?|file|ftp|gopher|view-source|data):[^\s"'<>)]+/gi;
-  for (const match of content.matchAll(rawSchemeRegex)) {
+  for (const match of cssContent.matchAll(rawSchemeRegex)) {
     candidates.add(match[0].trim());
   }
 
@@ -406,7 +459,11 @@ export const assertHtmlNoSsrfReferences = (html: string, textAssets: string[] = 
   for (const source of sources) {
     const decoded = decodeHtmlAndCssEscapes(source);
 
-    if (DISALLOWED_HTML_PATTERNS.some((pattern) => pattern.test(source) || pattern.test(decoded))) {
+    if (
+      DISALLOWED_HTML_PATTERNS.some((pattern) => pattern.test(source) || pattern.test(decoded)) ||
+      hasDisallowedTagAttribute(source) ||
+      hasDisallowedTagAttribute(decoded)
+    ) {
       throw new AppError('CONVERSION_SSRF_BLOCKED', {
         message: 'Disallowed active HTML tag or script event handler detected in HTML-to-PDF payload',
         userMessage: 'Scripts and active embeds are not permitted in HTML-to-PDF conversion.',

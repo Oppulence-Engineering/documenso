@@ -5,6 +5,7 @@ import type { EnvelopeSealProofArchive } from '../../../types/seal-proof';
 import { env } from '../../../utils/env';
 
 const SAFE_SEGMENT = /^[a-zA-Z0-9._-]+$/;
+const SHA256_HEX_REGEX = /^[a-f0-9]{64}$/;
 
 export type ArchiveObjectLockMode = 'GOVERNANCE' | 'COMPLIANCE';
 
@@ -106,38 +107,53 @@ const assertSafeKeySegment = (value: string, label: string): string => {
   return value;
 };
 
+const assertValidSha256Segment = (value: string): string => {
+  const normalized = value.trim().toLowerCase();
+
+  if (!SHA256_HEX_REGEX.test(normalized)) {
+    throw new Error('Invalid postSealSha256 for archival storage key');
+  }
+
+  return normalized;
+};
+
 /**
- * Builds deterministic tenant-prefixed archival keys:
- * `org_<orgId>/team_<teamId>/archive/<envelopeId>/<artifactName>`
+ * Builds deterministic digest-scoped tenant-prefixed archival keys:
+ * `org_<orgId>/team_<teamId>/archive/<envelopeId>/<postSealSha256>/<artifactName>`
  */
 export const buildArchivePrefix = ({
   organisationId,
   teamId,
   envelopeId,
+  postSealSha256,
 }: {
   organisationId: string;
   teamId: number;
   envelopeId: string;
+  postSealSha256: string;
 }): string => {
   const safeOrgId = assertSafeKeySegment(organisationId, 'organisationId');
   const safeEnvelopeId = assertSafeKeySegment(envelopeId, 'envelopeId');
+  const safeSha = assertValidSha256Segment(postSealSha256);
 
   if (!Number.isInteger(teamId) || teamId <= 0) {
     throw new Error('Invalid teamId for archival storage key');
   }
 
-  return `org_${safeOrgId}/team_${teamId}/archive/${safeEnvelopeId}`;
+  return `org_${safeOrgId}/team_${teamId}/archive/${safeEnvelopeId}/${safeSha}`;
 };
 
 export const buildArchiveObjectKey = ({
   organisationId,
   teamId,
   envelopeId,
+  postSealSha256,
   artifactName,
 }: {
   organisationId: string;
   teamId: number;
   envelopeId: string;
+  postSealSha256: string;
   artifactName: string;
 }): string => {
   const safeArtifact = assertSafeKeySegment(artifactName, 'artifactName');
@@ -145,6 +161,7 @@ export const buildArchiveObjectKey = ({
     organisationId,
     teamId,
     envelopeId,
+    postSealSha256,
   });
 
   return `${prefix}/${safeArtifact}`;
@@ -157,6 +174,7 @@ export const buildArchivePutObjectInput = ({
   contentType,
   objectLockMode,
   retainUntilDate,
+  now = new Date(),
 }: {
   bucket: string;
   key: string;
@@ -164,6 +182,7 @@ export const buildArchivePutObjectInput = ({
   contentType: string;
   objectLockMode?: ArchiveObjectLockMode;
   retainUntilDate?: Date;
+  now?: Date;
 }): {
   input: PutObjectCommandInput;
   sha256Hex: string;
@@ -173,7 +192,7 @@ export const buildArchivePutObjectInput = ({
     throw new Error('objectLockMode and retainUntilDate must both be provided together');
   }
 
-  if (retainUntilDate && (!Number.isFinite(retainUntilDate.getTime()) || retainUntilDate.getTime() <= Date.now())) {
+  if (retainUntilDate && (!Number.isFinite(retainUntilDate.getTime()) || retainUntilDate.getTime() <= now.getTime())) {
     throw new Error('ObjectLockRetainUntilDate must be a valid future timestamp');
   }
 
@@ -211,6 +230,7 @@ export type ArchiveSealedEnvelopeArtifactsInput = {
   organisationId: string;
   teamId: number;
   envelopeId: string;
+  postSealSha256: string;
   sealedPdfs: Array<{
     artifactName: string;
     bytes: Buffer;
@@ -231,6 +251,7 @@ export const archiveSealedEnvelopeArtifacts = async ({
   organisationId,
   teamId,
   envelopeId,
+  postSealSha256,
   sealedPdfs,
   completionCertPdf,
   detachedProofJson,
@@ -261,10 +282,13 @@ export const archiveSealedEnvelopeArtifacts = async ({
       ? new Date(now.getTime() + config.retentionDays * 24 * 60 * 60 * 1000)
       : undefined;
 
+  const normalizedPostSealSha256 = assertValidSha256Segment(postSealSha256);
+
   const prefix = buildArchivePrefix({
     organisationId,
     teamId,
     envelopeId,
+    postSealSha256: normalizedPostSealSha256,
   });
 
   const artifacts: Array<{
@@ -301,6 +325,7 @@ export const archiveSealedEnvelopeArtifacts = async ({
         organisationId,
         teamId,
         envelopeId,
+        postSealSha256: normalizedPostSealSha256,
         artifactName: artifact.name,
       });
 
@@ -311,9 +336,10 @@ export const archiveSealedEnvelopeArtifacts = async ({
         contentType: artifact.contentType,
         objectLockMode: config.objectLockMode,
         retainUntilDate,
+        now,
       });
 
-      await s3Client.send(new PutObjectCommand(input));
+      const putResult = (await s3Client.send(new PutObjectCommand(input))) as { VersionId?: string } | undefined;
 
       uploadedObjects.push({
         name: artifact.name,
@@ -321,6 +347,7 @@ export const archiveSealedEnvelopeArtifacts = async ({
         sha256: sha256Hex,
         contentMd5,
         byteLength: artifact.body.byteLength,
+        versionId: putResult?.VersionId ?? null,
       });
     }
   } finally {
@@ -333,6 +360,7 @@ export const archiveSealedEnvelopeArtifacts = async ({
     bucket: config.bucket,
     prefix,
     archivedAt: now.toISOString(),
+    postSealSha256: normalizedPostSealSha256,
     objectLockMode: config.objectLockMode ?? null,
     retainUntilDate: retainUntilDate ? retainUntilDate.toISOString() : null,
     objects: uploadedObjects,

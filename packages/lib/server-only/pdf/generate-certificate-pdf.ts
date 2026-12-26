@@ -122,6 +122,8 @@ export const generateCertificatePdf = async (options: GenerateCertificatePdfOpti
         .with(undefined, () => null)
         .exhaustive();
 
+      const usedSmsOtp = auditLogs.SMS_OTP_VERIFIED.some((log) => log.data.recipientId === recipientId);
+
       const usedExternal2FA = auditLogs.DOCUMENT_ACCESS_AUTH_2FA_VALIDATED.some(
         (log) => log.data.recipientId === recipientId && log.data.method === 'external',
       );
@@ -131,16 +133,19 @@ export const generateCertificatePdf = async (options: GenerateCertificatePdfOpti
         : extractedAuthMethods.derivedRecipientAccessAuth.find((method) => method !== 'EXTERNAL_TWO_FACTOR_AUTH');
 
       if (!authLevel) {
-        authLevel = match(accessAuthMethod)
-          .with('ACCOUNT', () => i18n._(msg`Account Authentication`))
-          .with('TWO_FACTOR_AUTH', () => i18n._(msg`Two-Factor Authentication`))
-          .with('EXTERNAL_TWO_FACTOR_AUTH', () => i18n._(msg`External Two-Factor Authentication`))
-          .with(undefined, () => i18n._(msg`Email`))
-          .exhaustive();
+        authLevel = usedSmsOtp
+          ? i18n._(msg`SMS Two-Factor Authentication`)
+          : match(accessAuthMethod)
+              .with('ACCOUNT', () => i18n._(msg`Account Authentication`))
+              .with('TWO_FACTOR_AUTH', () => i18n._(msg`Two-Factor Authentication`))
+              .with('EXTERNAL_TWO_FACTOR_AUTH', () => i18n._(msg`External Two-Factor Authentication`))
+              .with(undefined, () => i18n._(msg`Email`))
+              .exhaustive();
       }
 
       const authMode = resolveRecipientAuthMode({
         actionAuthMethod,
+        usedSmsOtp,
         usedExternal2FA,
         accessAuthMethod,
       });

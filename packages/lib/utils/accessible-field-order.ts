@@ -3,8 +3,8 @@ import { FieldType } from '@prisma/client';
 export type OrderableFieldLike = {
   id: number;
   page: number;
-  positionX: number | { toNumber: () => number };
-  positionY: number | { toNumber: () => number };
+  positionX: number | string | { toNumber: () => number };
+  positionY: number | string | { toNumber: () => number };
   type: FieldType;
   envelopeItemId?: string;
   inserted?: boolean;
@@ -27,8 +27,22 @@ const OPTIONAL_BY_DEFAULT_TYPES = new Set<FieldType>([
   FieldType.CHECKBOX,
 ]);
 
-const toNumeric = (value: number | { toNumber: () => number }): number => {
-  return typeof value === 'number' ? value : value.toNumber();
+const toNumeric = (value: number | string | { toNumber: () => number }): number => {
+  if (typeof value === 'number') {
+    return value;
+  }
+
+  if (typeof value === 'string') {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+
+  if (value && typeof value.toNumber === 'function') {
+    return value.toNumber();
+  }
+
+  const coerced = Number(value);
+  return Number.isFinite(coerced) ? coerced : 0;
 };
 
 /**

@@ -36,10 +36,12 @@ export const buildCertificateVerifyUrl = (envelopeId: string, webappUrl = NEXT_P
 
 export const resolveRecipientAuthMode = ({
   actionAuthMethod,
+  usedSmsOtp,
   usedExternal2FA,
   accessAuthMethod,
 }: {
   actionAuthMethod?: string | null;
+  usedSmsOtp?: boolean;
   usedExternal2FA?: boolean;
   accessAuthMethod?: string | null;
 }): CertificateAuthMode => {
@@ -57,6 +59,10 @@ export const resolveRecipientAuthMode = ({
 
   if (actionAuthMethod === 'ACCOUNT') {
     return 'ACCOUNT';
+  }
+
+  if (usedSmsOtp) {
+    return 'SMS_OTP';
   }
 
   if (usedExternal2FA || accessAuthMethod === 'EXTERNAL_TWO_FACTOR_AUTH') {

@@ -20,6 +20,7 @@ export const getDocumentCertificateAuditLogs = async ({ envelopeId }: GetDocumen
           DOCUMENT_AUDIT_LOG_TYPE.EMAIL_SENT,
           DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_SENT,
           DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_ACCESS_AUTH_2FA_VALIDATED,
+          DOCUMENT_AUDIT_LOG_TYPE.SMS_OTP_VERIFIED,
         ],
       },
     },
@@ -50,6 +51,9 @@ export const getDocumentCertificateAuditLogs = async ({ envelopeId }: GetDocumen
     ),
     [DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_ACCESS_AUTH_2FA_VALIDATED]: auditLogs.filter(
       (log) => log.type === DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_ACCESS_AUTH_2FA_VALIDATED,
+    ),
+    [DOCUMENT_AUDIT_LOG_TYPE.SMS_OTP_VERIFIED]: auditLogs.filter(
+      (log) => log.type === DOCUMENT_AUDIT_LOG_TYPE.SMS_OTP_VERIFIED,
     ),
   } as const;
 

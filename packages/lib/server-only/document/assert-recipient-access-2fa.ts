@@ -10,10 +10,11 @@ import { createDocumentAuditLogData } from '../../utils/document-audit-logs';
 import { extractDocumentAuthMethods } from '../../utils/document-auth';
 import { assertRateLimit } from '../rate-limit/rate-limit-middleware';
 import { verifyAccess2FACodeRateLimit } from '../rate-limit/rate-limits';
+import { maskSmsDestination } from '../sms-otp/sms-otp';
 import { isRecipientAuthorized } from './is-recipient-authorized';
 
 export type AssertRecipientAccess2FAOptions = {
-  envelope: Pick<Envelope, 'id' | 'authOptions'>;
+  envelope: Pick<Envelope, 'id' | 'teamId' | 'authOptions'>;
   recipient: Pick<Recipient, 'id' | 'name' | 'email' | 'authOptions' | 'envelopeId'>;
   accessAuthOptions?: TRecipientAccessAuth;
   userId?: number;
@@ -77,6 +78,7 @@ export const assertRecipientAccess2FA = async ({
     type: 'ACCESS_2FA',
     documentAuthOptions: envelope.authOptions,
     recipient,
+    teamId: envelope.teamId,
     userId, // Can be undefined for non-account recipients
     authOptions: accessAuthOptions,
   });
@@ -105,6 +107,34 @@ export const assertRecipientAccess2FA = async ({
     throw new AppError(AppErrorCode.TWO_FACTOR_AUTH_FAILED, {
       message: 'Invalid 2FA authentication',
     });
+  }
+
+  const isSmsMethod =
+    (accessAuthOptions.type === DocumentAuth.TWO_FACTOR_AUTH ||
+      accessAuthOptions.type === DocumentAuth.EXTERNAL_TWO_FACTOR_AUTH) &&
+    accessAuthOptions.method === 'sms';
+
+  if (isSmsMethod) {
+    await prisma.documentAuditLog.create({
+      data: createDocumentAuditLogData({
+        type: DOCUMENT_AUDIT_LOG_TYPE.SMS_OTP_VERIFIED,
+        envelopeId: envelope.id,
+        user: {
+          email: recipient.email,
+          name: recipient.name,
+        },
+        requestMetadata,
+        data: {
+          recipientId: recipient.id,
+          recipientName: recipient.name,
+          recipientEmail: recipient.email,
+          channel: 'sms',
+          destinationMasked: maskSmsDestination(`ref:recipient_${recipient.id}`),
+        },
+      }),
+    });
+
+    return;
   }
 
   await prisma.documentAuditLog.create({

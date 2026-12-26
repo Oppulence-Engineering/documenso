@@ -112,10 +112,19 @@ describe('AWS SES SNS bounce webhook ingestion', () => {
     }> = [];
 
     const testNowMs = Date.parse('2026-12-26T10:00:10.000Z');
+    const seenMessageIds = new Set<string>();
+    const dedupMessageId = async (messageId: string) => {
+      if (seenMessageIds.has(messageId)) {
+        return false;
+      }
+      seenMessageIds.add(messageId);
+      return true;
+    };
 
     const result = await handleSesSnsWebhook(JSON.stringify(signedEnvelope), {
       allowedTopicArns: ['arn:aws:sns:us-east-1:123456789012:documenso-ses-bounces'],
       nowMs: testNowMs,
+      dedupMessageId,
       fetchCertificate: async () => PUBLIC_KEY_PEM,
       findReceivers: async (teamId) => {
         expect(teamId).toBe(99);
@@ -191,6 +200,7 @@ describe('AWS SES SNS bounce webhook ingestion', () => {
     const replayResult = await handleSesSnsWebhook(JSON.stringify(signedEnvelope), {
       allowedTopicArns: ['arn:aws:sns:us-east-1:123456789012:documenso-ses-bounces'],
       nowMs: testNowMs,
+      dedupMessageId,
       fetchCertificate: async () => PUBLIC_KEY_PEM,
       findReceivers: async () => {
         throw new Error('should not dispatch on replayed SNS MessageId');
@@ -199,6 +209,64 @@ describe('AWS SES SNS bounce webhook ingestion', () => {
     expect(replayResult).toEqual({
       ok: true,
       action: 'ignored',
+      dispatchedCount: 0,
+      failedCount: 0,
+    });
+  });
+
+  it('allows retrying SubscriptionConfirmation with the same MessageId after a transient confirm failure', async () => {
+    const testNowMs = Date.parse('2026-12-26T10:00:10.000Z');
+    const signedSub = signSnsEnvelope({
+      Type: 'SubscriptionConfirmation',
+      MessageId: 'sns-sub-retry-001',
+      TopicArn: 'arn:aws:sns:us-east-1:123456789012:documenso-ses-bounces',
+      Message: 'You have chosen to subscribe to the topic.',
+      Timestamp: '2026-12-26T10:00:05.000Z',
+      SignatureVersion: '2',
+      SigningCertURL: 'https://sns.us-east-1.amazonaws.com/SimpleNotificationService-test.pem',
+      SubscribeURL:
+        'https://sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription&TopicArn=arn%3Aaws%3Asns%3Aus-east-1%3A123456789012%3Adocumenso-ses-bounces&Token=tok123',
+      Token: 'tok123',
+    });
+
+    const seen = new Set<string>();
+    const dedupMessageId = async (messageId: string) => {
+      if (seen.has(messageId)) {
+        return false;
+      }
+      seen.add(messageId);
+      return true;
+    };
+
+    let attempt = 0;
+
+    await expect(
+      handleSesSnsWebhook(JSON.stringify(signedSub), {
+        allowedTopicArns: ['arn:aws:sns:us-east-1:123456789012:documenso-ses-bounces'],
+        nowMs: testNowMs,
+        dedupMessageId,
+        fetchCertificate: async () => PUBLIC_KEY_PEM,
+        confirmSubscription: async () => {
+          attempt += 1;
+          throw new Error('Transient 503');
+        },
+      }),
+    ).rejects.toThrow('Transient 503');
+
+    const retryResult = await handleSesSnsWebhook(JSON.stringify(signedSub), {
+      allowedTopicArns: ['arn:aws:sns:us-east-1:123456789012:documenso-ses-bounces'],
+      nowMs: testNowMs,
+      dedupMessageId,
+      fetchCertificate: async () => PUBLIC_KEY_PEM,
+      confirmSubscription: async () => {
+        attempt += 1;
+      },
+    });
+
+    expect(attempt).toBe(2);
+    expect(retryResult).toEqual({
+      ok: true,
+      action: 'subscription_confirmed',
       dispatchedCount: 0,
       failedCount: 0,
     });

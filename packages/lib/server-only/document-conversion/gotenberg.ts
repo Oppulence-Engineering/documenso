@@ -61,6 +61,13 @@ const MAX_HTML_ASSETS = 50;
 const SAFE_ASSET_FILENAME = /^[a-zA-Z0-9._-]+$/;
 const RESERVED_HTML_ASSET_NAMES = new Set(['index.html', 'header.html', 'footer.html']);
 const RASTER_IMAGE_EXTENSION = /\.(?:png|jpe?g|gif|webp)$/i;
+const ALLOWED_RASTER_MIMES: Record<string, string[]> = {
+  '.png': ['image/png'],
+  '.jpg': ['image/jpeg', 'image/jpg'],
+  '.jpeg': ['image/jpeg', 'image/jpg'],
+  '.gif': ['image/gif'],
+  '.webp': ['image/webp'],
+};
 
 let cachedHealthStatus: { baseUrl: string; expiresAtMs: number; value: GotenbergHealthStatus } | null = null;
 let inFlightHealthCheck: { baseUrl: string; promise: Promise<GotenbergHealthStatus> } | null = null;
@@ -69,7 +76,17 @@ const hasMatchingRasterMagicBytes = (filename: string, buf: Buffer): boolean => 
   const lower = filename.toLowerCase();
 
   if (lower.endsWith('.png')) {
-    return buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+    return (
+      buf.length >= 8 &&
+      buf[0] === 0x89 &&
+      buf[1] === 0x50 &&
+      buf[2] === 0x4e &&
+      buf[3] === 0x47 &&
+      buf[4] === 0x0d &&
+      buf[5] === 0x0a &&
+      buf[6] === 0x1a &&
+      buf[7] === 0x0a
+    );
   }
 
   if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) {
@@ -371,9 +388,15 @@ export const convertHtmlToPdfViaGotenberg = async ({
     const assetBuf = typeof asset.content === 'string' ? Buffer.from(asset.content, 'utf-8') : asset.content;
     totalBytes += assetBuf.byteLength;
 
+    const extMatch = RASTER_IMAGE_EXTENSION.exec(lowerName);
+    const allowedMimes = extMatch ? ALLOWED_RASTER_MIMES[extMatch[0]] : undefined;
+    const hasValidRasterMime =
+      !asset.mimeType || (allowedMimes !== undefined && allowedMimes.includes(asset.mimeType.toLowerCase().trim()));
+
     const isVerifiedRasterImage =
       Buffer.isBuffer(asset.content) &&
-      RASTER_IMAGE_EXTENSION.test(asset.filename) &&
+      Boolean(extMatch) &&
+      hasValidRasterMime &&
       hasMatchingRasterMagicBytes(asset.filename, assetBuf);
 
     if (!isVerifiedRasterImage) {
@@ -383,6 +406,36 @@ export const convertHtmlToPdfViaGotenberg = async ({
 
   assertConversionPayloadSize(totalBytes, maxBytes);
   assertHtmlNoSsrfReferences(html, textAssetsToScan);
+
+  // Prevent raster-magic polyglot assets (e.g. GIF89a{} body{background:url(...)}) from being parsed as CSS.
+  const stylesheetHrefRegex = /<\s*link\b[^>]*rel\s*=\s*["']?[^"'>]*stylesheet[^"'>]*["']?[^>]*>/gi;
+  for (const tagMatch of html.matchAll(stylesheetHrefRegex)) {
+    const hrefMatch = /(?:^|[\s/])href\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i.exec(tagMatch[0]);
+    const href = (hrefMatch?.[1] ?? hrefMatch?.[2] ?? hrefMatch?.[3] ?? '').split(/[?#]/)[0];
+
+    if (href && RASTER_IMAGE_EXTENSION.test(href)) {
+      throw new AppError('CONVERSION_SSRF_BLOCKED', {
+        message: `Blocked stylesheet reference to raster asset: ${href}`,
+        userMessage: 'Stylesheets must reference valid CSS resources.',
+        statusCode: 422,
+      });
+    }
+  }
+
+  for (const textSource of [html, ...textAssetsToScan]) {
+    const strippedCss = textSource.replace(/\/\*[\s\S]*?\*\//g, ' ');
+    for (const imp of strippedCss.matchAll(/@import\s+(?:url\(\s*)?(?:"([^"]+)"|'([^']+)')/gi)) {
+      const target = (imp[1] ?? imp[2] ?? '').split(/[?#]/)[0];
+
+      if (target && RASTER_IMAGE_EXTENSION.test(target)) {
+        throw new AppError('CONVERSION_SSRF_BLOCKED', {
+          message: `Blocked CSS @import reference to raster asset: ${target}`,
+          userMessage: 'Stylesheets must reference valid CSS resources.',
+          statusCode: 422,
+        });
+      }
+    }
+  }
 
   const formData = new FormData();
   formData.append(

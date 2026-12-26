@@ -157,6 +157,12 @@ export default function SigningCertificate({ loaderData }: Route.ComponentProps)
       .exhaustive();
 
     if (!authLevel) {
+      const usedSmsOtp = auditLogs.SMS_OTP_VERIFIED.some((log) => log.data.recipientId === recipientId);
+
+      if (usedSmsOtp) {
+        return _(msg`SMS Two-Factor Authentication`);
+      }
+
       // The recipient chooses the 2FA method at completion, so only the audit log knows whether it was external.
       const usedExternal2FA = auditLogs.DOCUMENT_ACCESS_AUTH_2FA_VALIDATED.some(
         (log) => log.data.recipientId === recipientId && log.data.method === 'external',

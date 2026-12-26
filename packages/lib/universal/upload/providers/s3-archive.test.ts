@@ -82,18 +82,22 @@ describe('Dual-tier S3 Object Lock (WORM) archival provider', () => {
 
     const fixedNow = new Date('2026-12-26T00:00:00.000Z');
     const expectedRetainUntil = new Date('2027-12-26T00:00:00.000Z');
+    const postSealSha256 = createHash('sha256').update(sealedPdf).digest('hex');
 
     const result = await archiveSealedEnvelopeArtifacts({
       config,
       client: {
         send: async (command) => {
           sentCommands.push(command);
-          return {};
+          return {
+            VersionId: `ver-${sentCommands.length}`,
+          };
         },
       },
       organisationId: 'org_abc',
       teamId: 17,
       envelopeId: 'env_worm_1',
+      postSealSha256,
       sealedPdfs: [
         {
           artifactName: 'sealed.pdf',
@@ -107,25 +111,31 @@ describe('Dual-tier S3 Object Lock (WORM) archival provider', () => {
 
     expect(sentCommands).toHaveLength(3);
     expect(result.bucket).toBe('oppu-worm-archive');
-    expect(result.prefix).toBe('org_org_abc/team_17/archive/env_worm_1');
+    expect(result.prefix).toBe(`org_org_abc/team_17/archive/env_worm_1/${postSealSha256}`);
+    expect(result.postSealSha256).toBe(postSealSha256);
     expect(result.objectLockMode).toBe('COMPLIANCE');
     expect(result.retainUntilDate).toBe(expectedRetainUntil.toISOString());
 
     const sealedInput = sentCommands[0].input;
     expect(sealedInput.Bucket).toBe('oppu-worm-archive');
-    expect(sealedInput.Key).toBe('org_org_abc/team_17/archive/env_worm_1/sealed.pdf');
+    expect(sealedInput.Key).toBe(`org_org_abc/team_17/archive/env_worm_1/${postSealSha256}/sealed.pdf`);
     expect(sealedInput.ContentType).toBe('application/pdf');
     expect(sealedInput.ObjectLockMode).toBe('COMPLIANCE');
     expect(sealedInput.ObjectLockRetainUntilDate?.toISOString()).toBe(expectedRetainUntil.toISOString());
     expect(sealedInput.ChecksumSHA256).toBe(createHash('sha256').update(sealedPdf).digest('base64'));
     expect(sealedInput.ContentMD5).toBe(createHash('md5').update(sealedPdf).digest('base64'));
 
-    expect(sentCommands[1].input.Key).toBe('org_org_abc/team_17/archive/env_worm_1/completion-certificate.pdf');
-    expect(sentCommands[2].input.Key).toBe('org_org_abc/team_17/archive/env_worm_1/detached-proof.json');
+    expect(sentCommands[1].input.Key).toBe(
+      `org_org_abc/team_17/archive/env_worm_1/${postSealSha256}/completion-certificate.pdf`,
+    );
+    expect(sentCommands[2].input.Key).toBe(
+      `org_org_abc/team_17/archive/env_worm_1/${postSealSha256}/detached-proof.json`,
+    );
     expect(sentCommands[2].input.ContentType).toBe('application/json');
 
     expect(result.objects).toHaveLength(3);
-    expect(result.objects[0].sha256).toBe(createHash('sha256').update(sealedPdf).digest('hex'));
+    expect(result.objects[0].sha256).toBe(postSealSha256);
+    expect(result.objects[0].versionId).toBe('ver-1');
   });
 
   it('rejects path-traversal segments in archival keys', () => {
@@ -134,6 +144,7 @@ describe('Dual-tier S3 Object Lock (WORM) archival provider', () => {
         organisationId: '../escape',
         teamId: 1,
         envelopeId: 'env_1',
+        postSealSha256: 'a'.repeat(64),
         artifactName: 'sealed.pdf',
       }),
     ).toThrow(/Invalid archive key segment/);

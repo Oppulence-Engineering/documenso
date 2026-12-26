@@ -9,6 +9,7 @@ import { LucideChevronDown, LucideChevronUp } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { match } from 'ts-pattern';
 
+import { useEmbedSigningContext } from '~/components/embed/embed-signing-context';
 import { useSigningDraftAutosave } from '~/hooks/use-signing-draft-autosave';
 import { SIGNING_VIEWPORT_OVERLAY_ATTRIBUTE, scrollToSigningField } from '~/utils/scroll-to-signing-field';
 
@@ -42,17 +43,19 @@ export const DocumentSigningMobileWidget = () => {
     recipientFields.some((field) => field.inserted && field.type !== FieldType.DATE),
   );
 
+  const { isNameLocked, isEmailLocked } = useEmbedSigningContext() || {};
+
   const { isOffline } = useSigningDraftAutosave({
     envelopeId: envelope.id,
     recipientId: recipient.id,
     fullName,
     email,
     onRestoreIdentity: ({ fullName: savedName, email: savedEmail }) => {
-      if (savedName) {
+      if (savedName && !isNameLocked) {
         setFullName(savedName);
       }
 
-      if (savedEmail) {
+      if (savedEmail && !isEmailLocked && !email) {
         setEmail(savedEmail);
       }
     },

@@ -63,6 +63,9 @@ type FormattedAddress = {
   formatted: string;
 };
 
+const PRE_ENCODED_RFC2047_REGEX = /^=\?[^?\s]+\?[BbQq]\?[^?\s]+\?=(?:\s+=\?[^?\s]+\?[BbQq]\?[^?\s]+\?=)*$/;
+const RFC2047_MAX_UTF8_BYTES_PER_WORD = 45;
+
 const formatDisplayName = (name: string | undefined): string => {
   const stripped = name?.replace(/[\r\n]+/g, ' ').trim();
 
@@ -70,8 +73,33 @@ const formatDisplayName = (name: string | undefined): string => {
     return '';
   }
 
+  if (PRE_ENCODED_RFC2047_REGEX.test(stripped)) {
+    return stripped;
+  }
+
   if (/[^\x20-\x7E]/.test(stripped)) {
-    return `=?UTF-8?B?${Buffer.from(stripped, 'utf-8').toString('base64')}?=`;
+    const words: string[] = [];
+    let chunk = '';
+    let chunkBytes = 0;
+
+    for (const ch of stripped) {
+      const charBytes = Buffer.byteLength(ch, 'utf-8');
+
+      if (chunkBytes + charBytes > RFC2047_MAX_UTF8_BYTES_PER_WORD && chunk.length > 0) {
+        words.push(`=?UTF-8?B?${Buffer.from(chunk, 'utf-8').toString('base64')}?=`);
+        chunk = ch;
+        chunkBytes = charBytes;
+      } else {
+        chunk += ch;
+        chunkBytes += charBytes;
+      }
+    }
+
+    if (chunk.length > 0) {
+      words.push(`=?UTF-8?B?${Buffer.from(chunk, 'utf-8').toString('base64')}?=`);
+    }
+
+    return words.join(' ');
   }
 
   const escaped = stripped.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
@@ -145,11 +173,15 @@ const formatAddressList = (address: NodeMailerAddress): FormattedAddress[] => {
     const entries = splitAddressHeader(address);
 
     return entries.map((entry) => {
-      const angleMatch = /^(.*)<([^>]+)>$/.exec(entry);
+      const angleMatch = /^(.*)<([^>]+)>$/s.exec(entry);
 
       if (angleMatch) {
-        const rawDisplay = angleMatch[1].trim().replace(/^"(.*)"$/, '$1');
-        const rawEmail = angleMatch[2].trim();
+        const trimmedDisplay = angleMatch[1].trim();
+        const rawDisplay =
+          trimmedDisplay.startsWith('"') && trimmedDisplay.endsWith('"') && trimmedDisplay.length >= 2
+            ? trimmedDisplay.slice(1, -1).replace(/\\(.)/g, '$1')
+            : trimmedDisplay;
+        const rawEmail = angleMatch[2].replace(/[\r\n]+/g, '').trim();
         const encodedName = formatDisplayName(rawDisplay);
 
         return {
@@ -158,9 +190,11 @@ const formatAddressList = (address: NodeMailerAddress): FormattedAddress[] => {
         };
       }
 
+      const sanitized = entry.replace(/[\r\n]+/g, '').trim();
+
       return {
-        rawEmail: entry,
-        formatted: entry,
+        rawEmail: sanitized,
+        formatted: sanitized,
       };
     });
   }

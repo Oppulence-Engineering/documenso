@@ -67,4 +67,14 @@ describe('WCAG 2.1 AA deterministic keyboard field reading order', () => {
     );
     expect(sortedMulti.map((f) => f.id)).toEqual([10, 11]);
   });
+
+  it('sorts string-serialized Prisma Decimal and Decimal-like coordinates without throwing', () => {
+    const serialized = [
+      { id: 3, page: 1, positionX: '60.25', positionY: '31.5', type: FieldType.DATE },
+      { id: 1, page: 1, positionX: { toNumber: () => 50 }, positionY: { toNumber: () => 10 }, type: FieldType.TEXT },
+      { id: 2, page: 1, positionX: '15.5', positionY: '30.25', type: FieldType.NAME },
+    ];
+
+    expect(sortFieldsInReadingOrder(serialized).map((field) => field.id)).toEqual([1, 2, 3]);
+  });
 });

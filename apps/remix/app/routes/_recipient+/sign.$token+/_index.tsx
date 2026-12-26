@@ -368,11 +368,16 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
       },
     },
     select: {
+      signingStatus: true,
+      authOptions: true,
       envelope: {
         select: {
           internalVersion: true,
           teamId: true,
           userId: true,
+          status: true,
+          deletedAt: true,
+          authOptions: true,
         },
       },
     },
@@ -399,12 +404,24 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
     teamId: foundRecipient.envelope.teamId,
   });
 
+  const { derivedRecipientAccessAuth: foundAccessAuth } = extractDocumentAuthMethods({
+    documentAuth: foundRecipient.envelope.authOptions,
+    recipientAuth: foundRecipient.authOptions,
+  });
+
+  const isNonTerminal2FARecipient =
+    foundRecipient.signingStatus === SigningStatus.NOT_SIGNED &&
+    !foundRecipient.envelope.deletedAt &&
+    foundRecipient.envelope.status === DocumentStatus.PENDING &&
+    (foundAccessAuth.includes(DocumentAccessAuth.TWO_FACTOR_AUTH) ||
+      foundAccessAuth.includes(DocumentAccessAuth.EXTERNAL_TWO_FACTOR_AUTH));
+
+  const hasSmsOtpWebhook = isNonTerminal2FARecipient
+    ? Boolean(await findSmsOtpWebhook(foundRecipient.envelope.teamId))
+    : false;
+
   if (foundRecipient.envelope.internalVersion === 2) {
     const payloadV2 = await handleV2Loader(loaderArgs);
-    const hasSmsOtpWebhook =
-      !payloadV2.isDocumentAccessValid && payloadV2.requiresAccess2FA
-        ? Boolean(await findSmsOtpWebhook(foundRecipient.envelope.teamId))
-        : false;
     const responseInit =
       !payloadV2.isDocumentAccessValid && payloadV2.requiresAccess2FA
         ? {
@@ -428,10 +445,6 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
   }
 
   const payloadV1 = await handleV1Loader(loaderArgs);
-  const hasSmsOtpWebhook =
-    !payloadV1.isDocumentAccessValid && payloadV1.requiresAccess2FA
-      ? Boolean(await findSmsOtpWebhook(foundRecipient.envelope.teamId))
-      : false;
   const responseInit =
     !payloadV1.isDocumentAccessValid && payloadV1.requiresAccess2FA
       ? {
@@ -572,7 +585,12 @@ const SigningPageV1 = ({
       uploadSignatureEnabled={document.documentMeta?.uploadSignatureEnabled}
       drawSignatureEnabled={document.documentMeta?.drawSignatureEnabled}
     >
-      <DocumentSigningAuthProvider documentAuthOptions={document.authOptions} recipient={recipient} user={user}>
+      <DocumentSigningAuthProvider
+        documentAuthOptions={document.authOptions}
+        recipient={recipient}
+        hasSmsOtpWebhook={hasSmsOtpWebhook}
+        user={user}
+      >
         {sessionData?.user && <AuthenticatedHeader />}
 
         <div className="mt-8 mb-8 px-4 md:mt-12 md:mb-12 md:px-8">
@@ -664,7 +682,12 @@ const SigningPageV2 = ({
       fullName={user?.email === recipient.email ? user?.name : recipient.name}
       signature={user?.email === recipient.email ? user?.signature : undefined}
     >
-      <DocumentSigningAuthProvider documentAuthOptions={envelope.authOptions} recipient={recipient} user={user}>
+      <DocumentSigningAuthProvider
+        documentAuthOptions={envelope.authOptions}
+        recipient={recipient}
+        hasSmsOtpWebhook={hasSmsOtpWebhook}
+        user={user}
+      >
         <EnvelopeRenderProvider
           version="current"
           envelope={envelope}

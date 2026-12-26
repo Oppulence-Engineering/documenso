@@ -69,27 +69,36 @@ export type SmsOtpCounterStore = {
 };
 
 export type SmsOtpDispatchMarkerStore = {
-  markDispatched: (envelopeId: string, recipientId: number, ttlSeconds: number) => Promise<void>;
-  hasActiveDispatch: (envelopeId: string, recipientId: number) => Promise<boolean>;
+  markDispatched: (envelopeId: string, recipientId: number, counter: number, ttlSeconds: number) => Promise<void>;
+  hasDispatchedCounter: (envelopeId: string, recipientId: number, counter: number, now?: number) => Promise<boolean>;
+  clearDispatchedCounter: (envelopeId: string, recipientId: number, counter: number) => Promise<void>;
 };
 
 export type SmsOtpReplayStore = {
   consumeDigest: (digest: string, expiresAt: Date) => Promise<boolean>;
 };
 
-const inMemoryDispatchMarkers = new Map<string, number>();
-const MAX_IN_MEMORY_DISPATCH_MARKERS = 10_000;
+const buildDispatchMarkerDigest = (envelopeId: string, recipientId: number, counter: number): string => {
+  return createHash('sha256')
+    .update(`sms-otp-dispatch-v1:${envelopeId}:${recipientId}:${counter}`, 'utf8')
+    .digest('hex');
+};
 
 const createDispatchMarkerStore = (redis: Redis | null): SmsOtpDispatchMarkerStore => {
   const prefix = env('NEXT_PRIVATE_REDIS_PREFIX')?.trim() || 'documenso';
 
   return {
-    markDispatched: async (envelopeId: string, recipientId: number, ttlSeconds: number): Promise<void> => {
-      const markerKey = `${envelopeId}:${recipientId}`;
+    markDispatched: async (
+      envelopeId: string,
+      recipientId: number,
+      counter: number,
+      ttlSeconds: number,
+    ): Promise<void> => {
+      const digest = buildDispatchMarkerDigest(envelopeId, recipientId, counter);
 
       if (redis) {
         try {
-          await redis.set(`${prefix}:sms-otp:active:${markerKey}`, '1', 'EX', ttlSeconds);
+          await redis.set(`${prefix}:sms-otp:dispatch:${digest}`, '1', 'EX', ttlSeconds);
           return;
         } catch (err) {
           logger.error({
@@ -103,28 +112,32 @@ const createDispatchMarkerStore = (redis: Redis | null): SmsOtpDispatchMarkerSto
         }
       }
 
-      const nowMs = Date.now();
-      for (const [k, exp] of inMemoryDispatchMarkers.entries()) {
-        if (exp <= nowMs) {
-          inMemoryDispatchMarkers.delete(k);
-        }
-      }
+      const expiresAt = new Date(Date.now() + ttlSeconds * 1000);
 
-      if (inMemoryDispatchMarkers.size >= MAX_IN_MEMORY_DISPATCH_MARKERS) {
-        const oldestKey = inMemoryDispatchMarkers.keys().next().value;
-        if (oldestKey) {
-          inMemoryDispatchMarkers.delete(oldestKey);
-        }
-      }
-
-      inMemoryDispatchMarkers.set(markerKey, nowMs + ttlSeconds * 1000);
+      await prisma.consumedRecipientOtp.upsert({
+        where: {
+          digest,
+        },
+        create: {
+          digest,
+          expiresAt,
+        },
+        update: {
+          expiresAt,
+        },
+      });
     },
-    hasActiveDispatch: async (envelopeId: string, recipientId: number): Promise<boolean> => {
-      const markerKey = `${envelopeId}:${recipientId}`;
+    hasDispatchedCounter: async (
+      envelopeId: string,
+      recipientId: number,
+      counter: number,
+      now = Date.now(),
+    ): Promise<boolean> => {
+      const digest = buildDispatchMarkerDigest(envelopeId, recipientId, counter);
 
       if (redis) {
         try {
-          const exists = await redis.exists(`${prefix}:sms-otp:active:${markerKey}`);
+          const exists = await redis.exists(`${prefix}:sms-otp:dispatch:${digest}`);
           return exists === 1;
         } catch (err) {
           logger.error({
@@ -138,17 +151,43 @@ const createDispatchMarkerStore = (redis: Redis | null): SmsOtpDispatchMarkerSto
         }
       }
 
-      const expiresAt = inMemoryDispatchMarkers.get(markerKey);
-      if (!expiresAt) {
-        return false;
+      const existing = await prisma.consumedRecipientOtp.findFirst({
+        where: {
+          digest,
+          expiresAt: {
+            gt: new Date(now),
+          },
+        },
+        select: {
+          id: true,
+        },
+      });
+
+      return Boolean(existing);
+    },
+    clearDispatchedCounter: async (envelopeId: string, recipientId: number, counter: number): Promise<void> => {
+      const digest = buildDispatchMarkerDigest(envelopeId, recipientId, counter);
+
+      if (redis) {
+        try {
+          await redis.del(`${prefix}:sms-otp:dispatch:${digest}`);
+          return;
+        } catch (err) {
+          logger.warn({
+            msg: 'Failed to delete consumed SMS OTP dispatch marker from Redis',
+            err,
+          });
+          return;
+        }
       }
 
-      if (expiresAt <= Date.now()) {
-        inMemoryDispatchMarkers.delete(markerKey);
-        return false;
-      }
-
-      return true;
+      await prisma.consumedRecipientOtp
+        .deleteMany({
+          where: {
+            digest,
+          },
+        })
+        .catch(() => null);
     },
   };
 };
@@ -258,12 +297,13 @@ export const generateSmsOtpCode = ({
   recipientId: number;
   now?: number;
   encryptionKey?: string;
-}): { code: string; expiresAt: Date } => {
+}): { code: string; counter: number; expiresAt: Date } => {
   const secret = deriveSmsOtpSecret(envelopeId, recipientId, encryptionKey);
   const counter = Math.floor(now / SMS_OTP_PERIOD_MS);
 
   return {
     code: computeHotp6Digit(secret, counter),
+    counter,
     expiresAt: new Date(now + SMS_OTP_TTL_MS),
   };
 };
@@ -423,20 +463,15 @@ export const verifySmsOtpCode = async ({
     });
   }
 
-  if (requireActiveDispatch) {
-    const markerStore = dispatchMarkerStore ?? createDispatchMarkerStore(getOptionalRedisClient());
-    const hasActive = await markerStore.hasActiveDispatch(envelopeId, recipientId);
-
-    if (!hasActive) {
-      return false;
-    }
-  }
-
   const normalizedCode = code.trim();
 
   if (!/^\d{6}$/.test(normalizedCode)) {
     return false;
   }
+
+  const markerStore = requireActiveDispatch
+    ? (dispatchMarkerStore ?? createDispatchMarkerStore(getOptionalRedisClient()))
+    : null;
 
   const secret = deriveSmsOtpSecret(envelopeId, recipientId, encryptionKey);
   const currentCounter = Math.floor(now / SMS_OTP_PERIOD_MS);
@@ -446,11 +481,23 @@ export const verifySmsOtpCode = async ({
     const expectedCode = computeHotp6Digit(secret, candidateCounter);
 
     if (constantTimeHashEqual(expectedCode, normalizedCode)) {
+      if (markerStore) {
+        const wasDispatched = await markerStore.hasDispatchedCounter(envelopeId, recipientId, candidateCounter, now);
+
+        if (!wasDispatched) {
+          continue;
+        }
+      }
+
       const replayDigest = createHash('sha256')
         .update(`sms-otp-v1:${envelopeId}:${recipientId}:${candidateCounter}:${expectedCode}`, 'utf8')
         .digest('hex');
 
       const consumed = await replayStore.consumeDigest(replayDigest, new Date(now + SMS_OTP_TTL_MS));
+
+      if (consumed && markerStore) {
+        await markerStore.clearDispatchedCounter(envelopeId, recipientId, candidateCounter);
+      }
 
       return consumed;
     }
@@ -608,7 +655,7 @@ export const dispatchSmsOtp = async ({
     });
   }
 
-  const { code, expiresAt } = generateSmsOtpCode({
+  const { code, counter, expiresAt } = generateSmsOtpCode({
     envelopeId,
     recipientId,
     now,
@@ -654,20 +701,6 @@ export const dispatchSmsOtp = async ({
     if (allowEmailFallback && sendEmailFallback) {
       await sendEmailFallback();
 
-      if (writeAuditLog) {
-        await writeAuditLog({
-          type: DOCUMENT_AUDIT_LOG_TYPE.SMS_OTP_SENT,
-          data: {
-            recipientEmail,
-            recipientName,
-            recipientId,
-            channel: 'sms',
-            destinationMasked,
-            fallbackToEmail: true,
-          },
-        });
-      }
-
       return {
         expiresAt,
         channel: 'email_fallback',
@@ -682,7 +715,7 @@ export const dispatchSmsOtp = async ({
   }
 
   const markerStore = dispatchMarkerStore ?? createDispatchMarkerStore(getOptionalRedisClient());
-  await markerStore.markDispatched(envelopeId, recipientId, Math.ceil(SMS_OTP_TTL_MS / 1000));
+  await markerStore.markDispatched(envelopeId, recipientId, counter, Math.ceil(SMS_OTP_TTL_MS / 1000));
 
   if (writeAuditLog) {
     await writeAuditLog({

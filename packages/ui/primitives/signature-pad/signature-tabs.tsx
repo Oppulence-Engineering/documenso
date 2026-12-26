@@ -130,7 +130,7 @@ export function TabsTrigger({ value, icon, children, className, ...props }: Tabs
       type="button"
       tabIndex={isSelected ? 0 : -1}
       aria-selected={isSelected}
-      aria-controls={`${baseId}-panel-${value}`}
+      aria-controls={isSelected ? `${baseId}-panel-${value}` : undefined}
       data-state={isSelected ? 'active' : 'inactive'}
       onClick={() => onValueChange(value)}
       className={cn(

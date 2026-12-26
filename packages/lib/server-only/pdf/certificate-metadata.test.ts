@@ -32,6 +32,8 @@ describe('certificate evidentiary metadata', () => {
   it('maps recipient authentication methods into normalized evidentiary modes', () => {
     expect(resolveRecipientAuthMode({ actionAuthMethod: 'PASSKEY' })).toBe('PASSKEY');
     expect(resolveRecipientAuthMode({ actionAuthMethod: 'TWO_FACTOR_AUTH' })).toBe('EMAIL_OTP');
+    expect(resolveRecipientAuthMode({ usedSmsOtp: true, accessAuthMethod: 'TWO_FACTOR_AUTH' })).toBe('SMS_OTP');
+    expect(resolveRecipientAuthMode({ usedSmsOtp: true })).toBe('SMS_OTP');
     expect(resolveRecipientAuthMode({ usedExternal2FA: true })).toBe('EXTERNAL_IDV');
     expect(resolveRecipientAuthMode({ accessAuthMethod: 'TWO_FACTOR_AUTH' })).toBe('EMAIL_OTP');
     expect(resolveRecipientAuthMode({ accessAuthMethod: 'ACCOUNT' })).toBe('ACCOUNT');

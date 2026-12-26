@@ -48,12 +48,15 @@ export const useSigningDraftAutosave = ({
   const isClearedRef = useRef(false);
 
   const currentKey = `${envelopeId}:${recipientId}`;
+  const currentKeyRef = useRef(currentKey);
+  currentKeyRef.current = currentKey;
 
   useEffect(() => {
     isClearedRef.current = false;
     const storage = getSafeSessionStorage();
 
     if (!storage) {
+      setPendingOps([]);
       setRestoredKey(currentKey);
       return;
     }
@@ -67,12 +70,9 @@ export const useSigningDraftAutosave = ({
           email: saved.email,
         });
       }
-
-      if (saved.pendingOfflineOps.length > 0) {
-        setPendingOps(saved.pendingOfflineOps);
-      }
     }
 
+    setPendingOps(saved?.pendingOfflineOps ?? []);
     setRestoredKey(currentKey);
   }, [currentKey, envelopeId, recipientId]);
 
@@ -103,6 +103,7 @@ export const useSigningDraftAutosave = ({
       return;
     }
 
+    const flushKey = currentKeyRef.current;
     isFlushingRef.current = true;
 
     try {
@@ -110,12 +111,20 @@ export const useSigningDraftAutosave = ({
       const succeededKeys = new Set<string>();
 
       for (const op of snapshot) {
+        if (currentKeyRef.current !== flushKey || isClearedRef.current) {
+          return;
+        }
+
         try {
           await replay(op);
           succeededKeys.add(`${op.fieldId}:${op.queuedAtIso}`);
         } catch {
           // Keep failed op queued for the next reconnect attempt.
         }
+      }
+
+      if (currentKeyRef.current !== flushKey || isClearedRef.current) {
+        return;
       }
 
       if (succeededKeys.size > 0) {

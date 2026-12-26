@@ -1,7 +1,7 @@
-import { createVerify, X509Certificate } from 'node:crypto';
+import { createHash, createVerify, X509Certificate } from 'node:crypto';
 import { prisma } from '@documenso/prisma';
 import type { Webhook as WebhookModel } from '@prisma/client';
-import { WebhookScope } from '@prisma/client';
+import { Prisma, WebhookScope } from '@prisma/client';
 import { z } from 'zod';
 
 import { type TWebhookV2EventData, WEBHOOK_V2_EVENT_TYPE, WEBHOOK_VERSION } from '../../types/webhook-v2';
@@ -16,7 +16,6 @@ const SNS_CERT_MAX_BYTES = 64 * 1024;
 const SNS_CERT_FETCH_TIMEOUT_MS = 5_000;
 const SNS_MAX_MESSAGE_AGE_MS = 15 * 60 * 1000;
 const SNS_MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
-const SNS_MESSAGE_DEDUP_MAX_SIZE = 10_000;
 const BOUNCE_WEBHOOK_TIMEOUT_MS = 10_000;
 const MAX_POSTGRES_INT4 = 2_147_483_647;
 
@@ -24,7 +23,6 @@ const SNS_TOPIC_ARN_REGEX =
   /^arn:(aws|aws-cn|aws-us-gov):sns:([a-z]{2}(?:-gov)?-[a-z]+-\d+):\d{12}:[A-Za-z0-9_-]{1,256}$/;
 
 const snsCertCache = new Map<string, { pem: string; expiresAtMs: number }>();
-const snsSeenMessageIds = new Map<string, number>();
 
 const parseExpectedSnsHostFromTopicArn = (topicArn: string): string | null => {
   const match = SNS_TOPIC_ARN_REGEX.exec(topicArn);
@@ -39,28 +37,42 @@ const parseExpectedSnsHostFromTopicArn = (topicArn: string): string | null => {
   return `sns.${region.toLowerCase()}.${suffix}`;
 };
 
-const markSnsMessageIdSeen = (messageId: string, nowMs: number): boolean => {
-  // Prune expired entries lazily.
-  for (const [id, expiresAt] of snsSeenMessageIds.entries()) {
-    if (expiresAt <= nowMs) {
-      snsSeenMessageIds.delete(id);
+const buildSnsDedupDigest = (topicArn: string, messageId: string): string => {
+  return createHash('sha256').update(`sns-msg-v1:${topicArn}:${messageId}`, 'utf8').digest('hex');
+};
+
+const claimSnsMessageId = async (topicArn: string, messageId: string, nowMs: number): Promise<boolean> => {
+  const digest = buildSnsDedupDigest(topicArn, messageId);
+  const expiresAt = new Date(nowMs + SNS_MAX_MESSAGE_AGE_MS + SNS_MAX_FUTURE_SKEW_MS);
+
+  try {
+    await prisma.consumedRecipientOtp.create({
+      data: {
+        digest,
+        expiresAt,
+      },
+    });
+
+    return true;
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      return false;
     }
+
+    throw error;
   }
+};
 
-  if (snsSeenMessageIds.has(messageId)) {
-    return false;
-  }
+const releaseSnsMessageIdClaim = async (topicArn: string, messageId: string): Promise<void> => {
+  const digest = buildSnsDedupDigest(topicArn, messageId);
 
-  if (snsSeenMessageIds.size >= SNS_MESSAGE_DEDUP_MAX_SIZE) {
-    const oldestKey = snsSeenMessageIds.keys().next().value;
-    if (oldestKey) {
-      snsSeenMessageIds.delete(oldestKey);
-    }
-  }
-
-  snsSeenMessageIds.set(messageId, nowMs + SNS_MAX_MESSAGE_AGE_MS + SNS_MAX_FUTURE_SKEW_MS);
-
-  return true;
+  await prisma.consumedRecipientOtp
+    .deleteMany({
+      where: {
+        digest,
+      },
+    })
+    .catch(() => null);
 };
 
 const ZSnsEnvelopeSchema = z.object({
@@ -560,7 +572,7 @@ export type HandleSesSnsWebhookResult =
     }
   | {
       ok: false;
-      status: 400 | 401 | 403;
+      status: 400 | 401 | 403 | 502;
       error: string;
     };
 
@@ -677,19 +689,6 @@ export const handleSesSnsWebhook = async (
     };
   }
 
-  const isFreshMessage = options.dedupMessageId
-    ? await options.dedupMessageId(envelope.MessageId, nowMs)
-    : markSnsMessageIdSeen(envelope.MessageId, nowMs);
-
-  if (!isFreshMessage) {
-    return {
-      ok: true,
-      action: 'ignored',
-      dispatchedCount: 0,
-      failedCount: 0,
-    };
-  }
-
   if (envelope.Type === 'SubscriptionConfirmation') {
     if (!isValidSnsSubscribeUrl(envelope, expectedSnsHost)) {
       return {
@@ -715,7 +714,14 @@ export const handleSesSnsWebhook = async (
         }
       });
 
+    // Confirm before recording MessageId so transient SubscribeURL failures remain retryable by AWS SNS.
     await confirm(envelope.SubscribeURL!);
+
+    if (options.dedupMessageId) {
+      await options.dedupMessageId(envelope.MessageId, nowMs);
+    } else {
+      await claimSnsMessageId(envelope.TopicArn, envelope.MessageId, nowMs);
+    }
 
     return {
       ok: true,
@@ -726,6 +732,19 @@ export const handleSesSnsWebhook = async (
   }
 
   if (envelope.Type !== 'Notification') {
+    return {
+      ok: true,
+      action: 'ignored',
+      dispatchedCount: 0,
+      failedCount: 0,
+    };
+  }
+
+  const isFreshMessage = options.dedupMessageId
+    ? await options.dedupMessageId(envelope.MessageId, nowMs)
+    : await claimSnsMessageId(envelope.TopicArn, envelope.MessageId, nowMs);
+
+  if (!isFreshMessage) {
     return {
       ok: true,
       action: 'ignored',
@@ -759,38 +778,58 @@ export const handleSesSnsWebhook = async (
   let dispatchedCount = 0;
   let failedCount = 0;
 
-  for (const event of events) {
-    const { organisationId, receivers } = await findReceivers(event.teamId);
+  try {
+    for (const event of events) {
+      const { organisationId, receivers } = await findReceivers(event.teamId);
 
-    const enrichedEvent: EnvelopeEmailBouncedEventData = {
-      ...event,
-      organisationId,
-    };
+      const enrichedEvent: EnvelopeEmailBouncedEventData = {
+        ...event,
+        organisationId,
+      };
 
-    const settled = await Promise.allSettled(
-      receivers.map(async (receiver) => ({
-        receiver,
-        result: await sendBounceEvent({
-          webhook: receiver,
-          data: enrichedEvent,
-          timeoutMs: BOUNCE_WEBHOOK_TIMEOUT_MS,
-        }),
-      })),
-    );
+      const settled = await Promise.allSettled(
+        receivers.map(async (receiver) => ({
+          receiver,
+          result: await sendBounceEvent({
+            webhook: receiver,
+            data: enrichedEvent,
+            timeoutMs: BOUNCE_WEBHOOK_TIMEOUT_MS,
+          }),
+        })),
+      );
 
-    for (const outcome of settled) {
-      if (outcome.status === 'fulfilled' && outcome.value.result.success) {
-        dispatchedCount += 1;
-      } else {
-        failedCount += 1;
-        logger.warn({
-          msg: 'Failed to forward SES bounce webhook',
-          webhookId: outcome.status === 'fulfilled' ? outcome.value.receiver.id : 'unknown',
-          envelopeId: enrichedEvent.envelopeId,
-          responseCode: outcome.status === 'fulfilled' ? outcome.value.result.responseCode : null,
-        });
+      for (const outcome of settled) {
+        if (outcome.status === 'fulfilled' && outcome.value.result.success) {
+          dispatchedCount += 1;
+        } else {
+          failedCount += 1;
+          logger.warn({
+            msg: 'Failed to forward SES bounce webhook',
+            webhookId: outcome.status === 'fulfilled' ? outcome.value.receiver.id : 'unknown',
+            envelopeId: enrichedEvent.envelopeId,
+            responseCode: outcome.status === 'fulfilled' ? outcome.value.result.responseCode : null,
+          });
+        }
       }
     }
+  } catch (err) {
+    if (!options.dedupMessageId) {
+      await releaseSnsMessageIdClaim(envelope.TopicArn, envelope.MessageId);
+    }
+
+    throw err;
+  }
+
+  if (dispatchedCount === 0 && failedCount > 0) {
+    if (!options.dedupMessageId) {
+      await releaseSnsMessageIdClaim(envelope.TopicArn, envelope.MessageId);
+    }
+
+    return {
+      ok: false,
+      status: 502,
+      error: 'Failed to deliver bounce webhook',
+    };
   }
 
   return {

@@ -162,6 +162,8 @@ export const DocumentSigningCompleteDialog = ({
       });
       setHasEsignConsent(false);
       setEsignConsentedAtIso(null);
+      setShowTwoFactorForm(false);
+      setTwoFactorValidationError(null);
     }
 
     setShowDialog(open);
@@ -169,6 +171,10 @@ export const DocumentSigningCompleteDialog = ({
   };
 
   const onFormSubmit = async (data: TNextSignerFormSchema) => {
+    if (requiresEsignConsent && !hasEsignConsent) {
+      return;
+    }
+
     try {
       let recipientOverridePayload: { name: string; email: string } | undefined;
 

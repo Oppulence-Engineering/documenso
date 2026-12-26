@@ -167,4 +167,43 @@ describe('AWS SESv2 email transport', () => {
     });
     expect('secretAccessKey' in publicConfig).toBe(false);
   });
+
+  it('chunks long UTF-8 display names to <=75 chars per RFC 2047 word, preserves pre-encoded names, and avoids double-escaping', () => {
+    const longCjkName = '株式会社オピュレンス法務契約電子署名部門テスト担当者';
+    const cjkBuilt = buildSesv2SendEmailCommandInput(
+      {
+        from: {
+          name: longCjkName,
+          address: 'signing@acme.example',
+        },
+        to: 'recipient@acme.example',
+        subject: 'CJK',
+        text: 'Hello',
+      },
+      {},
+    );
+
+    const displayPart = cjkBuilt.input.FromEmailAddress?.replace(/ <signing@acme\.example>$/, '') ?? '';
+    const encodedWords = displayPart.split(' ');
+    expect(encodedWords.length).toBeGreaterThan(1);
+    for (const word of encodedWords) {
+      expect(word.length).toBeLessThanOrEqual(75);
+      expect(word).toMatch(/^=\?UTF-8\?B\?[A-Za-z0-9+/=]+\?=$/);
+    }
+
+    const quotedBuilt = buildSesv2SendEmailCommandInput(
+      {
+        from: '"Acme \\"Legal\\", Inc." <legal@acme.example>',
+        to: 'Alice\r\nSmith <alice@acme.example>',
+        replyTo: '=?UTF-8?B?QWNtZQ==?= <replies@acme.example>',
+        subject: 'Quoted',
+        text: 'Hello',
+      },
+      {},
+    );
+
+    expect(quotedBuilt.input.FromEmailAddress).toBe('"Acme \\"Legal\\", Inc." <legal@acme.example>');
+    expect(quotedBuilt.input.Destination?.ToAddresses).toEqual(['"Alice Smith" <alice@acme.example>']);
+    expect(quotedBuilt.input.ReplyToAddresses).toEqual(['=?UTF-8?B?QWNtZQ==?= <replies@acme.example>']);
+  });
 });

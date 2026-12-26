@@ -110,7 +110,10 @@ export const getCompleteButton = (page: Page) => page.getByRole('button', { name
 export const getNextFieldButton = (page: Page) => page.getByRole('button', { name: 'Next Field', exact: true }).first();
 
 export const acceptEsignConsentIfVisible = async (page: Page) => {
-  const consentCheckbox = page.getByTestId('esign-explicit-consent-checkbox');
+  const dialog = page.getByRole('dialog');
+  await dialog.waitFor({ state: 'visible', timeout: 10_000 });
+
+  const consentCheckbox = dialog.getByTestId('esign-explicit-consent-checkbox');
 
   if (await consentCheckbox.isVisible()) {
     await consentCheckbox.check();

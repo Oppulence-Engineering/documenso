@@ -23,11 +23,14 @@ const createInMemoryDispatchMarkerStore = (): SmsOtpDispatchMarkerStore => {
   const active = new Set<string>();
 
   return {
-    markDispatched: async (envelopeId: string, recipientId: number) => {
-      active.add(`${envelopeId}:${recipientId}`);
+    markDispatched: async (envelopeId: string, recipientId: number, counter: number) => {
+      active.add(`${envelopeId}:${recipientId}:${counter}`);
     },
-    hasActiveDispatch: async (envelopeId: string, recipientId: number) => {
-      return active.has(`${envelopeId}:${recipientId}`);
+    hasDispatchedCounter: async (envelopeId: string, recipientId: number, counter: number) => {
+      return active.has(`${envelopeId}:${recipientId}:${counter}`);
+    },
+    clearDispatchedCounter: async (envelopeId: string, recipientId: number, counter: number) => {
+      active.delete(`${envelopeId}:${recipientId}:${counter}`);
     },
   };
 };
@@ -223,7 +226,7 @@ describe('Pluggable SMS OTP delivery webhook & rate limiting', () => {
 
   it('locks out brute-force verification after 5 invalid codes and enforces single-use + 10m TTL', async () => {
     const now = 1_770_000_000_000;
-    const { code } = generateSmsOtpCode({
+    const { code, counter } = generateSmsOtpCode({
       envelopeId: 'env_sms_bf',
       recipientId: 202,
       now,
@@ -233,15 +236,8 @@ describe('Pluggable SMS OTP delivery webhook & rate limiting', () => {
     const wrongCode = code === '000000' ? '999999' : '000000';
     const bruteForceStore = createInMemoryCounterStore();
     const replayStore = createInMemoryReplayStore();
-    const activeDispatches = new Set<string>(['env_sms_bf:202']);
-    const dispatchMarkerStore = {
-      markDispatched: async (envelopeId: string, recipientId: number) => {
-        activeDispatches.add(`${envelopeId}:${recipientId}`);
-      },
-      hasActiveDispatch: async (envelopeId: string, recipientId: number) => {
-        return activeDispatches.has(`${envelopeId}:${recipientId}`);
-      },
-    };
+    const dispatchMarkerStore = createInMemoryDispatchMarkerStore();
+    await dispatchMarkerStore.markDispatched('env_sms_bf', 202, counter, 600);
 
     // Must reject verification if no SMS OTP was actively dispatched for this recipient.
     const undispatchedAttempt = await verifySmsOtpCode({
@@ -255,6 +251,27 @@ describe('Pluggable SMS OTP delivery webhook & rate limiting', () => {
       replayStore: createInMemoryReplayStore(),
     });
     expect(undispatchedAttempt).toBe(false);
+
+    // Must reject an unissued code from a different counter even when recipient has an active dispatch.
+    const unissued = generateSmsOtpCode({
+      envelopeId: 'env_sms_bf',
+      recipientId: 202,
+      now: now + 30_000,
+      encryptionKey: TEST_ENCRYPTION_KEY,
+    });
+    if (unissued.code !== code) {
+      const unissuedCounterAttempt = await verifySmsOtpCode({
+        envelopeId: 'env_sms_bf',
+        recipientId: 202,
+        code: unissued.code,
+        now: now + 30_000,
+        encryptionKey: TEST_ENCRYPTION_KEY,
+        counterStore: createInMemoryCounterStore(),
+        dispatchMarkerStore,
+        replayStore: createInMemoryReplayStore(),
+      });
+      expect(unissuedCounterAttempt).toBe(false);
+    }
 
     for (let attempt = 1; attempt <= 5; attempt += 1) {
       const ok = await verifySmsOtpCode({

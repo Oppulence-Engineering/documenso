@@ -6,6 +6,8 @@ import { seedUser } from '@documenso/prisma/seed/users';
 import { expect, test } from '@playwright/test';
 import type { Prisma } from '@prisma/client';
 
+import { waitForHydration } from '../fixtures/hydration';
+
 test.describe('Public client-side SHA-256 /verify page', () => {
   test('hashes PDF 100% in browser with zero upload requests and detects 1-byte tampering against live DB', async ({
     page,
@@ -72,6 +74,7 @@ test.describe('Public client-side SHA-256 /verify page', () => {
     });
 
     await page.goto('/verify');
+    await waitForHydration(page, '[data-testid="verify-pdf-file-input"]');
 
     const fileInput = page.getByTestId('verify-pdf-file-input');
 

@@ -42,6 +42,7 @@ export type DocumentSigningAuthContextValue = {
   preferredPasskeyId: string | null;
   setPreferredPasskeyId: (_value: string | null) => void;
   user?: SessionUser | null;
+  hasSmsOtpWebhook: boolean;
   refetchPasskeys: () => Promise<void>;
 };
 
@@ -65,6 +66,7 @@ export interface DocumentSigningAuthProviderProps {
   documentAuthOptions: Envelope['authOptions'];
   recipient: SigningAuthRecipient;
   isDirectTemplate?: boolean;
+  hasSmsOtpWebhook?: boolean;
   user?: SessionUser | null;
   children: React.ReactNode;
 }
@@ -73,6 +75,7 @@ export const DocumentSigningAuthProvider = ({
   documentAuthOptions: initialDocumentAuthOptions,
   recipient: initialRecipient,
   isDirectTemplate = false,
+  hasSmsOtpWebhook = false,
   user,
   children,
 }: DocumentSigningAuthProviderProps) => {
@@ -196,6 +199,7 @@ export const DocumentSigningAuthProvider = ({
         derivedRecipientActionAuth,
         isAuthRedirectRequired,
         isDirectTemplate,
+        hasSmsOtpWebhook,
         isCurrentlyAuthenticating,
         setIsCurrentlyAuthenticating,
         passkeyData,

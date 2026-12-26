@@ -13,13 +13,14 @@ import { validateTwoFactorTokenFromEmail } from '../2fa/email/validate-2fa-token
 import { verifyTwoFactorAuthenticationToken } from '../2fa/verify-2fa-token';
 import { verifyPassword } from '../2fa/verify-password';
 import { External2FA } from '../external-2fa/external-2fa';
-import { verifySmsOtpCode } from '../sms-otp/sms-otp';
+import { findSmsOtpWebhook, verifySmsOtpCode } from '../sms-otp/sms-otp';
 
 type IsRecipientAuthorizedOptions = {
   // !: Probably find a better name than 'ACCESS_2FA' if requirements change.
   type: 'ACCESS' | 'ACCESS_2FA' | 'ACTION';
   documentAuthOptions: Envelope['authOptions'];
   recipient: Pick<Recipient, 'id' | 'authOptions' | 'email' | 'envelopeId'>;
+  teamId?: number;
 
   /**
    * The ID of the user who initiated the request.
@@ -80,6 +81,7 @@ export const isRecipientAuthorized = async ({
   type,
   documentAuthOptions,
   recipient,
+  teamId,
   userId,
   authOptions,
   hasVerifiedAccess2FASession = false,
@@ -179,6 +181,10 @@ export const isRecipientAuthorized = async ({
       }
 
       if (type === 'ACCESS_2FA' && method === 'sms') {
+        if (teamId === undefined || !(await findSmsOtpWebhook(teamId))) {
+          return false;
+        }
+
         return await verifySmsOtpCode({
           envelopeId: recipient.envelopeId,
           recipientId: recipient.id,
@@ -232,6 +238,10 @@ export const isRecipientAuthorized = async ({
       }
 
       if (type === 'ACCESS_2FA' && method === 'sms') {
+        if (teamId === undefined || !(await findSmsOtpWebhook(teamId))) {
+          return false;
+        }
+
         return await verifySmsOtpCode({
           envelopeId: recipient.envelopeId,
           recipientId: recipient.id,

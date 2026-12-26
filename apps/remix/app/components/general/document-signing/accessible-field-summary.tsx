@@ -258,7 +258,7 @@ const AccessibleFieldSummaryShell = <T extends OrderableFieldLike>({
                             type="button"
                             aria-pressed={option.selected}
                             onClick={() => void onToggleChoiceOption(field, option.index)}
-                            className={`min-h-11 rounded-md border px-2.5 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 ${
+                            className={`inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border px-2.5 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 ${
                               option.selected
                                 ? 'border-primary bg-primary/10 font-medium text-foreground'
                                 : 'border-border bg-background text-muted-foreground hover:bg-muted/60'
@@ -619,6 +619,20 @@ export const AccessibleFieldSummaryV1 = ({
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
   const announcementTickRef = useRef(0);
+  const pollIntervalRef = useRef<number | null>(null);
+
+  const clearPendingPoll = useCallback(() => {
+    if (pollIntervalRef.current !== null) {
+      window.clearInterval(pollIntervalRef.current);
+      pollIntervalRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearPendingPoll();
+    };
+  }, [clearPendingPoll]);
 
   const announcePolite = useCallback((message: string) => {
     announcementTickRef.current += 1;
@@ -626,6 +640,7 @@ export const AccessibleFieldSummaryV1 = ({
   }, []);
 
   const handleActivateField = (field: Field, closeDrawer: () => void) => {
+    clearPendingPoll();
     setValidationError(null);
 
     if (isFieldMetaReadOnly(field.fieldMeta)) {
@@ -655,14 +670,14 @@ export const AccessibleFieldSummaryV1 = ({
       pdfContent.setAttribute('data-scroll-to-page', String(field.page));
 
       let attempts = 0;
-      const poll = window.setInterval(() => {
+      pollIntervalRef.current = window.setInterval(() => {
         attempts += 1;
         const mounted = findFocusableV1FieldElement(field.id);
         if (mounted) {
-          window.clearInterval(poll);
+          clearPendingPoll();
           focusTarget(mounted);
         } else if (attempts >= 15) {
-          window.clearInterval(poll);
+          clearPendingPoll();
           setValidationError(t`Field on page ${field.page} is still loading.`);
         }
       }, 100);
