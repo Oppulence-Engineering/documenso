@@ -266,7 +266,9 @@ export const DocumentSigningPageViewV1 = ({
           <div className="flex items-center gap-x-4">
             <AccessibleFieldSummaryV1 fields={visibleFields} remainingRequiredCount={visiblePendingFields.length} />
             <DocumentSigningAttachmentsPopover envelopeId={document.envelopeId} token={recipient.token} />
-            <DocumentSigningRejectDialog documentId={document.id} token={recipient.token} />
+            {documentMeta?.allowDocumentRejection && (
+              <DocumentSigningRejectDialog documentId={document.id} token={recipient.token} />
+            )}
           </div>
         </div>
 

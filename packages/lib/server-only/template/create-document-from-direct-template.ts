@@ -42,7 +42,7 @@ import {
   createRecipientAuthOptions,
   extractDocumentAuthMethods,
 } from '../../utils/document-auth';
-import { mapSecondaryIdToTemplateId } from '../../utils/envelope';
+import { getCopiedEnvelopeItemTitle, mapSecondaryIdToTemplateId } from '../../utils/envelope';
 import {
   assertEnvelopeContentLimits,
   buildEnvelopeContentCopyData,
@@ -599,7 +599,10 @@ export const createDocumentFromDirectTemplate = async ({
     async (item, i) => {
       const buffer = await getFileServerSide(item.documentData);
 
-      const titleToUse = item.title || directTemplateEnvelope.title;
+      const titleToUse = getCopiedEnvelopeItemTitle({
+        templateItemTitle: item.title,
+        envelopeTitle: directTemplateEnvelope.title,
+      });
 
       const itemContents = directTemplateEnvelope.contents.filter((content) => content.envelopeItemId === item.id);
 
@@ -631,7 +634,7 @@ export const createDocumentFromDirectTemplate = async ({
 
       return {
         id: newEnvelopeItemId,
-        title: titleToUse.endsWith('.pdf') ? titleToUse.slice(0, -4) : titleToUse,
+        title: titleToUse,
         documentDataId: newDocumentData.id,
         order: item.order !== undefined ? item.order : i + 1,
       };

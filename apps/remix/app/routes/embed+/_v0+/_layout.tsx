@@ -11,6 +11,7 @@ import { EmbedPaywall } from '~/components/embed/embed-paywall';
 import { EmbedRecipientExpired } from '~/components/embed/embed-recipient-expired';
 import { EmbedSenderDisabled } from '~/components/embed/embed-sender-disabled';
 import { AppFooter } from '~/components/general/app-footer';
+import { DirectTemplateInvalidPageView } from '~/components/general/direct-template/direct-template-invalid-page';
 import { DocumentSigningOtpGate } from '~/components/general/document-signing/document-signing-otp-gate';
 
 // Note: CSP (`frame-ancestors *`), `Referrer-Policy`, and
@@ -49,6 +50,7 @@ export function ErrorBoundary() {
         'embed-sender-disabled',
         'embed-document-rejected',
         'embed-document-completed',
+        'embed-direct-template-invalid',
       ].includes(error.data?.type);
 
     if (isExpectedEmbedResponse) {
@@ -132,6 +134,15 @@ export function ErrorBoundary() {
       return (
         <>
           <EmbedDocumentCompleted name={error.data.name} signature={error.data.signature} />
+          <AppFooter />
+        </>
+      );
+    }
+
+    if (error.status === 400 && error.data.type === 'embed-direct-template-invalid') {
+      return (
+        <>
+          <DirectTemplateInvalidPageView reason={error.data.reason} />
           <AppFooter />
         </>
       );
