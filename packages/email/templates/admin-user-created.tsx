@@ -13,7 +13,7 @@ export const AdminUserCreatedTemplate = ({
 }: TemplateAdminUserCreatedProps) => {
   const { _ } = useLingui();
 
-  const previewText = msg`Set your password for Hill Sign`;
+  const previewText = msg`Set your password for Oppulence Sign`;
 
   return (
     <Html>

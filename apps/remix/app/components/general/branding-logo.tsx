@@ -3,13 +3,12 @@ import type { SVGAttributes } from 'react';
 export type LogoProps = SVGAttributes<SVGSVGElement>;
 
 /**
- * The Hill wordmark (mark plus "Hill"), from hill.com's brand assets
- * (hillmarkets/hill apps/marketing-site/public/site-assets/brand). Drawn in
- * `currentColor`, so it follows the text colour and needs no dark variant.
+ * Default brand wordmark SVG. Drawn in `currentColor`, so it follows the text
+ * colour and needs no dark variant.
  */
 export const BrandingLogo = ({ ...props }: LogoProps) => {
   return (
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 601 204" role="img" aria-label="Hill Sign" {...props}>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 601 204" role="img" aria-label="Oppulence Sign" {...props}>
       <g fill="currentColor">
         <path d="M449 59.2906H479V204H449V59.2906Z" />
         <path d="M510 3.01478H540V204H510V3.01478Z" />

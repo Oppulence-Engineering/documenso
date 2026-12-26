@@ -383,7 +383,7 @@ export const SignUpForm = ({
           <Trans>
             By proceeding, you agree to our{' '}
             <Link
-              to="https://hill.com/legal/terms-of-service"
+              to="https://oppulence.com/legal/terms-of-service"
               target="_blank"
               className="text-documenso-700 duration-200 hover:opacity-70"
             >
@@ -391,7 +391,7 @@ export const SignUpForm = ({
             </Link>{' '}
             and{' '}
             <Link
-              to="https://hill.com/legal/privacy"
+              to="https://oppulence.com/legal/privacy"
               target="_blank"
               className="text-documenso-700 duration-200 hover:opacity-70"
             >

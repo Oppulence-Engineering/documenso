@@ -24,6 +24,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  agpl_boundary_guard:
+    name: AGPL-3.0 Boundary Guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verify zero packages/ee or commercial license artifacts
+        run: node scripts/check-agpl-boundary.mjs
+
+      - name: Run AGPL boundary guard self-tests
+        run: node --test scripts/__tests__/check-agpl-boundary.test.mjs
+
   build_app:
     name: Build App
     runs-on: ubuntu-latest

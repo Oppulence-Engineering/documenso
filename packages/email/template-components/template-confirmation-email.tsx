@@ -15,7 +15,7 @@ export const TemplateConfirmationEmail = ({ confirmationLink, assetBaseUrl }: Te
 
       <Section className="flex-row items-center justify-center">
         <Text className="mx-auto mb-0 max-w-[80%] text-center font-semibold text-foreground text-lg">
-          <Trans>Welcome to Hill Sign!</Trans>
+          <Trans>Welcome to Oppulence Sign!</Trans>
         </Text>
 
         <Text className="my-1 text-center text-base text-muted-foreground">

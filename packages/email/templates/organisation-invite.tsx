@@ -24,7 +24,7 @@ export const OrganisationInviteEmailTemplate = ({
 }: OrganisationInviteEmailProps) => {
   const { _ } = useLingui();
 
-  const previewText = msg`Accept invitation to join an organisation on Hill Sign`;
+  const previewText = msg`Accept invitation to join an organisation on Oppulence Sign`;
 
   return (
     <Html>
@@ -42,7 +42,7 @@ export const OrganisationInviteEmailTemplate = ({
 
             <Section className="p-2 text-muted-foreground">
               <Text className="text-center font-medium text-foreground text-lg">
-                <Trans>Join {organisationName} on Hill Sign</Trans>
+                <Trans>Join {organisationName} on Oppulence Sign</Trans>
               </Text>
 
               <Text className="my-1 text-center text-base">

@@ -4,7 +4,7 @@ import { createTOTPKeyURI } from 'oslo/otp';
 
 import { DOCUMENSO_ENCRYPTION_KEY } from '../../../constants/crypto';
 
-const ISSUER = 'Hill Sign';
+const ISSUER = 'Oppulence Sign';
 
 export type GenerateTwoFactorCredentialsFromEmailOptions = {
   envelopeId: string;

@@ -6,7 +6,7 @@ Report security vulnerabilities privately. Do not open a public issue,
 discussion, or pull request for security reports.
 
 Use the
-[private vulnerability reporting form](https://github.com/hillmarkets/documenso/security/advisories/new)
+[private vulnerability reporting form](https://github.com/Oppulence-Engineering/documenso/security/advisories/new)
 for this repository.
 
 If the issue is in code inherited from upstream Documenso (most of the

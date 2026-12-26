@@ -276,7 +276,7 @@ const PendingInvitation = ({
 
         <p className="mt-2 mb-4 text-muted-foreground text-sm">
           <Trans>
-            You have been invited to join <strong>{organisationName}</strong> on Hill Sign.
+            You have been invited to join <strong>{organisationName}</strong> on Oppulence Sign.
           </Trans>
         </p>
 

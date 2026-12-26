@@ -11,8 +11,8 @@ export type TemplateBrandingLogoProps = {
   className?: string;
 };
 
-/** `static/logo.png` is the Hill wordmark, rendered at 354×120 from hill.com's brand SVG. */
-const HILL_LOGO_BOX = getBrandingLogoBox('email', { width: 354, height: 120 });
+/** `static/logo.png` is the default brand wordmark, rendered at 354×120. */
+const DEFAULT_LOGO_BOX = getBrandingLogoBox('email', { width: 354, height: 120 });
 
 /**
  * Renders the email logo.
@@ -20,7 +20,7 @@ const HILL_LOGO_BOX = getBrandingLogoBox('email', { width: 354, height: 120 });
  * - When custom branding is enabled with a logo, the branding logo is shown,
  *   sized by its shape through `getBrandingLogoBox('email', …)`.
  *   If a safe (http/https) Brand Website is configured, the logo links to it.
- * - Otherwise the Hill wordmark is shown, sized by the same rule.
+ * - Otherwise the default wordmark is shown, sized by the same rule.
  *
  * Sizes are integer `width`/`height` attributes plus inline px styles. A class
  * or a rem height is dropped by enough mail clients that the image then shows
@@ -32,15 +32,15 @@ export const TemplateBrandingLogo = ({ assetBaseUrl, className = 'mb-4' }: Templ
   const hasCustomBrandingLogo = branding.brandingEnabled && Boolean(branding.brandingLogo);
 
   if (!hasCustomBrandingLogo) {
-    const hillLogoUrl = getEmailAssetUrl(assetBaseUrl, 'static/logo.png');
+    const defaultLogoUrl = getEmailAssetUrl(assetBaseUrl, 'static/logo.png');
 
     return (
       <Img
-        src={hillLogoUrl}
-        alt="Hill Sign"
-        width={HILL_LOGO_BOX.width}
-        height={HILL_LOGO_BOX.height}
-        style={toPixelStyle(HILL_LOGO_BOX)}
+        src={defaultLogoUrl}
+        alt="Oppulence Sign"
+        width={DEFAULT_LOGO_BOX.width}
+        height={DEFAULT_LOGO_BOX.height}
+        style={toPixelStyle(DEFAULT_LOGO_BOX)}
         className={className}
       />
     );
