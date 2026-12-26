@@ -1,5 +1,10 @@
 import { getOptionalSession } from '@documenso/auth/server/lib/utils/get-session';
+import {
+  resolveEffectiveAccessPinHash,
+  verifyRecipientPinSessionCookie,
+} from '@documenso/lib/server-only/auth/access-pin';
 import { verifyRecipientOtpSessionCookie } from '@documenso/lib/server-only/document/recipient-access-otp-session';
+import { isRecipientIdvSatisfied } from '@documenso/lib/server-only/idv/identity-verification-provider';
 import { DocumentAccessAuth } from '@documenso/lib/types/document-auth';
 import { extractDocumentAuthMethods } from '@documenso/lib/utils/document-auth';
 import { prisma } from '@documenso/prisma';
@@ -45,10 +50,15 @@ export const assertTokenFileAccess = async (c: Context<HonoEnv>, token: string):
       email: true,
       envelopeId: true,
       authOptions: true,
+      accessPinHash: true,
+      requireIdv: true,
+      idvStatus: true,
       envelope: {
         select: {
           type: true,
           authOptions: true,
+          accessPinHash: true,
+          requireIdv: true,
         },
       },
     },
@@ -61,6 +71,56 @@ export const assertTokenFileAccess = async (c: Context<HonoEnv>, token: string):
     };
   }
 
+  // Enforce shared Argon2id access-code PIN pre-view gate (F024 / #22).
+  const effectivePinHash = resolveEffectiveAccessPinHash({
+    envelopeAccessPinHash: recipient.envelope.accessPinHash,
+    recipientAccessPinHash: recipient.accessPinHash,
+  });
+
+  if (effectivePinHash) {
+    const hasVerifiedPin = verifyRecipientPinSessionCookie({
+      cookieHeader: c.req.header('cookie'),
+      envelopeId: recipient.envelopeId,
+      recipientId: recipient.id,
+      pinHash: effectivePinHash,
+    });
+
+    if (!hasVerifiedPin) {
+      c.header('Cache-Control', 'private, no-store');
+      return {
+        allowed: false,
+        response: c.json(
+          {
+            error: 'Document access PIN verification required before accessing document files',
+            code: 'RECIPIENT_ACCESS_PIN_REQUIRED',
+          },
+          403,
+        ),
+      };
+    }
+  }
+
+  // Enforce external biometric IDV pre-view gate (F022 / #22).
+  if (
+    !isRecipientIdvSatisfied({
+      envelopeRequireIdv: recipient.envelope.requireIdv,
+      recipientRequireIdv: recipient.requireIdv,
+      idvStatus: recipient.idvStatus,
+    })
+  ) {
+    c.header('Cache-Control', 'private, no-store');
+    return {
+      allowed: false,
+      response: c.json(
+        {
+          error: 'Identity verification is required before accessing document files',
+          code: 'RECIPIENT_IDV_REQUIRED',
+        },
+        403,
+      ),
+    };
+  }
+
   const { derivedRecipientAccessAuth } = extractDocumentAuthMethods({
     documentAuth: recipient.envelope.authOptions,
     recipientAuth: recipient.authOptions,
@@ -69,7 +129,7 @@ export const assertTokenFileAccess = async (c: Context<HonoEnv>, token: string):
   if (derivedRecipientAccessAuth.length === 0) {
     return {
       allowed: true,
-      requiresAuth: false,
+      requiresAuth: Boolean(effectivePinHash || recipient.envelope.requireIdv || recipient.requireIdv),
     };
   }
 

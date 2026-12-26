@@ -158,6 +158,9 @@ export const generateCertificatePdf = async (options: GenerateCertificatePdfOpti
       return {
         id: recipient.id,
         name: recipient.name,
+        idvStatus: recipient.idvStatus,
+        idvProvider: recipient.idvProvider,
+        idvSessionId: recipient.idvSessionId,
         email: recipient.email,
         role: recipient.role,
         signingStatus: recipient.signingStatus,

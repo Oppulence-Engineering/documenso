@@ -1,6 +1,6 @@
 import { getOptionalNonEmbedSession } from '@documenso/auth/server/lib/session/embed-session-restrictions';
 import { getOptionalSession } from '@documenso/auth/server/lib/utils/get-session';
-import { APP_DOCUMENT_UPLOAD_SIZE_LIMIT } from '@documenso/lib/constants/app';
+import { APP_DOCUMENT_UPLOAD_SIZE_LIMIT, NEXT_PUBLIC_WEBAPP_URL } from '@documenso/lib/constants/app';
 import { shouldUseSecureCookies } from '@documenso/lib/constants/auth';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { validateTwoFactorTokenFromEmail } from '@documenso/lib/server-only/2fa/email/validate-2fa-token-from-email';
@@ -12,6 +12,12 @@ import {
   SIGNER_ATTACHMENT_MAX_TOTAL_BYTES_PER_ENVELOPE,
   validateSignerAttachment,
 } from '@documenso/lib/server-only/attachment/validate-signer-attachment';
+import {
+  buildRecipientPinSetCookieHeader,
+  createRecipientPinSessionCookieValue,
+  resolveEffectiveAccessPinHash,
+  verifyAccessPin,
+} from '@documenso/lib/server-only/auth/access-pin';
 import { assertRecipientAccess2FA } from '@documenso/lib/server-only/document/assert-recipient-access-2fa';
 import {
   buildRecipientOtpSetCookieHeader,
@@ -19,8 +25,13 @@ import {
 } from '@documenso/lib/server-only/document/recipient-access-otp-session';
 import { verifyEmbeddingPresignToken } from '@documenso/lib/server-only/embedding-presign/verify-embedding-presign-token';
 import { lockEnvelope } from '@documenso/lib/server-only/envelope/lock-envelope';
+import { isRecipientIdvRequired } from '@documenso/lib/server-only/idv/identity-verification-provider';
+import { createStripeIdentityProvider } from '@documenso/lib/server-only/idv/stripe-identity-adapter';
 import { assertRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limit-middleware';
-import { verifyAccess2FACodeRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limits';
+import {
+  verifyAccess2FACodeRateLimit,
+  verifyAccessPinRateLimit,
+} from '@documenso/lib/server-only/rate-limit/rate-limits';
 import { getIsRecipientsTurnToSign } from '@documenso/lib/server-only/recipient/get-is-recipient-turn';
 import { findSmsOtpWebhook, maskSmsDestination, verifySmsOtpCode } from '@documenso/lib/server-only/sms-otp/sms-otp';
 import { assertSenderNotDisabled } from '@documenso/lib/server-only/user/assert-user-not-disabled';
@@ -523,6 +534,260 @@ export const filesRoute = new Hono<HonoEnv>()
       c.header('Cache-Control', 'private, no-store');
 
       return c.json({ verified: true }, 200);
+    },
+  )
+  .post(
+    '/token/:token/verify-pin',
+    sValidator(
+      'param',
+      z.object({
+        token: z.string().min(1),
+      }),
+    ),
+    sValidator(
+      'json',
+      z.object({
+        pin: z.string().min(1).max(64),
+      }),
+    ),
+    async (c) => {
+      const { token } = c.req.valid('param');
+      const { pin } = c.req.valid('json');
+
+      if (token.startsWith('qr_')) {
+        return c.json({ error: 'PIN verification is not valid for QR tokens' }, 403);
+      }
+
+      const recipient = await prisma.recipient.findFirst({
+        where: {
+          token,
+        },
+        select: {
+          id: true,
+          email: true,
+          name: true,
+          envelopeId: true,
+          accessPinHash: true,
+          envelope: {
+            select: {
+              id: true,
+              deletedAt: true,
+              accessPinHash: true,
+            },
+          },
+        },
+      });
+
+      if (!recipient || recipient.envelope.deletedAt !== null) {
+        return c.json({ error: 'Invalid signing token' }, 404);
+      }
+
+      const effectivePinHash = resolveEffectiveAccessPinHash({
+        envelopeAccessPinHash: recipient.envelope.accessPinHash,
+        recipientAccessPinHash: recipient.accessPinHash,
+      });
+
+      if (!effectivePinHash) {
+        return c.json({ verified: true }, 200);
+      }
+
+      const requestMetadata = c.get('context').requestMetadata;
+
+      // Enforce 5 attempts / 15 min per recipient + IP; return 403 ACCESS_PIN_LOCKED when exhausted.
+      try {
+        assertRateLimit(
+          await verifyAccessPinRateLimit.check({
+            ip: requestMetadata.ipAddress ?? 'unknown',
+            identifier: `${recipient.envelopeId}:${recipient.id}`,
+          }),
+        );
+      } catch {
+        await prisma.documentAuditLog.create({
+          data: createDocumentAuditLogData({
+            type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_ACCESS_PIN_FAILED,
+            envelopeId: recipient.envelope.id,
+            user: {
+              email: recipient.email,
+              name: recipient.name,
+            },
+            requestMetadata,
+            data: {
+              recipientId: recipient.id,
+              recipientEmail: recipient.email,
+              recipientName: recipient.name,
+              lockedOut: true,
+            },
+          }),
+        });
+
+        c.header('Cache-Control', 'private, no-store');
+        return c.json(
+          { error: 'Too many invalid PIN attempts. Please try again later.', code: 'ACCESS_PIN_LOCKED' },
+          403,
+        );
+      }
+
+      if (!verifyAccessPin(pin, effectivePinHash)) {
+        await prisma.documentAuditLog.create({
+          data: createDocumentAuditLogData({
+            type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_ACCESS_PIN_FAILED,
+            envelopeId: recipient.envelope.id,
+            user: {
+              email: recipient.email,
+              name: recipient.name,
+            },
+            requestMetadata,
+            data: {
+              recipientId: recipient.id,
+              recipientEmail: recipient.email,
+              recipientName: recipient.name,
+              lockedOut: false,
+            },
+          }),
+        });
+
+        c.header('Cache-Control', 'private, no-store');
+        return c.json({ error: 'Invalid access PIN', code: 'INVALID_ACCESS_PIN' }, 403);
+      }
+
+      await prisma.documentAuditLog.create({
+        data: createDocumentAuditLogData({
+          type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_ACCESS_PIN_VERIFIED,
+          envelopeId: recipient.envelope.id,
+          user: {
+            email: recipient.email,
+            name: recipient.name,
+          },
+          requestMetadata,
+          data: {
+            recipientId: recipient.id,
+            recipientEmail: recipient.email,
+            recipientName: recipient.name,
+          },
+        }),
+      });
+
+      const cookieValue = createRecipientPinSessionCookieValue({
+        envelopeId: recipient.envelopeId,
+        recipientId: recipient.id,
+        pinHash: effectivePinHash,
+      });
+
+      c.header('Set-Cookie', buildRecipientPinSetCookieHeader(cookieValue, { isSecure: shouldUseSecureCookies() }));
+      c.header('Cache-Control', 'private, no-store');
+
+      return c.json({ verified: true }, 200);
+    },
+  )
+  .post(
+    '/token/:token/idv/start',
+    sValidator(
+      'param',
+      z.object({
+        token: z.string().min(1),
+      }),
+    ),
+    async (c) => {
+      const { token } = c.req.valid('param');
+
+      if (token.startsWith('qr_')) {
+        return c.json({ error: 'IDV is not valid for QR tokens' }, 403);
+      }
+
+      const recipient = await prisma.recipient.findFirst({
+        where: {
+          token,
+        },
+        select: {
+          id: true,
+          email: true,
+          name: true,
+          envelopeId: true,
+          requireIdv: true,
+          idvStatus: true,
+          envelope: {
+            select: {
+              id: true,
+              deletedAt: true,
+              requireIdv: true,
+            },
+          },
+        },
+      });
+
+      if (!recipient || recipient.envelope.deletedAt !== null) {
+        return c.json({ error: 'Invalid signing token' }, 404);
+      }
+
+      if (
+        !isRecipientIdvRequired({
+          envelopeRequireIdv: recipient.envelope.requireIdv,
+          recipientRequireIdv: recipient.requireIdv,
+        })
+      ) {
+        return c.json({ required: false, status: recipient.idvStatus }, 200);
+      }
+
+      try {
+        const provider = createStripeIdentityProvider();
+        const returnUrl = `${NEXT_PUBLIC_WEBAPP_URL()}/sign/${encodeURIComponent(token)}`;
+        const session = await provider.createVerificationSession({
+          envelopeId: recipient.envelope.id,
+          recipientId: recipient.id,
+          recipientEmail: recipient.email,
+          returnUrl,
+        });
+
+        await prisma.$transaction(async (tx) => {
+          await tx.recipient.update({
+            where: {
+              id: recipient.id,
+            },
+            data: {
+              idvProvider: session.provider,
+              idvSessionId: session.sessionId,
+              idvStatus: session.status,
+            },
+          });
+
+          await tx.documentAuditLog.create({
+            data: createDocumentAuditLogData({
+              type: DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_IDV_SESSION_CREATED,
+              envelopeId: recipient.envelope.id,
+              user: {
+                email: recipient.email,
+                name: recipient.name,
+              },
+              requestMetadata: c.get('context').requestMetadata,
+              data: {
+                recipientId: recipient.id,
+                recipientEmail: recipient.email,
+                recipientName: recipient.name,
+                provider: session.provider,
+                sessionId: session.sessionId,
+              },
+            }),
+          });
+        });
+
+        c.header('Cache-Control', 'private, no-store');
+        return c.json(
+          {
+            provider: session.provider,
+            sessionId: session.sessionId,
+            redirectUrl: session.redirectUrl,
+            status: session.status,
+          },
+          201,
+        );
+      } catch (error) {
+        if (error instanceof AppError) {
+          const { status, body } = AppError.toRestAPIError(error);
+          return c.json({ error: body.message, code: error.code }, status);
+        }
+
+        return c.json({ error: 'Failed to start identity verification' }, 502);
+      }
     },
   )
   .post(

@@ -64,6 +64,11 @@ export const ZDocumentAuditLogTypeSchema = z.enum([
   'SMS_OTP_VERIFIED', // When a recipient successfully verifies an SMS OTP code.
   'DOCUMENT_STEP_UP_VERIFIED', // When a fresh <=5m OIDC/MFA/Passkey step-up assertion is verified before signing.
   'DOCUMENT_STEP_UP_FAILED', // When step-up authentication fails or expires before signing.
+  'DOCUMENT_ACCESS_PIN_VERIFIED', // When a recipient verifies the Argon2id shared access-code PIN.
+  'DOCUMENT_ACCESS_PIN_FAILED', // When a recipient fails Argon2id shared access-code PIN verification.
+  'DOCUMENT_IDV_SESSION_CREATED', // When an external biometric IDV session is initialized for a recipient.
+  'DOCUMENT_IDV_VERIFIED', // When an external biometric IDV provider verifies the recipient.
+  'DOCUMENT_IDV_FAILED', // When an external biometric IDV session fails or is canceled.
 
   // CSC / TSP signing events.
   'DOCUMENT_RECIPIENT_CSC_AUTHENTICATED', // Service-scope OAuth complete; CSC credential persisted.
@@ -952,6 +957,58 @@ export const ZDocumentAuditLogEventDocumentStepUpFailedSchema = z.object({
   }),
 });
 
+export const ZDocumentAuditLogEventDocumentAccessPinVerifiedSchema = z.object({
+  type: z.literal(DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_ACCESS_PIN_VERIFIED),
+  data: z.object({
+    recipientId: z.number(),
+    recipientEmail: z.string(),
+    recipientName: z.string(),
+  }),
+});
+
+export const ZDocumentAuditLogEventDocumentAccessPinFailedSchema = z.object({
+  type: z.literal(DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_ACCESS_PIN_FAILED),
+  data: z.object({
+    recipientId: z.number(),
+    recipientEmail: z.string(),
+    recipientName: z.string(),
+    lockedOut: z.boolean().optional(),
+  }),
+});
+
+export const ZDocumentAuditLogEventDocumentIdvSessionCreatedSchema = z.object({
+  type: z.literal(DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_IDV_SESSION_CREATED),
+  data: z.object({
+    recipientId: z.number(),
+    recipientEmail: z.string(),
+    recipientName: z.string(),
+    provider: z.string(),
+    sessionId: z.string(),
+  }),
+});
+
+export const ZDocumentAuditLogEventDocumentIdvVerifiedSchema = z.object({
+  type: z.literal(DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_IDV_VERIFIED),
+  data: z.object({
+    recipientId: z.number(),
+    recipientEmail: z.string(),
+    recipientName: z.string(),
+    provider: z.string(),
+    sessionId: z.string(),
+  }),
+});
+
+export const ZDocumentAuditLogEventDocumentIdvFailedSchema = z.object({
+  type: z.literal(DOCUMENT_AUDIT_LOG_TYPE.DOCUMENT_IDV_FAILED),
+  data: z.object({
+    recipientId: z.number(),
+    recipientEmail: z.string(),
+    recipientName: z.string(),
+    provider: z.string(),
+    sessionId: z.string(),
+  }),
+});
+
 export const ZDocumentAuditLogBaseSchema = z.object({
   id: z.string(),
   createdAt: z.date(),
@@ -1010,6 +1067,11 @@ export const ZDocumentAuditLogSchema = ZDocumentAuditLogBaseSchema.and(
     ZDocumentAuditLogEventRecipientSkippedByConditionSchema,
     ZDocumentAuditLogEventDocumentStepUpVerifiedSchema,
     ZDocumentAuditLogEventDocumentStepUpFailedSchema,
+    ZDocumentAuditLogEventDocumentAccessPinVerifiedSchema,
+    ZDocumentAuditLogEventDocumentAccessPinFailedSchema,
+    ZDocumentAuditLogEventDocumentIdvSessionCreatedSchema,
+    ZDocumentAuditLogEventDocumentIdvVerifiedSchema,
+    ZDocumentAuditLogEventDocumentIdvFailedSchema,
     ZDocumentAuditLogEventDocumentRecipientCscAuthenticatedSchema,
     ZDocumentAuditLogEventDocumentRecipientCscAuthenticationFailedSchema,
     ZDocumentAuditLogEventDocumentRecipientCscSignRequestedSchema,

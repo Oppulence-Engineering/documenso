@@ -3,6 +3,10 @@ import { getOptionalSession } from '@documenso/auth/server/lib/utils/get-session
 import { EnvelopeRenderProvider } from '@documenso/lib/client-only/providers/envelope-render-provider';
 import { useOptionalSession } from '@documenso/lib/client-only/providers/session';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
+import {
+  resolveEffectiveAccessPinHash,
+  verifyRecipientPinSessionCookie,
+} from '@documenso/lib/server-only/auth/access-pin';
 import { loadRecipientBrandingByTeamId } from '@documenso/lib/server-only/branding/load-recipient-branding';
 import { getDocumentAndSenderByToken } from '@documenso/lib/server-only/document/get-document-by-token';
 import { verifyRecipientOtpSessionCookie } from '@documenso/lib/server-only/document/recipient-access-otp-session';
@@ -11,6 +15,7 @@ import { getEnvelopeForRecipientSigning } from '@documenso/lib/server-only/envel
 import { getEnvelopeRequiredAccessData } from '@documenso/lib/server-only/envelope/get-envelope-required-access-data';
 import { getCompletedFieldsForToken } from '@documenso/lib/server-only/field/get-completed-fields-for-token';
 import { getFieldsForToken } from '@documenso/lib/server-only/field/get-fields-for-token';
+import { isRecipientIdvSatisfied } from '@documenso/lib/server-only/idv/identity-verification-provider';
 import { getIsRecipientsTurnToSign } from '@documenso/lib/server-only/recipient/get-is-recipient-turn';
 import { getNextPendingRecipient } from '@documenso/lib/server-only/recipient/get-next-pending-recipient';
 import { getRecipientByToken } from '@documenso/lib/server-only/recipient/get-recipient-by-token';
@@ -368,9 +373,14 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
       },
     },
     select: {
+      id: true,
+      envelopeId: true,
       signingStatus: true,
       expiresAt: true,
       authOptions: true,
+      accessPinHash: true,
+      requireIdv: true,
+      idvStatus: true,
       envelope: {
         select: {
           internalVersion: true,
@@ -379,6 +389,8 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
           status: true,
           deletedAt: true,
           authOptions: true,
+          accessPinHash: true,
+          requireIdv: true,
         },
       },
     },
@@ -391,6 +403,44 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
   if (foundRecipient.signingStatus === SigningStatus.SKIPPED_BY_CONDITION) {
     throw new Response('This recipient was skipped because the routing condition was not met.', {
       status: 403,
+    });
+  }
+
+  const effectivePinHash = resolveEffectiveAccessPinHash({
+    envelopeAccessPinHash: foundRecipient.envelope.accessPinHash,
+    recipientAccessPinHash: foundRecipient.accessPinHash,
+  });
+
+  if (effectivePinHash) {
+    const hasVerifiedPin = verifyRecipientPinSessionCookie({
+      cookieHeader: loaderArgs.request.headers.get('cookie'),
+      envelopeId: foundRecipient.envelopeId,
+      recipientId: foundRecipient.id,
+      pinHash: effectivePinHash,
+    });
+
+    if (!hasVerifiedPin) {
+      throw new Response('Document access PIN verification is required.', {
+        status: 403,
+        headers: {
+          'Cache-Control': 'private, no-store',
+        },
+      });
+    }
+  }
+
+  if (
+    !isRecipientIdvSatisfied({
+      envelopeRequireIdv: foundRecipient.envelope.requireIdv,
+      recipientRequireIdv: foundRecipient.requireIdv,
+      idvStatus: foundRecipient.idvStatus,
+    })
+  ) {
+    throw new Response('Identity verification is required before viewing this document.', {
+      status: 403,
+      headers: {
+        'Cache-Control': 'private, no-store',
+      },
     });
   }
 

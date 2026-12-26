@@ -2,6 +2,8 @@ import { prisma } from '@documenso/prisma';
 import { EnvelopeType } from '@prisma/client';
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
+import { resolveEffectiveAccessPinHash, verifyRecipientPinSessionCookie } from '../auth/access-pin';
+import { isRecipientIdvSatisfied } from '../idv/identity-verification-provider';
 import { isRecipientAuthorized } from './is-recipient-authorized';
 import { verifyRecipientOtpSessionCookie } from './recipient-access-otp-session';
 
@@ -31,6 +33,8 @@ export const assertRecipientTokenAccess = async ({
           id: true,
           type: true,
           authOptions: true,
+          accessPinHash: true,
+          requireIdv: true,
         },
       },
     },
@@ -40,6 +44,40 @@ export const assertRecipientTokenAccess = async ({
     throw new AppError(AppErrorCode.NOT_FOUND, {
       message: 'Recipient not found',
       statusCode: 404,
+    });
+  }
+
+  const effectivePinHash = resolveEffectiveAccessPinHash({
+    envelopeAccessPinHash: recipient.envelope.accessPinHash,
+    recipientAccessPinHash: recipient.accessPinHash,
+  });
+
+  if (effectivePinHash) {
+    const hasVerifiedPin = verifyRecipientPinSessionCookie({
+      cookieHeader,
+      envelopeId: recipient.envelope.id,
+      recipientId: recipient.id,
+      pinHash: effectivePinHash,
+    });
+
+    if (!hasVerifiedPin) {
+      throw new AppError(AppErrorCode.FORBIDDEN, {
+        message: 'Document access PIN verification is required',
+        statusCode: 403,
+      });
+    }
+  }
+
+  if (
+    !isRecipientIdvSatisfied({
+      envelopeRequireIdv: recipient.envelope.requireIdv,
+      recipientRequireIdv: recipient.requireIdv,
+      idvStatus: recipient.idvStatus,
+    })
+  ) {
+    throw new AppError(AppErrorCode.FORBIDDEN, {
+      message: 'Identity verification is required before accessing this document',
+      statusCode: 403,
     });
   }
 

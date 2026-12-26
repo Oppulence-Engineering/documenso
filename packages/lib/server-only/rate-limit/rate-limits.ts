@@ -53,6 +53,14 @@ export const verifySmsOtpRateLimit = createRateLimit({
   window: '15m',
 });
 
+export const verifyAccessPinRateLimit = createRateLimit({
+  action: 'recipient.verify-access-pin',
+  failClosed: true,
+  max: 5,
+  globalMax: 50,
+  window: '15m',
+});
+
 // ---- Auth (Tier 2 - Unauthenticated) ----
 
 export const loginRateLimit = createRateLimit({

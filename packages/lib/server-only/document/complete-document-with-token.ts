@@ -28,12 +28,14 @@ import { mapSecondaryIdToDocumentId, unsafeBuildEnvelopeIdQuery } from '../../ut
 import { getRecipientsInActiveSigningStep, isRecipientTurnBySigningOrder } from '../../utils/recipient-groups';
 import { isRecipientBefore } from '../../utils/recipients';
 import { evaluateRecipientRoutingCondition } from '../../utils/routing-condition';
+import { resolveEffectiveAccessPinHash, verifyRecipientPinSessionCookie } from '../auth/access-pin';
 import {
   type StepUpAssertionInput,
   type VerifiedStepUpAssertion,
   verifyStepUpAssertion,
 } from '../auth/step-up-assertion';
 import { lockEnvelope } from '../envelope/lock-envelope';
+import { isRecipientIdvSatisfied } from '../idv/identity-verification-provider';
 import { getIsRecipientsTurnToSign } from '../recipient/get-is-recipient-turn';
 import { assertSenderNotDisabled } from '../user/assert-user-not-disabled';
 import { triggerWebhook } from '../webhooks/trigger/trigger-webhook';
@@ -48,6 +50,7 @@ export type CompleteDocumentWithTokenOptions = {
   userId?: number;
   accessAuthOptions?: TRecipientAccessAuth;
   hasVerifiedAccess2FASession?: boolean;
+  cookieHeader?: string | null;
   requestMetadata?: RequestMetadata;
   nextSigner?: {
     email: string;
@@ -99,6 +102,7 @@ export const completeDocumentWithToken = async ({
   userId,
   accessAuthOptions,
   hasVerifiedAccess2FASession,
+  cookieHeader,
   requestMetadata,
   nextSigner: dictatedNextSigner,
   recipientOverride,
@@ -192,6 +196,40 @@ export const completeDocumentWithToken = async ({
     userId,
     requestMetadata,
   });
+
+  const effectivePinHash = resolveEffectiveAccessPinHash({
+    envelopeAccessPinHash: envelope.accessPinHash,
+    recipientAccessPinHash: recipient.accessPinHash,
+  });
+
+  if (effectivePinHash) {
+    const hasVerifiedPin = verifyRecipientPinSessionCookie({
+      cookieHeader,
+      envelopeId: envelope.id,
+      recipientId: recipient.id,
+      pinHash: effectivePinHash,
+    });
+
+    if (!hasVerifiedPin) {
+      throw new AppError(AppErrorCode.FORBIDDEN, {
+        message: 'Document access PIN verification is required',
+        statusCode: 403,
+      });
+    }
+  }
+
+  if (
+    !isRecipientIdvSatisfied({
+      envelopeRequireIdv: envelope.requireIdv,
+      recipientRequireIdv: recipient.requireIdv,
+      idvStatus: recipient.idvStatus,
+    })
+  ) {
+    throw new AppError(AppErrorCode.FORBIDDEN, {
+      message: 'Identity verification is required before signing this document',
+      statusCode: 403,
+    });
+  }
 
   // Counsel-gated fresh <= 300s OIDC / MFA / Passkey step-up assertion check (F021 / #21).
   let verifiedStepUp: VerifiedStepUpAssertion | null = null;

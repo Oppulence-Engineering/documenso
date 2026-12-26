@@ -660,6 +660,7 @@ export const recipientRouter = router({
           },
           accessAuthOptions,
           hasVerifiedAccess2FASession,
+          cookieHeader: ctx.req.headers.get('cookie'),
           nextSigner,
           recipientOverride,
           esignConsent,

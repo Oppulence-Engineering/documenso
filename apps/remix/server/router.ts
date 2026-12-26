@@ -28,6 +28,7 @@ import { aiRoute } from './api/ai/route';
 import { downloadRoute } from './api/download/download';
 import { filesRoute } from './api/files/files';
 import { verifyRoute } from './api/verify/verify';
+import { idvWebhooksRoute } from './api/webhooks/idv';
 import { webhooksRoute } from './api/webhooks/ses-sns';
 import { bodyLimitMiddleware } from './body-limit-middleware';
 import { type AppContext, appContext } from './context';
@@ -164,8 +165,9 @@ app.use('/api/v2-beta/*', idempotencyMiddleware);
 // Auth server.
 app.route('/api/auth', auth);
 
-// Inbound provider webhooks (authenticated via cryptographic provider signatures, e.g. AWS SNS X.509).
+// Inbound provider webhooks (authenticated via cryptographic provider signatures, e.g. AWS SNS X.509, Stripe Identity).
 app.route('/api/webhooks', webhooksRoute);
+app.route('/api/webhooks/idv', idvWebhooksRoute);
 
 // Files route.
 app.use('/api/files/upload-pdf', fileRateLimitMiddleware);

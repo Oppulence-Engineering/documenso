@@ -534,6 +534,8 @@ model Envelope {
   validationWebhookId    String?
   validationFailMode     ValidationFailMode @default(FAIL_CLOSED)
   requireFreshStepUp     Boolean            @default(false)
+  accessPinHash          String?
+  requireIdv             Boolean            @default(false)
   visibility             DocumentVisibility @default(EVERYONE)
 
   // Template specific fields.
@@ -573,6 +575,13 @@ model Envelope {
   @@index([metadata], map: "Envelope_metadata_gin_idx", type: Gin)
   @@index([supersededByEnvelopeId])
   @@index([validationWebhookId])
+}
+
+enum IdvVerificationStatus {
+  NOT_REQUIRED
+  PENDING
+  VERIFIED
+  FAILED
 }
 
 enum EnvelopeRelationType {
@@ -860,6 +869,12 @@ model Recipient {
   reminderCount        Int           @default(0)
   authOptions          Json? /// [RecipientAuthOptions] @zod.custom.use(ZRecipientAuthOptionsSchema)
   routingConditionJson Json? /// [RecipientRoutingCondition]
+  accessPinHash        String?
+  requireIdv           Boolean               @default(false)
+  idvProvider          String?
+  idvSessionId         String?               @unique
+  idvStatus            IdvVerificationStatus @default(NOT_REQUIRED)
+  idvVerifiedAt        DateTime?
   signingOrder         Int? /// @zod.number.describe("The order in which the recipient should sign the document. Only works if the document is set to sequential signing.")
   rejectionReason      String?
   role                 RecipientRole @default(SIGNER)
