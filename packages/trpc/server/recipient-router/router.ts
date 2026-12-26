@@ -8,6 +8,10 @@ import {
   verifyRecipientOtpSessionCookie,
 } from '@documenso/lib/server-only/document/recipient-access-otp-session';
 import { rejectDocumentWithToken } from '@documenso/lib/server-only/document/reject-document-with-token';
+import {
+  extractCompletionFinancialSummary,
+  signCompletionHandoffToken,
+} from '@documenso/lib/server-only/embedding/completion-handoff';
 import { createEnvelopeRecipients } from '@documenso/lib/server-only/recipient/create-envelope-recipients';
 import { deleteEnvelopeRecipient } from '@documenso/lib/server-only/recipient/delete-envelope-recipient';
 import { getRecipientById } from '@documenso/lib/server-only/recipient/get-recipient-by-id';
@@ -681,7 +685,40 @@ export const recipientRouter = router({
           ctx.resHeaders.append('Set-Cookie', buildRecipientOtpSetCookieHeader(refreshedCookie, { isSecure }));
         }
 
-        return { status: 'SIGNED' as const };
+        let handoffToken: string | undefined;
+
+        if (matchingRecipient) {
+          const completedEnvelope = await prisma.envelope.findUnique({
+            where: {
+              id: envelope.id,
+            },
+            select: {
+              id: true,
+              externalId: true,
+              fields: {
+                select: {
+                  externalId: true,
+                  type: true,
+                  customText: true,
+                  inserted: true,
+                  fieldMeta: true,
+                },
+              },
+            },
+          });
+
+          if (completedEnvelope) {
+            const financialSummary = extractCompletionFinancialSummary(completedEnvelope.fields);
+            handoffToken = signCompletionHandoffToken({
+              envelopeId: completedEnvelope.id,
+              recipientId: matchingRecipient.id,
+              externalId: completedEnvelope.externalId,
+              ...financialSummary,
+            });
+          }
+        }
+
+        return { status: 'SIGNED' as const, handoffToken };
       } catch (err) {
         // Resolve retried, stale or concurrent duplicate completion requests
         // idempotently so the client routes the user to the completed page

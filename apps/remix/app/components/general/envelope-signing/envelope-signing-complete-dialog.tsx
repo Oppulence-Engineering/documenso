@@ -114,12 +114,15 @@ export const EnvelopeSignerCompleteDialog = () => {
         });
       }
 
+      const handoffToken = 'handoffToken' in result ? result.handoffToken : undefined;
+
       if (onDocumentCompleted) {
         onDocumentCompleted({
           token: recipient.token,
           documentId: mapSecondaryIdToDocumentId(envelope.secondaryId),
           recipientId: recipient.id,
           envelopeId: envelope.id,
+          ...(handoffToken ? { handoffToken } : {}),
         });
 
         await revalidate();
@@ -128,6 +131,20 @@ export const EnvelopeSignerCompleteDialog = () => {
       }
 
       if (envelope.documentMeta.redirectUrl) {
+        if (handoffToken) {
+          try {
+            const parsedRedirect = new URL(envelope.documentMeta.redirectUrl);
+
+            if (parsedRedirect.protocol === 'https:' || parsedRedirect.protocol === 'http:') {
+              parsedRedirect.searchParams.set('handoff', handoffToken);
+              window.location.href = parsedRedirect.toString();
+              return;
+            }
+          } catch {
+            // Fall through to raw redirectUrl when unparseable.
+          }
+        }
+
         window.location.href = envelope.documentMeta.redirectUrl;
       } else {
         window.location.href = `/sign/${recipient.token}/complete`;

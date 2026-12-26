@@ -62,6 +62,7 @@ export const EmbedSignDocumentV2ClientPage = ({
     documentId: number;
     envelopeId: string;
     recipientId: number;
+    handoffToken?: string;
   }) => {
     setHasCompletedDocument(true);
 
