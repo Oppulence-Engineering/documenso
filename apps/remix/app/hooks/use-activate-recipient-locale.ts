@@ -1,4 +1,4 @@
-import { dynamicActivate, getTranslations, resolveSupportedLanguage } from '@documenso/lib/utils/i18n';
+import { getTranslations, resolveSupportedLanguage } from '@documenso/lib/utils/i18n';
 import { i18n } from '@lingui/core';
 import { useEffect } from 'react';
 
@@ -67,7 +67,7 @@ export const useActivateRecipientLocale = (language?: string | null) => {
         return;
       }
 
-      if (restoreLocale && restoreLocale !== resolved) {
+      if (restoreLocale && i18n.locale !== restoreLocale) {
         void getTranslations(restoreLocale)
           .then((messages) => {
             if (cleanupSeq !== localeActivationSeq) {
@@ -83,7 +83,6 @@ export const useActivateRecipientLocale = (language?: string | null) => {
           })
           .catch(() => {
             if (cleanupSeq === localeActivationSeq) {
-              void dynamicActivate(restoreLocale).catch(() => null);
               baselineLocale = null;
               baselineHtmlLang = null;
             }

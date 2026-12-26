@@ -5,7 +5,7 @@ import { RadioGroup, RadioGroupItem } from '@documenso/ui/primitives/radio-group
 import { SignaturePadDialog } from '@documenso/ui/primitives/signature-pad/signature-pad-dialog';
 import { Plural, Trans } from '@lingui/react/macro';
 import { RecipientRole } from '@prisma/client';
-import { useMemo } from 'react';
+import { useId, useMemo } from 'react';
 
 import { useEmbedSigningContext } from '~/components/embed/embed-signing-context';
 
@@ -26,6 +26,7 @@ export default function EnvelopeSignerForm() {
     setSelectedAssistantRecipientId,
   } = useRequiredEnvelopeSigningContext();
 
+  const fullNameId = useId();
   const { isNameLocked, isEmailLocked, onSignatureChanged } = useEmbedSigningContext() || {};
 
   const hasSignatureField = useMemo(() => {
@@ -92,13 +93,13 @@ export default function EnvelopeSignerForm() {
     <fieldset disabled={isSubmitting} className="flex flex-1 flex-col gap-4">
       <div className="flex flex-1 flex-col gap-y-4">
         <div>
-          <Label htmlFor="full-name">
+          <Label htmlFor={fullNameId}>
             <Trans>Full Name</Trans>
           </Label>
 
           <Input
             type="text"
-            id="full-name"
+            id={fullNameId}
             className="mt-2 bg-background"
             value={fullName}
             disabled={isNameLocked}

@@ -10,7 +10,13 @@ import {
   DOCUMENT_CONVERSION_URL,
   type DocumentConversionPdfaFormat,
 } from '../../constants/document-conversion';
-import { assertConversionPayloadSize, assertHtmlNoSsrfReferences, assertValidConvertedPdf } from './guards';
+import {
+  assertConversionPayloadSize,
+  assertHtmlNoSsrfReferences,
+  assertValidConvertedPdf,
+  decodeHtmlAndCssEscapes,
+  stripCssComments,
+} from './guards';
 
 type ConvertDocxToPdfViaGotenbergOptions = {
   buffer: Buffer;
@@ -408,9 +414,16 @@ export const convertHtmlToPdfViaGotenberg = async ({
   assertHtmlNoSsrfReferences(html, textAssetsToScan);
 
   // Prevent raster-magic polyglot assets (e.g. GIF89a{} body{background:url(...)}) from being parsed as CSS.
-  const stylesheetHrefRegex = /<\s*link\b[^>]*rel\s*=\s*["']?[^"'>]*stylesheet[^"'>]*["']?[^>]*>/gi;
-  for (const tagMatch of html.matchAll(stylesheetHrefRegex)) {
-    const hrefMatch = /(?:^|[\s/])href\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i.exec(tagMatch[0]);
+  const linkTagRegex = /<\s*link\b((?:\s|\/)(?:"[^"]*"|'[^']*'|[^>"'])*)>/gi;
+  for (const tagMatch of html.matchAll(linkTagRegex)) {
+    const rawAttrs = tagMatch[1] ?? '';
+    const decodedAttrs = decodeHtmlAndCssEscapes(rawAttrs);
+
+    if (!/(?:^|[\s/"'])rel\s*=\s*["']?[^"'>]*stylesheet\b/i.test(decodedAttrs)) {
+      continue;
+    }
+
+    const hrefMatch = /(?:^|[\s/"'])href\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i.exec(decodedAttrs);
     const href = (hrefMatch?.[1] ?? hrefMatch?.[2] ?? hrefMatch?.[3] ?? '').split(/[?#]/)[0];
 
     if (href && RASTER_IMAGE_EXTENSION.test(href)) {
@@ -422,17 +435,29 @@ export const convertHtmlToPdfViaGotenberg = async ({
     }
   }
 
+  const cssImportRegex = /@import\s+(?:url\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s]+))\s*\)|"([^"]+)"|'([^']+)')/gi;
   for (const textSource of [html, ...textAssetsToScan]) {
-    const strippedCss = textSource.replace(/\/\*[\s\S]*?\*\//g, ' ');
-    for (const imp of strippedCss.matchAll(/@import\s+(?:url\(\s*)?(?:"([^"]+)"|'([^']+)')/gi)) {
-      const target = (imp[1] ?? imp[2] ?? '').split(/[?#]/)[0];
+    const decodedSource = decodeHtmlAndCssEscapes(textSource);
+    const views = [decodedSource, stripCssComments(decodedSource)];
 
-      if (target && RASTER_IMAGE_EXTENSION.test(target)) {
-        throw new AppError('CONVERSION_SSRF_BLOCKED', {
-          message: `Blocked CSS @import reference to raster asset: ${target}`,
-          userMessage: 'Stylesheets must reference valid CSS resources.',
-          statusCode: 422,
-        });
+    for (const styleBlock of textSource.matchAll(
+      /<\s*style\b(?:"[^"]*"|'[^']*'|[^>"'])*>([\s\S]*?)<\s*\/\s*style\s*>/gi,
+    )) {
+      const decodedBlock = decodeHtmlAndCssEscapes(styleBlock[1] ?? '');
+      views.push(decodedBlock, stripCssComments(decodedBlock));
+    }
+
+    for (const view of views) {
+      for (const imp of view.matchAll(cssImportRegex)) {
+        const target = (imp[1] ?? imp[2] ?? imp[3] ?? imp[4] ?? imp[5] ?? '').split(/[?#]/)[0];
+
+        if (target && RASTER_IMAGE_EXTENSION.test(target)) {
+          throw new AppError('CONVERSION_SSRF_BLOCKED', {
+            message: `Blocked CSS @import reference to raster asset: ${target}`,
+            userMessage: 'Stylesheets must reference valid CSS resources.',
+            statusCode: 422,
+          });
+        }
       }
     }
   }

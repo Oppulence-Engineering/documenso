@@ -357,8 +357,14 @@ export const AccessAuth2FAForm = ({ onSubmit, token, error }: AccessAuth2FAFormP
         <div className="space-y-4">
           <div className="flex items-center gap-2">
             {hasMethodChoice && (
-              <Button type="button" variant="ghost" size="sm" onClick={onGoBack}>
-                <ArrowLeftIcon className="h-4 w-4" />
+              <Button
+                type="button"
+                variant="ghost"
+                className="min-h-11 min-w-11 p-0"
+                aria-label={_(msg`Back to verification methods`)}
+                onClick={onGoBack}
+              >
+                <ArrowLeftIcon className="h-4 w-4" aria-hidden="true" />
               </Button>
             )}
 

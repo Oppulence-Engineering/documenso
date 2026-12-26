@@ -152,7 +152,7 @@ export default function SigningCertificate({ loaderData }: Route.ComponentProps)
       .with('TWO_FACTOR_AUTH', () => _(msg`Two-Factor Re-Authentication`))
       .with('PASSWORD', () => _(msg`Password Re-Authentication`))
       .with('PASSKEY', () => _(msg`Passkey Re-Authentication`))
-      .with('EXPLICIT_NONE', () => _(msg`Email`))
+      .with('EXPLICIT_NONE', () => null)
       .with(undefined, () => null)
       .exhaustive();
 

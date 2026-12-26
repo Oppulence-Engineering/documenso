@@ -205,5 +205,23 @@ describe('AWS SESv2 email transport', () => {
     expect(quotedBuilt.input.FromEmailAddress).toBe('"Acme \\"Legal\\", Inc." <legal@acme.example>');
     expect(quotedBuilt.input.Destination?.ToAddresses).toEqual(['"Alice Smith" <alice@acme.example>']);
     expect(quotedBuilt.input.ReplyToAddresses).toEqual(['=?UTF-8?B?QWNtZQ==?= <replies@acme.example>']);
+
+    // Non-ASCII inside a malformed RFC 2047 lookalike must still be encoded, CRLF in object address stripped,
+    // and empty addresses dropped.
+    const edgeBuilt = buildSesv2SendEmailCommandInput(
+      {
+        from: {
+          name: '=?UTF-8?Q?René?=',
+          address: 'sender\r\n@acme.example',
+        },
+        to: [{ name: 'Empty', address: '   ' }, 'Ghost <   >', { name: 'Valid', address: 'valid\n@acme.example' }],
+        subject: 'Edge',
+        text: 'Hello',
+      },
+      {},
+    );
+
+    expect(edgeBuilt.input.FromEmailAddress).toMatch(/^=\?UTF-8\?B\?[A-Za-z0-9+/=]+\?= <sender@acme\.example>$/);
+    expect(edgeBuilt.input.Destination?.ToAddresses).toEqual(['"Valid" <valid@acme.example>']);
   });
 });

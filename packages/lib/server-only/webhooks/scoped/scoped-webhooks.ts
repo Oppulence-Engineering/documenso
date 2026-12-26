@@ -4,6 +4,7 @@ import { WebhookScope } from '@prisma/client';
 
 import { ORGANISATION_MEMBER_ROLE_PERMISSIONS_MAP } from '../../../constants/organisations';
 import { AppError, AppErrorCode } from '../../../errors/app-error';
+import { WEBHOOK_VERSION } from '../../../types/webhook-v2';
 import { buildOrganisationWhereQuery } from '../../../utils/organisations';
 
 export type ScopedWebhookData = {
@@ -29,7 +30,9 @@ export const assertCanManageOrganisationWebhooks = async ({ userId, organisation
       userId,
       roles: ORGANISATION_MEMBER_ROLE_PERMISSIONS_MAP['MANAGE_ORGANISATION'],
     }),
-    select: { id: true },
+    select: {
+      id: true,
+    },
   });
 
   if (!organisation) {
@@ -40,7 +43,7 @@ export const assertCanManageOrganisationWebhooks = async ({ userId, organisation
 };
 
 /*
- * Organisation-scoped webhooks
+ * Organisation-scoped webhooks (V1 only; V2 subscriptions use dedicated V2 routes)
  */
 
 export const createOrganisationWebhook = async ({
@@ -51,7 +54,13 @@ export const createOrganisationWebhook = async ({
   await assertCanManageOrganisationWebhooks({ userId, organisationId });
 
   return await prisma.webhook.create({
-    data: { ...data, scope: WebhookScope.ORGANISATION, userId, organisationId },
+    data: {
+      ...data,
+      version: WEBHOOK_VERSION.V1,
+      scope: WebhookScope.ORGANISATION,
+      userId,
+      organisationId,
+    },
   });
 };
 
@@ -59,8 +68,14 @@ export const findOrganisationWebhooks = async ({ userId, organisationId }: Organ
   await assertCanManageOrganisationWebhooks({ userId, organisationId });
 
   return await prisma.webhook.findMany({
-    where: { scope: WebhookScope.ORGANISATION, organisationId },
-    orderBy: { createdAt: 'desc' },
+    where: {
+      version: WEBHOOK_VERSION.V1,
+      scope: WebhookScope.ORGANISATION,
+      organisationId,
+    },
+    orderBy: {
+      createdAt: 'desc',
+    },
   });
 };
 
@@ -72,7 +87,12 @@ export const getOrganisationWebhookById = async ({
   await assertCanManageOrganisationWebhooks({ userId, organisationId });
 
   return await prisma.webhook.findFirstOrThrow({
-    where: { id, scope: WebhookScope.ORGANISATION, organisationId },
+    where: {
+      id,
+      version: WEBHOOK_VERSION.V1,
+      scope: WebhookScope.ORGANISATION,
+      organisationId,
+    },
   });
 };
 
@@ -85,7 +105,12 @@ export const editOrganisationWebhook = async ({
   await assertCanManageOrganisationWebhooks({ userId, organisationId });
 
   return await prisma.webhook.update({
-    where: { id, scope: WebhookScope.ORGANISATION, organisationId },
+    where: {
+      id,
+      version: WEBHOOK_VERSION.V1,
+      scope: WebhookScope.ORGANISATION,
+      organisationId,
+    },
     data,
   });
 };
@@ -94,42 +119,69 @@ export const deleteOrganisationWebhook = async ({ id, userId, organisationId }: 
   await assertCanManageOrganisationWebhooks({ userId, organisationId });
 
   return await prisma.webhook.delete({
-    where: { id, scope: WebhookScope.ORGANISATION, organisationId },
+    where: {
+      id,
+      version: WEBHOOK_VERSION.V1,
+      scope: WebhookScope.ORGANISATION,
+      organisationId,
+    },
   });
 };
 
 /*
- * Instance-scoped webhooks. Authorization is the caller's job (adminProcedure).
+ * Instance-scoped webhooks (V1 only). Authorization is the caller's job (adminProcedure).
  */
 
 export const createInstanceWebhook = async ({ userId, ...data }: ScopedWebhookData & { userId: number }) => {
   return await prisma.webhook.create({
-    data: { ...data, scope: WebhookScope.INSTANCE, userId },
+    data: {
+      ...data,
+      version: WEBHOOK_VERSION.V1,
+      scope: WebhookScope.INSTANCE,
+      userId,
+    },
   });
 };
 
 export const findInstanceWebhooks = async () => {
   return await prisma.webhook.findMany({
-    where: { scope: WebhookScope.INSTANCE },
-    orderBy: { createdAt: 'desc' },
+    where: {
+      version: WEBHOOK_VERSION.V1,
+      scope: WebhookScope.INSTANCE,
+    },
+    orderBy: {
+      createdAt: 'desc',
+    },
   });
 };
 
 export const getInstanceWebhookById = async ({ id }: { id: string }) => {
   return await prisma.webhook.findFirstOrThrow({
-    where: { id, scope: WebhookScope.INSTANCE },
+    where: {
+      id,
+      version: WEBHOOK_VERSION.V1,
+      scope: WebhookScope.INSTANCE,
+    },
   });
 };
 
 export const editInstanceWebhook = async ({ id, data }: { id: string; data: ScopedWebhookData }) => {
   return await prisma.webhook.update({
-    where: { id, scope: WebhookScope.INSTANCE },
+    where: {
+      id,
+      version: WEBHOOK_VERSION.V1,
+      scope: WebhookScope.INSTANCE,
+    },
     data,
   });
 };
 
 export const deleteInstanceWebhook = async ({ id }: { id: string }) => {
   return await prisma.webhook.delete({
-    where: { id, scope: WebhookScope.INSTANCE },
+    where: {
+      id,
+      version: WEBHOOK_VERSION.V1,
+      scope: WebhookScope.INSTANCE,
+    },
   });
 };

@@ -36,6 +36,17 @@ type PublicVerifyApiResponse =
       status: null;
     };
 
+export function headers({ loaderHeaders, parentHeaders }: Route.HeadersArgs) {
+  const responseHeaders = new Headers(parentHeaders);
+  const retryAfter = loaderHeaders.get('Retry-After');
+
+  if (retryAfter) {
+    responseHeaders.set('Retry-After', retryAfter);
+  }
+
+  return responseHeaders;
+}
+
 /**
  * Public cryptographic verification lookup endpoint for completion certificate QR codes
  * (`/verify?id=<envelopeId>`) and client-side zero-upload SHA-256 PDF verification.
@@ -252,7 +263,7 @@ export default function VerifyEnvelopeSealPage({ loaderData }: Route.ComponentPr
           }}
           onDragLeave={() => setIsDragOver(false)}
           onDrop={onDrop}
-          className={`flex min-h-[140px] cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed p-6 text-center transition-colors ${
+          className={`flex min-h-[140px] cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed p-6 text-center transition-colors focus-within:border-primary focus-within:ring-2 focus-within:ring-primary focus-within:ring-offset-2 ${
             isDragOver ? 'border-primary bg-primary/5' : 'border-muted-foreground/30 hover:border-primary/60'
           }`}
         >
@@ -301,99 +312,104 @@ export default function VerifyEnvelopeSealPage({ loaderData }: Route.ComponentPr
           </div>
         )}
 
-        {verificationResult && (
-          <div
-            data-testid={verificationResult.verified ? 'verify-result-valid' : 'verify-result-tampered'}
-            className={`mt-6 rounded-lg border p-4 ${
-              verificationResult.verified
-                ? 'border-emerald-500/40 bg-emerald-500/5'
-                : 'border-destructive/40 bg-destructive/5'
-            }`}
-          >
-            {verificationResult.verified ? (
-              <>
-                <div className="mb-3 flex items-center gap-2 text-emerald-600 dark:text-emerald-400">
-                  <CheckCircle2Icon className="h-5 w-5" />
-                  <h2 className="font-semibold text-base">
-                    <Trans>Document Verified — Zero Tampering Detected</Trans>
-                  </h2>
+        <div aria-live="polite" aria-atomic="true">
+          {verificationResult && (
+            <div
+              role={verificationResult.verified ? 'status' : 'alert'}
+              data-testid={verificationResult.verified ? 'verify-result-valid' : 'verify-result-tampered'}
+              className={`mt-6 rounded-lg border p-4 ${
+                verificationResult.verified
+                  ? 'border-emerald-500/40 bg-emerald-500/5'
+                  : 'border-destructive/40 bg-destructive/5'
+              }`}
+            >
+              {verificationResult.verified ? (
+                <>
+                  <div className="mb-3 flex items-center gap-2 text-emerald-600 dark:text-emerald-400">
+                    <CheckCircle2Icon className="h-5 w-5" />
+                    <h2 className="font-semibold text-base">
+                      <Trans>Document Verified — Zero Tampering Detected</Trans>
+                    </h2>
+                  </div>
+                  <dl className="space-y-2 text-sm">
+                    <div>
+                      <dt className="font-medium text-muted-foreground">
+                        <Trans>Envelope UUID</Trans>
+                      </dt>
+                      <dd className="break-all font-mono text-xs">{verificationResult.envelopeUuid}</dd>
+                    </div>
+                    <div>
+                      <dt className="font-medium text-muted-foreground">
+                        <Trans>Status</Trans>
+                      </dt>
+                      <dd>{verificationResult.status}</dd>
+                    </div>
+                    <div>
+                      <dt className="font-medium text-muted-foreground">
+                        <Trans>Completed At (UTC)</Trans>
+                      </dt>
+                      <dd>{verificationResult.completedAt}</dd>
+                    </div>
+                    <div>
+                      <dt className="font-medium text-muted-foreground">
+                        <Trans>Signer Count</Trans>
+                      </dt>
+                      <dd>{verificationResult.signerCount}</dd>
+                    </div>
+                    <div>
+                      <dt className="font-medium text-muted-foreground">
+                        <Trans>Computed Local SHA-256</Trans>
+                      </dt>
+                      <dd className="break-all font-mono text-xs">{verificationResult.sha256}</dd>
+                    </div>
+                    {verificationResult.aatlCertThumbprint && (
+                      <div>
+                        <dt className="font-medium text-muted-foreground">
+                          <Trans>AATL Signing Certificate Thumbprint</Trans>
+                        </dt>
+                        <dd className="break-all font-mono text-xs">{verificationResult.aatlCertThumbprint}</dd>
+                      </div>
+                    )}
+                    {verificationResult.tsaSerial && (
+                      <div>
+                        <dt className="font-medium text-muted-foreground">
+                          <Trans>TSA Serial</Trans>
+                        </dt>
+                        <dd className="break-all font-mono text-xs">{verificationResult.tsaSerial}</dd>
+                      </div>
+                    )}
+                    {verificationResult.tsaUrl && (
+                      <div>
+                        <dt className="font-medium text-muted-foreground">
+                          <Trans>Timestamp Authority</Trans>
+                        </dt>
+                        <dd className="break-all font-mono text-xs">{verificationResult.tsaUrl}</dd>
+                      </div>
+                    )}
+                  </dl>
+                </>
+              ) : (
+                <div className="flex items-start gap-3 text-destructive">
+                  <ShieldAlertIcon className="mt-0.5 h-5 w-5 shrink-0" />
+                  <div>
+                    <h2 className="font-semibold text-base">
+                      <Trans>Tamper Detected or Unrecognized Document</Trans>
+                    </h2>
+                    <p className="mt-1 text-sm">
+                      <Trans>
+                        No sealed cryptographic proof matches this PDF&apos;s SHA-256 digest. Even a single modified
+                        byte invalidates verification.
+                      </Trans>
+                    </p>
+                    <p className="mt-2 break-all font-mono text-muted-foreground text-xs">
+                      {verificationResult.sha256}
+                    </p>
+                  </div>
                 </div>
-                <dl className="space-y-2 text-sm">
-                  <div>
-                    <dt className="font-medium text-muted-foreground">
-                      <Trans>Envelope UUID</Trans>
-                    </dt>
-                    <dd className="break-all font-mono text-xs">{verificationResult.envelopeUuid}</dd>
-                  </div>
-                  <div>
-                    <dt className="font-medium text-muted-foreground">
-                      <Trans>Status</Trans>
-                    </dt>
-                    <dd>{verificationResult.status}</dd>
-                  </div>
-                  <div>
-                    <dt className="font-medium text-muted-foreground">
-                      <Trans>Completed At (UTC)</Trans>
-                    </dt>
-                    <dd>{verificationResult.completedAt}</dd>
-                  </div>
-                  <div>
-                    <dt className="font-medium text-muted-foreground">
-                      <Trans>Signer Count</Trans>
-                    </dt>
-                    <dd>{verificationResult.signerCount}</dd>
-                  </div>
-                  <div>
-                    <dt className="font-medium text-muted-foreground">
-                      <Trans>Computed Local SHA-256</Trans>
-                    </dt>
-                    <dd className="break-all font-mono text-xs">{verificationResult.sha256}</dd>
-                  </div>
-                  {verificationResult.aatlCertThumbprint && (
-                    <div>
-                      <dt className="font-medium text-muted-foreground">
-                        <Trans>AATL Signing Certificate Thumbprint</Trans>
-                      </dt>
-                      <dd className="break-all font-mono text-xs">{verificationResult.aatlCertThumbprint}</dd>
-                    </div>
-                  )}
-                  {verificationResult.tsaSerial && (
-                    <div>
-                      <dt className="font-medium text-muted-foreground">
-                        <Trans>TSA Serial</Trans>
-                      </dt>
-                      <dd className="break-all font-mono text-xs">{verificationResult.tsaSerial}</dd>
-                    </div>
-                  )}
-                  {verificationResult.tsaUrl && (
-                    <div>
-                      <dt className="font-medium text-muted-foreground">
-                        <Trans>Timestamp Authority</Trans>
-                      </dt>
-                      <dd className="break-all font-mono text-xs">{verificationResult.tsaUrl}</dd>
-                    </div>
-                  )}
-                </dl>
-              </>
-            ) : (
-              <div className="flex items-start gap-3 text-destructive">
-                <ShieldAlertIcon className="mt-0.5 h-5 w-5 shrink-0" />
-                <div>
-                  <h2 className="font-semibold text-base">
-                    <Trans>Tamper Detected or Unrecognized Document</Trans>
-                  </h2>
-                  <p className="mt-1 text-sm">
-                    <Trans>
-                      No sealed cryptographic proof matches this PDF&apos;s SHA-256 digest. Even a single modified byte
-                      invalidates verification.
-                    </Trans>
-                  </p>
-                  <p className="mt-2 break-all font-mono text-muted-foreground text-xs">{verificationResult.sha256}</p>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
       {envelopeId && (

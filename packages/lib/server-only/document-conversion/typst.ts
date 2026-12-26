@@ -83,22 +83,30 @@ const isWasmBinary = (buf: Buffer): boolean => {
   return buf.length >= 4 && buf[0] === 0x00 && buf[1] === 0x61 && buf[2] === 0x73 && buf[3] === 0x6d;
 };
 
-// Reject Typst directives that attempt filesystem traversal, dynamic eval/wasm plugins (including aliases), or external packages.
+// Reject Typst directives that attempt filesystem traversal, dynamic eval/wasm plugins (including aliases/std.*), or external packages.
+// Typst identifiers are lowercase and case-sensitive; scoping to code/directive syntax avoids false positives on prose/headings.
 const TYPST_DISALLOWED_PATTERNS = [
   /(?:#|\b)(?:read|include|import|image|csv|json|toml|yaml|xml|bytes)\s*\([^)]*(?:\.\.|\/etc\/|\/proc\/|\/sys\/|file:\/\/|@preview\/|@local\/)/i,
-  /(?:#|\b)(?:include|import)\s+["'][^"']*(?:\.\.|\/etc\/|\/proc\/|\/sys\/|file:\/\/|@preview\/|@local\/)/i,
-  /["']@(?:preview|local)\/[^"']+["']/i,
-  /(?:#|\b)(?:eval|plugin)\s*\(/i,
-  /(?:[=:(,[{;]|#)\s*(?:eval|plugin)\b/i,
-  /\b(?:eval|plugin)\s*\./i,
+  /(?:#|[;{]\s*)(?:include|import)\s+["'][^"']*(?:\.\.|\/etc\/|\/proc\/|\/sys\/|file:\/\/|@preview\/|@local\/)/,
+  /["']@(?:preview|local)\/[^"']+["']/,
+  /#\s*(?:eval|plugin)\b/,
+  /\b(?:eval|plugin)\s*\(/,
+  /(?:\.|::)\s*(?:eval|plugin)\b/,
+  /#let\b[^;\n]*=\s*(?:eval|plugin)\b/,
+  /(?:[(,[{;])\s*(?:eval|plugin)\b/,
+  /\b(?:eval|plugin)\s*\.\s*[a-zA-Z_]/,
 ];
 
 const hasNonTypIncludeOrImport = (source: string): boolean => {
-  const includeOrImportRegex = /(?:#|\b)(?:include|import)\s*(?:\(\s*)?["']([^"']+)["']/gi;
+  // In Typst, include/import execute after `#` in markup mode or after `{`/`;` inside code blocks.
+  // Require a static quoted `.typ` filename literal to prevent dynamic `#include f` of raster polyglots.
+  const directiveRegex = /(?:#|[;{]\s*)(?:include|import)\b(?:\s*\(\s*|\s+)([^\n;]+)/g;
 
-  for (const match of source.matchAll(includeOrImportRegex)) {
-    const target = match[1]?.trim().toLowerCase() ?? '';
-    if (!target.endsWith('.typ')) {
+  for (const match of source.matchAll(directiveRegex)) {
+    const rest = match[1]?.trim() ?? '';
+    const literalMatch = /^["']([^"']+)["']/.exec(rest);
+
+    if (!literalMatch || !literalMatch[1].trim().toLowerCase().endsWith('.typ')) {
       return true;
     }
   }

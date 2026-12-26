@@ -320,6 +320,20 @@ describe('Pluggable SMS OTP delivery webhook & rate limiting', () => {
     });
     expect(firstUse).toBe(true);
 
+    // Cleared dispatch marker blocks immediate reuse, and even if re-marked, replayStore must reject the consumed code.
+    const clearedMarkerReplay = await verifySmsOtpCode({
+      envelopeId: 'env_sms_bf',
+      recipientId: 202,
+      code,
+      now: now + 61_000,
+      encryptionKey: TEST_ENCRYPTION_KEY,
+      counterStore: freshCounter,
+      dispatchMarkerStore,
+      replayStore: createInMemoryReplayStore(),
+    });
+    expect(clearedMarkerReplay).toBe(false);
+
+    await dispatchMarkerStore.markDispatched('env_sms_bf', 202, counter, 600);
     const replayAttempt = await verifySmsOtpCode({
       envelopeId: 'env_sms_bf',
       recipientId: 202,
@@ -332,6 +346,8 @@ describe('Pluggable SMS OTP delivery webhook & rate limiting', () => {
     });
     expect(replayAttempt).toBe(false);
 
+    const expiredMarkerStore = createInMemoryDispatchMarkerStore();
+    await expiredMarkerStore.markDispatched('env_sms_bf', 202, counter, 600);
     const expiredAttempt = await verifySmsOtpCode({
       envelopeId: 'env_sms_bf',
       recipientId: 202,
@@ -339,7 +355,7 @@ describe('Pluggable SMS OTP delivery webhook & rate limiting', () => {
       now: now + SMS_OTP_TTL_MS + 60_000,
       encryptionKey: TEST_ENCRYPTION_KEY,
       counterStore: createInMemoryCounterStore(),
-      dispatchMarkerStore,
+      dispatchMarkerStore: expiredMarkerStore,
       replayStore: createInMemoryReplayStore(),
     });
     expect(expiredAttempt).toBe(false);

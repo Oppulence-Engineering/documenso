@@ -550,6 +550,7 @@ export type HandleSesSnsWebhookOptions = {
   allowedTopicArns?: string[];
   nowMs?: number;
   dedupMessageId?: (messageId: string, nowMs: number) => Promise<boolean> | boolean;
+  releaseMessageId?: (messageId: string) => Promise<void> | void;
   fetchCertificate?: (certUrl: string) => Promise<string>;
   confirmSubscription?: (subscribeUrl: string) => Promise<void>;
   findReceivers?: (teamId: number | null) => Promise<{
@@ -714,13 +715,29 @@ export const handleSesSnsWebhook = async (
         }
       });
 
-    // Confirm before recording MessageId so transient SubscribeURL failures remain retryable by AWS SNS.
-    await confirm(envelope.SubscribeURL!);
+    const isFreshSubscription = options.dedupMessageId
+      ? await options.dedupMessageId(envelope.MessageId, nowMs)
+      : await claimSnsMessageId(envelope.TopicArn, envelope.MessageId, nowMs);
 
-    if (options.dedupMessageId) {
-      await options.dedupMessageId(envelope.MessageId, nowMs);
-    } else {
-      await claimSnsMessageId(envelope.TopicArn, envelope.MessageId, nowMs);
+    if (!isFreshSubscription) {
+      return {
+        ok: true,
+        action: 'ignored',
+        dispatchedCount: 0,
+        failedCount: 0,
+      };
+    }
+
+    try {
+      await confirm(envelope.SubscribeURL!);
+    } catch (err) {
+      if (options.releaseMessageId) {
+        await options.releaseMessageId(envelope.MessageId);
+      } else if (!options.dedupMessageId) {
+        await releaseSnsMessageIdClaim(envelope.TopicArn, envelope.MessageId);
+      }
+
+      throw err;
     }
 
     return {
@@ -813,7 +830,9 @@ export const handleSesSnsWebhook = async (
       }
     }
   } catch (err) {
-    if (!options.dedupMessageId) {
+    if (options.releaseMessageId) {
+      await options.releaseMessageId(envelope.MessageId);
+    } else if (!options.dedupMessageId) {
       await releaseSnsMessageIdClaim(envelope.TopicArn, envelope.MessageId);
     }
 
@@ -821,7 +840,9 @@ export const handleSesSnsWebhook = async (
   }
 
   if (dispatchedCount === 0 && failedCount > 0) {
-    if (!options.dedupMessageId) {
+    if (options.releaseMessageId) {
+      await options.releaseMessageId(envelope.MessageId);
+    } else if (!options.dedupMessageId) {
       await releaseSnsMessageIdClaim(envelope.TopicArn, envelope.MessageId);
     }
 

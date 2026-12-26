@@ -177,15 +177,17 @@ export const DocumentSigningMobileWidget = () => {
               <div className="flex items-center gap-3">
                 {recipient.role !== RecipientRole.VIEWER && (
                   <Button
+                    type="button"
                     variant="outline"
                     onClick={() => setIsExpanded(!isExpanded)}
                     className="flex min-h-11 min-w-11 items-center justify-center p-0"
                     aria-label={isExpanded ? 'Collapse' : 'Expand'}
+                    aria-expanded={isExpanded}
                   >
                     {isExpanded ? (
-                      <LucideChevronDown className="h-5 w-5 flex-shrink-0 text-muted-foreground" />
+                      <LucideChevronDown className="h-5 w-5 flex-shrink-0 text-muted-foreground" aria-hidden="true" />
                     ) : (
-                      <LucideChevronUp className="h-5 w-5 flex-shrink-0 text-muted-foreground" />
+                      <LucideChevronUp className="h-5 w-5 flex-shrink-0 text-muted-foreground" aria-hidden="true" />
                     )}
                   </Button>
                 )}

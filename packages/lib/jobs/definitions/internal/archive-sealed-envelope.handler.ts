@@ -1,10 +1,10 @@
 import { prisma } from '@documenso/prisma';
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 
 import { NEXT_PRIVATE_USE_PLAYWRIGHT_PDF } from '../../../constants/app';
 import { getCertificatePdf } from '../../../server-only/htmltopdf/get-certificate-pdf';
 import { generateCertificatePdf } from '../../../server-only/pdf/generate-certificate-pdf';
-import { ZEnvelopeSealProofSchema } from '../../../types/seal-proof';
+import { sha256Hex, ZEnvelopeSealProofSchema } from '../../../types/seal-proof';
 import { getFileServerSide } from '../../../universal/upload/get-file.server';
 import {
   archiveSealedEnvelopeArtifacts,
@@ -32,50 +32,59 @@ export const run = async ({ payload }: { payload: TArchiveSealedEnvelopeJobDefin
     };
   }
 
-  const envelope = await prisma.envelope.findUnique({
-    where: {
-      id: payload.envelopeId,
-    },
-    include: {
-      team: {
-        select: {
-          id: true,
-          organisationId: true,
-        },
-      },
-      user: {
-        select: {
-          name: true,
-          email: true,
-        },
-      },
-      documentMeta: true,
-      recipients: true,
-      fields: {
-        select: {
-          id: true,
-          type: true,
-          secondaryId: true,
-          recipientId: true,
-          signature: {
-            select: {
-              signatureImageAsBase64: true,
-              typedSignature: true,
-            },
-          },
-        },
-      },
-      envelopeItems: {
-        orderBy: {
-          order: 'asc',
+  // Short read-only RepeatableRead snapshot guarantees envelopeItems/documentData and sealProof
+  // come from the same committed seal even under concurrent resealing (zero external I/O in tx).
+  const envelope = await prisma.$transaction(
+    async (tx) => {
+      return await tx.envelope.findUnique({
+        where: {
+          id: payload.envelopeId,
         },
         include: {
-          documentData: true,
+          team: {
+            select: {
+              id: true,
+              organisationId: true,
+            },
+          },
+          user: {
+            select: {
+              name: true,
+              email: true,
+            },
+          },
+          documentMeta: true,
+          recipients: true,
+          fields: {
+            select: {
+              id: true,
+              type: true,
+              secondaryId: true,
+              recipientId: true,
+              signature: {
+                select: {
+                  signatureImageAsBase64: true,
+                  typedSignature: true,
+                },
+              },
+            },
+          },
+          envelopeItems: {
+            orderBy: {
+              order: 'asc',
+            },
+            include: {
+              documentData: true,
+            },
+          },
+          sealProof: true,
         },
-      },
-      sealProof: true,
+      });
     },
-  });
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+    },
+  );
 
   if (!envelope || !envelope.team || !envelope.sealProof) {
     logger.warn({
@@ -106,18 +115,50 @@ export const run = async ({ payload }: { payload: TArchiveSealedEnvelopeJobDefin
     };
   }
 
+  const proofItemsById = new Map(parsedProof.items.map((item) => [item.envelopeItemId, item]));
   const sealedPdfs: Array<{
     artifactName: string;
     bytes: Buffer;
   }> = [];
 
-  for (const item of envelope.envelopeItems) {
-    const fileBytes = await getFileServerSide(item.documentData);
+  let hasDigestMismatch = envelope.envelopeItems.length !== parsedProof.items.length;
 
-    sealedPdfs.push({
-      artifactName: envelope.envelopeItems.length === 1 ? 'sealed.pdf' : `sealed-${item.id}.pdf`,
-      bytes: Buffer.from(fileBytes),
+  if (!hasDigestMismatch) {
+    for (const item of envelope.envelopeItems) {
+      const expectedProofItem = proofItemsById.get(item.id);
+      const fileBytes = await getFileServerSide(item.documentData);
+      const bytes = Buffer.from(fileBytes);
+
+      if (!expectedProofItem || sha256Hex(bytes) !== expectedProofItem.postSealSha256) {
+        hasDigestMismatch = true;
+        break;
+      }
+
+      sealedPdfs.push({
+        artifactName: envelope.envelopeItems.length === 1 ? 'sealed.pdf' : `sealed-${item.id}.pdf`,
+        bytes,
+      });
+    }
+  }
+
+  if (hasDigestMismatch) {
+    logger.warn({
+      msg: 'Aborting archival upload because fetched sealed PDF bytes did not match seal proof digest',
+      envelopeId: envelope.id,
+      postSealSha256: parsedProof.postSealSha256,
     });
+
+    await jobs.triggerJob({
+      name: 'internal.archive-sealed-envelope',
+      payload: {
+        envelopeId: envelope.id,
+      },
+    });
+
+    return {
+      archived: false,
+      skipped: true,
+    };
   }
 
   let completionCertPdf: Buffer | null = null;

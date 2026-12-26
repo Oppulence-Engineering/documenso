@@ -237,6 +237,9 @@ describe('AWS SES SNS bounce webhook ingestion', () => {
       seen.add(messageId);
       return true;
     };
+    const releaseMessageId = async (messageId: string) => {
+      seen.delete(messageId);
+    };
 
     let attempt = 0;
 
@@ -245,6 +248,7 @@ describe('AWS SES SNS bounce webhook ingestion', () => {
         allowedTopicArns: ['arn:aws:sns:us-east-1:123456789012:documenso-ses-bounces'],
         nowMs: testNowMs,
         dedupMessageId,
+        releaseMessageId,
         fetchCertificate: async () => PUBLIC_KEY_PEM,
         confirmSubscription: async () => {
           attempt += 1;
@@ -257,6 +261,7 @@ describe('AWS SES SNS bounce webhook ingestion', () => {
       allowedTopicArns: ['arn:aws:sns:us-east-1:123456789012:documenso-ses-bounces'],
       nowMs: testNowMs,
       dedupMessageId,
+      releaseMessageId,
       fetchCertificate: async () => PUBLIC_KEY_PEM,
       confirmSubscription: async () => {
         attempt += 1;
@@ -267,6 +272,25 @@ describe('AWS SES SNS bounce webhook ingestion', () => {
     expect(retryResult).toEqual({
       ok: true,
       action: 'subscription_confirmed',
+      dispatchedCount: 0,
+      failedCount: 0,
+    });
+
+    const replayAfterSuccess = await handleSesSnsWebhook(JSON.stringify(signedSub), {
+      allowedTopicArns: ['arn:aws:sns:us-east-1:123456789012:documenso-ses-bounces'],
+      nowMs: testNowMs,
+      dedupMessageId,
+      releaseMessageId,
+      fetchCertificate: async () => PUBLIC_KEY_PEM,
+      confirmSubscription: async () => {
+        attempt += 1;
+      },
+    });
+
+    expect(attempt).toBe(2);
+    expect(replayAfterSuccess).toEqual({
+      ok: true,
+      action: 'ignored',
       dispatchedCount: 0,
       failedCount: 0,
     });

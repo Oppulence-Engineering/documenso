@@ -369,6 +369,7 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
     },
     select: {
       signingStatus: true,
+      expiresAt: true,
       authOptions: true,
       envelope: {
         select: {
@@ -411,6 +412,7 @@ export async function loader(loaderArgs: Route.LoaderArgs) {
 
   const isNonTerminal2FARecipient =
     foundRecipient.signingStatus === SigningStatus.NOT_SIGNED &&
+    !isRecipientExpired(foundRecipient) &&
     !foundRecipient.envelope.deletedAt &&
     foundRecipient.envelope.status === DocumentStatus.PENDING &&
     (foundAccessAuth.includes(DocumentAccessAuth.TWO_FACTOR_AUTH) ||

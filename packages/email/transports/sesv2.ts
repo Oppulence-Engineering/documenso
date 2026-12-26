@@ -63,7 +63,9 @@ type FormattedAddress = {
   formatted: string;
 };
 
-const PRE_ENCODED_RFC2047_REGEX = /^=\?[^?\s]+\?[BbQq]\?[^?\s]+\?=(?:\s+=\?[^?\s]+\?[BbQq]\?[^?\s]+\?=)*$/;
+const PRE_ENCODED_RFC2047_REGEX =
+  /^=\?[A-Za-z0-9!#$%&'*+\-^_`{|}~]+\?[BbQq]\?[\x21-\x3E\x40-\x7E]+\?=(?:[ \t]+=\?[A-Za-z0-9!#$%&'*+\-^_`{|}~]+\?[BbQq]\?[\x21-\x3E\x40-\x7E]+\?=)*$/;
+const SINGLE_QUOTED_STRING_REGEX = /^"(?:[^"\\]|\\.)*"$/;
 const RFC2047_MAX_UTF8_BYTES_PER_WORD = 45;
 
 const formatDisplayName = (name: string | undefined): string => {
@@ -172,30 +174,42 @@ const formatAddressList = (address: NodeMailerAddress): FormattedAddress[] => {
   if (typeof address === 'string') {
     const entries = splitAddressHeader(address);
 
-    return entries.map((entry) => {
+    return entries.flatMap((entry) => {
       const angleMatch = /^(.*)<([^>]+)>$/s.exec(entry);
 
       if (angleMatch) {
         const trimmedDisplay = angleMatch[1].trim();
-        const rawDisplay =
-          trimmedDisplay.startsWith('"') && trimmedDisplay.endsWith('"') && trimmedDisplay.length >= 2
-            ? trimmedDisplay.slice(1, -1).replace(/\\(.)/g, '$1')
-            : trimmedDisplay;
+        const rawDisplay = SINGLE_QUOTED_STRING_REGEX.test(trimmedDisplay)
+          ? trimmedDisplay.slice(1, -1).replace(/\\(.)/g, '$1')
+          : trimmedDisplay;
         const rawEmail = angleMatch[2].replace(/[\r\n]+/g, '').trim();
+
+        if (!rawEmail) {
+          return [];
+        }
+
         const encodedName = formatDisplayName(rawDisplay);
 
-        return {
-          rawEmail,
-          formatted: encodedName ? `${encodedName} <${rawEmail}>` : rawEmail,
-        };
+        return [
+          {
+            rawEmail,
+            formatted: encodedName ? `${encodedName} <${rawEmail}>` : rawEmail,
+          },
+        ];
       }
 
       const sanitized = entry.replace(/[\r\n]+/g, '').trim();
 
-      return {
-        rawEmail: sanitized,
-        formatted: sanitized,
-      };
+      if (!sanitized) {
+        return [];
+      }
+
+      return [
+        {
+          rawEmail: sanitized,
+          formatted: sanitized,
+        },
+      ];
     });
   }
 
@@ -211,7 +225,11 @@ const formatAddressList = (address: NodeMailerAddress): FormattedAddress[] => {
     return [];
   }
 
-  const cleanEmail = address.address.trim();
+  const cleanEmail = address.address.replace(/[\r\n]+/g, '').trim();
+
+  if (!cleanEmail) {
+    return [];
+  }
   const encodedName = formatDisplayName(address.name);
 
   return [

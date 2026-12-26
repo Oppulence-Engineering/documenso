@@ -44,7 +44,8 @@ export const useSigningDraftAutosave = ({
   onReplayOfflineOpRef.current = onReplayOfflineOp;
   const pendingOpsRef = useRef(pendingOps);
   pendingOpsRef.current = pendingOps;
-  const isFlushingRef = useRef(false);
+  const flushEpochRef = useRef(0);
+  const activeFlushEpochRef = useRef<number | null>(null);
   const isClearedRef = useRef(false);
 
   const currentKey = `${envelopeId}:${recipientId}`;
@@ -52,6 +53,13 @@ export const useSigningDraftAutosave = ({
   currentKeyRef.current = currentKey;
 
   useEffect(() => {
+    return () => {
+      flushEpochRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    flushEpochRef.current += 1;
     isClearedRef.current = false;
     const storage = getSafeSessionStorage();
 
@@ -98,20 +106,21 @@ export const useSigningDraftAutosave = ({
 
   const flushPendingOps = useCallback(async () => {
     const replay = onReplayOfflineOpRef.current;
+    const myEpoch = flushEpochRef.current;
 
-    if (!replay || isFlushingRef.current || pendingOpsRef.current.length === 0) {
+    if (!replay || activeFlushEpochRef.current === myEpoch || pendingOpsRef.current.length === 0) {
       return;
     }
 
     const flushKey = currentKeyRef.current;
-    isFlushingRef.current = true;
+    activeFlushEpochRef.current = myEpoch;
 
     try {
       const snapshot = [...pendingOpsRef.current];
       const succeededKeys = new Set<string>();
 
       for (const op of snapshot) {
-        if (currentKeyRef.current !== flushKey || isClearedRef.current) {
+        if (flushEpochRef.current !== myEpoch || currentKeyRef.current !== flushKey || isClearedRef.current) {
           return;
         }
 
@@ -123,7 +132,7 @@ export const useSigningDraftAutosave = ({
         }
       }
 
-      if (currentKeyRef.current !== flushKey || isClearedRef.current) {
+      if (flushEpochRef.current !== myEpoch || currentKeyRef.current !== flushKey || isClearedRef.current) {
         return;
       }
 
@@ -138,7 +147,9 @@ export const useSigningDraftAutosave = ({
         });
       }
     } finally {
-      isFlushingRef.current = false;
+      if (activeFlushEpochRef.current === myEpoch) {
+        activeFlushEpochRef.current = null;
+      }
     }
   }, [t, toast]);
 
@@ -191,6 +202,7 @@ export const useSigningDraftAutosave = ({
   }, []);
 
   const clearDraft = useCallback(() => {
+    flushEpochRef.current += 1;
     isClearedRef.current = true;
     clearSigningSessionDraft(getSafeSessionStorage(), envelopeId, recipientId);
     setPendingOps([]);

@@ -7,19 +7,26 @@ import { DOCUMENT_CONVERSION_MAX_BYTES, DOCUMENT_CONVERSION_MAX_PAGES } from '..
 const ALLOWED_NETWORK_SCHEMES = new Set(['http:', 'https:']);
 const ALLOWED_NON_NETWORK_SCHEMES = new Set(['mailto:', 'tel:']);
 const SAFE_RASTER_DATA_URI = /^data:image\/(?:png|jpeg|jpg|gif|webp);base64,/i;
-const DISALLOWED_HTML_PATTERNS = [
-  /<\s*script\b/i,
-  /<\s*(?:iframe|object|embed|base|animate|set|foreignobject)\b/i,
-  /<\s*meta\b[^>]*http-equiv\s*=\s*["']?\s*refresh\b/i,
-];
+const DISALLOWED_HTML_PATTERNS = [/<\s*script\b/i, /<\s*(?:iframe|object|embed|base|animate|set|foreignobject)\b/i];
 
-const hasDisallowedTagAttribute = (source: string): boolean => {
-  const openingTagRegex = /<[a-z][a-z0-9:-]*([\s/][^>]*)>/gi;
+const hasDisallowedTagOrAttribute = (source: string): boolean => {
+  // Quote-aware opening tag matcher so `>` inside `"..."` or `'...'` never truncates tag scanning.
+  const openingTagRegex = /<([a-z][a-z0-9:-]*)((?:\s|\/)(?:"[^"]*"|'[^']*'|[^>"'])*)>/gi;
 
   for (const match of source.matchAll(openingTagRegex)) {
-    const rawAttrs = match[1] ?? '';
-    // Strip quoted attribute values so URLs/query params (e.g. `?only=1`) and base64 never false-positive.
-    const attrsWithoutQuotedValues = rawAttrs.replace(/"[^"]*"|'[^']*'/g, '""');
+    const tagName = (match[1] ?? '').toLowerCase();
+    const rawAttrs = match[2] ?? '';
+
+    if (tagName === 'meta') {
+      const decodedMetaAttrs = decodeHtmlAndCssEscapes(rawAttrs);
+      if (/(?:^|[\s/"'])http-equiv\s*=\s*["']?\s*refresh\b/i.test(decodedMetaAttrs)) {
+        return true;
+      }
+    }
+
+    // Replace quoted attribute values with a single space so URLs/query params never false-positive,
+    // while adjacent attributes without whitespace (e.g. `src="x"onerror=...`) stay separated and caught.
+    const attrsWithoutQuotedValues = rawAttrs.replace(/"[^"]*"|'[^']*'/g, ' ');
 
     if (/(?:^|[\s/])(?:on[a-z]{2,}|srcdoc)\s*=/i.test(attrsWithoutQuotedValues)) {
       return true;
@@ -235,9 +242,27 @@ const HTML_NAMED_ENTITIES: Record<string, string> = {
   apos: "'",
   quest: '?',
   num: '#',
+  lpar: '(',
+  rpar: ')',
+  commat: '@',
+  equals: '=',
+  comma: ',',
+  semi: ';',
+  lsqb: '[',
+  rsqb: ']',
+  lbrace: '{',
+  rbrace: '}',
+  plus: '+',
+  hyphen: '-',
+  dash: '-',
+  lowbar: '_',
+  ast: '*',
+  percnt: '%',
+  excl: '!',
+  nbsp: ' ',
 };
 
-const decodeHtmlAndCssEscapes = (input: string): string => {
+export const decodeHtmlAndCssEscapes = (input: string): string => {
   const htmlDecoded = input
     .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => {
       const codePoint = parseInt(hex, 16);
@@ -257,6 +282,51 @@ const decodeHtmlAndCssEscapes = (input: string): string => {
       return Number.isFinite(codePoint) && codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : '';
     })
     .replace(/\\([^\n0-9a-f])/gi, '$1');
+};
+
+/**
+ * Strips CSS block comments while preserving `"..."` and `'...'` string literals so
+ * `/*` inside strings cannot swallow subsequent CSS rules.
+ */
+export const stripCssComments = (css: string): string => {
+  let result = '';
+  let quote: '"' | "'" | null = null;
+
+  for (let i = 0; i < css.length; i += 1) {
+    const ch = css[i];
+    const next = css[i + 1];
+
+    if (quote) {
+      result += ch;
+      if (ch === '\\' && i + 1 < css.length) {
+        result += next;
+        i += 1;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      result += ch;
+      continue;
+    }
+
+    if (ch === '/' && next === '*') {
+      const end = css.indexOf('*/', i + 2);
+      result += ' ';
+      if (end === -1) {
+        break;
+      }
+      i = end + 1;
+      continue;
+    }
+
+    result += ch;
+  }
+
+  return result;
 };
 
 /**
@@ -361,10 +431,21 @@ const extractBalancedImageSetUrls = (cssContent: string, candidates: Set<string>
     const startIdx = (match.index ?? 0) + match[0].length;
     let depth = 1;
     let idx = startIdx;
+    let quote: '"' | "'" | null = null;
 
     while (idx < cssContent.length && depth > 0) {
       const ch = cssContent[idx];
-      if (ch === '(') {
+      if (quote) {
+        if (ch === '\\') {
+          idx += 2;
+          continue;
+        }
+        if (ch === quote) {
+          quote = null;
+        }
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === '(') {
         depth += 1;
       } else if (ch === ')') {
         depth -= 1;
@@ -390,60 +471,97 @@ const extractBalancedImageSetUrls = (cssContent: string, candidates: Set<string>
   }
 };
 
-const extractCandidateUrlsFromText = (rawContent: string): string[] => {
-  const content = decodeHtmlAndCssEscapes(rawContent);
-  const cssContent = content.replace(/\/\*[\s\S]*?\*\//g, ' ');
-  const candidates = new Set<string>();
+const extractCssSurfaces = (rawContent: string, decodedContent: string): string[] => {
+  const surfaces = new Set<string>([decodedContent]);
+  const looksLikeHtml = /<[a-z][a-z0-9:-]*[\s/>]/i.test(rawContent);
 
-  const attributeRegex =
-    /(?:^|[\s</])(?:src|href|action|formaction|data|poster|cite|background|xlink:href)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi;
-  for (const match of content.matchAll(attributeRegex)) {
-    const value = match[1] ?? match[2] ?? match[3];
-    if (value) {
-      candidates.add(value.trim());
+  if (!looksLikeHtml) {
+    surfaces.add(stripCssComments(decodedContent));
+    return Array.from(surfaces);
+  }
+
+  for (const styleBlock of rawContent.matchAll(
+    /<\s*style\b(?:"[^"]*"|'[^']*'|[^>"'])*>([\s\S]*?)<\s*\/\s*style\s*>/gi,
+  )) {
+    const cssBody = decodeHtmlAndCssEscapes(styleBlock[1] ?? '');
+    surfaces.add(cssBody);
+    surfaces.add(stripCssComments(cssBody));
+  }
+
+  for (const styleAttr of rawContent.matchAll(/(?:^|[\s</"'])style\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi)) {
+    const cssInline = decodeHtmlAndCssEscapes(styleAttr[1] ?? styleAttr[2] ?? styleAttr[3] ?? '');
+    if (cssInline) {
+      surfaces.add(cssInline);
+      surfaces.add(stripCssComments(cssInline));
     }
   }
 
-  const srcsetRegex = /(?:^|[\s</])(?:srcset|imagesrcset)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi;
-  for (const match of content.matchAll(srcsetRegex)) {
-    const rawList = match[1] ?? match[2] ?? match[3] ?? '';
-    for (const item of rawList.split(',')) {
-      const candidate = item.trim().split(/\s+/)[0];
-      if (candidate) {
-        candidates.add(candidate);
+  return Array.from(surfaces);
+};
+
+const extractCandidateUrlsFromText = (rawContent: string): string[] => {
+  const content = decodeHtmlAndCssEscapes(rawContent);
+  const candidates = new Set<string>();
+
+  const attributeRegex =
+    /(?:^|[\s</"'])(?:src|href|action|formaction|data|poster|cite|background|xlink:href)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi;
+  for (const sourceView of [rawContent, content]) {
+    for (const match of sourceView.matchAll(attributeRegex)) {
+      const value = match[1] ?? match[2] ?? match[3];
+      if (value) {
+        candidates.add(value.trim());
       }
     }
   }
 
-  const metaRefreshRegex = /content\s*=\s*(?:"[^"]*url\s*=\s*([^"';\s]+)[^"]*"|'[^']*url\s*=\s*([^"';\s]+)[^']*')/gi;
+  const srcsetRegex = /(?:^|[\s</"'])(?:srcset|imagesrcset)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi;
+  for (const sourceView of [rawContent, content]) {
+    for (const match of sourceView.matchAll(srcsetRegex)) {
+      const rawList = (match[1] ?? match[2] ?? match[3] ?? '').trim();
+      // Preserve commas inside `data:image/...;base64,...` URIs when splitting srcset candidates.
+      const entries = rawList.match(/(?:data:[^,\s]+,[^\s,]*|[^,\s]+)(?:\s+[^,]+)?/gi) ?? [];
+      for (const item of entries) {
+        const candidate = item.trim().split(/\s+/)[0];
+        if (candidate) {
+          candidates.add(candidate);
+        }
+      }
+    }
+  }
+
+  const metaRefreshRegex =
+    /(?:^|[\s</"'])content\s*=\s*(?:"[^"]*url\s*=\s*([^"';\s]+)[^"]*"|'[^']*url\s*=\s*([^"';\s]+)[^']*'|[^\s>]*url\s*=\s*([^\s>;]+))/gi;
   for (const match of content.matchAll(metaRefreshRegex)) {
-    const value = match[1] ?? match[2];
+    const value = match[1] ?? match[2] ?? match[3];
     if (value) {
       candidates.add(value.trim());
     }
   }
 
   const cssUrlRegex = /url\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s]+))\s*\)/gi;
-  for (const match of cssContent.matchAll(cssUrlRegex)) {
-    const value = match[1] ?? match[2] ?? match[3];
-    if (value) {
-      candidates.add(value.trim());
-    }
-  }
-
-  const cssImportRegex = /@import\s+(?:"([^"]+)"|'([^']+)')/gi;
-  for (const match of cssContent.matchAll(cssImportRegex)) {
-    const value = match[1] ?? match[2];
-    if (value) {
-      candidates.add(value.trim());
-    }
-  }
-
-  extractBalancedImageSetUrls(cssContent, candidates);
-
+  const cssImportRegex = /@import\s+(?:url\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s]+))\s*\)|"([^"]+)"|'([^']+)')/gi;
   const rawSchemeRegex = /\b(?:https?|wss?|file|ftp|gopher|view-source|data):[^\s"'<>)]+/gi;
-  for (const match of cssContent.matchAll(rawSchemeRegex)) {
-    candidates.add(match[0].trim());
+
+  for (const surface of extractCssSurfaces(rawContent, content)) {
+    for (const match of surface.matchAll(cssUrlRegex)) {
+      const value = match[1] ?? match[2] ?? match[3];
+      if (value) {
+        candidates.add(value.trim());
+      }
+    }
+
+    for (const match of surface.matchAll(cssImportRegex)) {
+      const value = match[1] ?? match[2] ?? match[3] ?? match[4] ?? match[5];
+      if (value) {
+        candidates.add(value.trim());
+      }
+    }
+
+    extractBalancedImageSetUrls(surface, candidates);
+
+    for (const match of surface.matchAll(rawSchemeRegex)) {
+      candidates.add(match[0].trim());
+    }
   }
 
   return Array.from(candidates);
@@ -457,13 +575,7 @@ export const assertHtmlNoSsrfReferences = (html: string, textAssets: string[] = 
   const sources = [html, ...textAssets];
 
   for (const source of sources) {
-    const decoded = decodeHtmlAndCssEscapes(source);
-
-    if (
-      DISALLOWED_HTML_PATTERNS.some((pattern) => pattern.test(source) || pattern.test(decoded)) ||
-      hasDisallowedTagAttribute(source) ||
-      hasDisallowedTagAttribute(decoded)
-    ) {
+    if (DISALLOWED_HTML_PATTERNS.some((pattern) => pattern.test(source)) || hasDisallowedTagOrAttribute(source)) {
       throw new AppError('CONVERSION_SSRF_BLOCKED', {
         message: 'Disallowed active HTML tag or script event handler detected in HTML-to-PDF payload',
         userMessage: 'Scripts and active embeds are not permitted in HTML-to-PDF conversion.',
