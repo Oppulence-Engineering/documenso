@@ -19,6 +19,7 @@ import type { Json } from './_internal/json';
 import { BaseJobProvider } from './base';
 
 const QUEUE_NAME = 'documenso-jobs';
+const DLQ_QUEUE_NAME = 'documenso-jobs-dlq';
 
 const DEFAULT_CONCURRENCY = 10;
 const DEFAULT_MAX_RETRIES = 3;
@@ -31,6 +32,7 @@ declare global {
 
 export class BullMQJobProvider extends BaseJobProvider {
   private _queue: Queue;
+  private _dlqQueue: Queue;
   private _worker: Worker;
   private _connection: IORedis;
   private _jobDefinitions: Record<string, JobDefinition> = {};
@@ -51,6 +53,11 @@ export class BullMQJobProvider extends BaseJobProvider {
     });
 
     this._queue = new Queue(QUEUE_NAME, {
+      connection: this._connection,
+      prefix,
+    });
+
+    this._dlqQueue = new Queue(DLQ_QUEUE_NAME, {
       connection: this._connection,
       prefix,
     });
@@ -155,10 +162,10 @@ export class BullMQJobProvider extends BaseJobProvider {
           },
           {
             jobId: options.id,
-            attempts: DEFAULT_MAX_RETRIES,
+            attempts: job.retry?.maxAttempts ?? DEFAULT_MAX_RETRIES,
             backoff: {
               type: 'exponential',
-              delay: DEFAULT_BACKOFF_DELAY,
+              delay: job.retry?.backoffDelayMs ?? DEFAULT_BACKOFF_DELAY,
             },
           },
         );
@@ -199,7 +206,7 @@ export class BullMQJobProvider extends BaseJobProvider {
     const serverAdapter = new HonoAdapter(serveStatic);
 
     createBullBoard({
-      queues: [new BullMQAdapter(this._queue)],
+      queues: [new BullMQAdapter(this._queue), new BullMQAdapter(this._dlqQueue)],
       serverAdapter,
       options: { uiBasePath: uiPackagePath },
     });
@@ -266,16 +273,26 @@ export class BullMQJobProvider extends BaseJobProvider {
 
     console.log(`[JOBS]: Processing job ${definitionId} with payload`, payload);
 
+    const maxAttempts = job.opts.attempts ?? definition.retry?.maxAttempts ?? DEFAULT_MAX_RETRIES;
+    const currentAttempt = job.attemptsMade + 1;
+    const isFinalAttempt = currentAttempt >= maxAttempts;
+
     try {
       await definition.handler({
         payload,
-        io: this.createJobRunIO(backgroundJobId ?? job.id ?? definitionId),
+        io: this.createJobRunIO(backgroundJobId ?? job.id ?? definitionId, {
+          current: currentAttempt,
+          maxAttempts,
+          isFinalAttempt,
+        }),
       });
 
       if (backgroundJobId) {
         await prisma.backgroundJob
           .update({
-            where: { id: backgroundJobId },
+            where: {
+              id: backgroundJobId,
+            },
             data: {
               status: BackgroundJobStatus.COMPLETED,
               completedAt: new Date(),
@@ -285,11 +302,11 @@ export class BullMQJobProvider extends BaseJobProvider {
       }
     } catch (error) {
       if (backgroundJobId) {
-        const isFinalAttempt = job.attemptsMade >= (job.opts.attempts ?? DEFAULT_MAX_RETRIES) - 1;
-
         await prisma.backgroundJob
           .update({
-            where: { id: backgroundJobId },
+            where: {
+              id: backgroundJobId,
+            },
             data: {
               status: isFinalAttempt ? BackgroundJobStatus.FAILED : BackgroundJobStatus.PENDING,
               completedAt: isFinalAttempt ? new Date() : undefined,
@@ -298,12 +315,30 @@ export class BullMQJobProvider extends BaseJobProvider {
           .catch(() => null);
       }
 
+      if (isFinalAttempt) {
+        await this._dlqQueue
+          .add(`${definitionId}:dlq`, {
+            originalJobId: job.id,
+            backgroundJobId,
+            name: jobData.name,
+            payload,
+            attemptsMade: currentAttempt,
+            failedAt: new Date().toISOString(),
+            error: error instanceof Error ? error.message : String(error),
+          })
+          .catch(() => null);
+      }
+
       throw error;
     }
   }
 
-  private createJobRunIO(jobId: string): JobRunIO {
+  private createJobRunIO(
+    jobId: string,
+    attempt?: { current: number; maxAttempts: number; isFinalAttempt: boolean },
+  ): JobRunIO {
     return {
+      attempt,
       runTask: async <T extends void | Json>(cacheKey: string, callback: () => Promise<T>) => {
         const hashedKey = Buffer.from(sha256(cacheKey)).toString('hex');
 

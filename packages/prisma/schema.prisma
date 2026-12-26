@@ -220,6 +220,7 @@ model Webhook {
 enum WebhookCallStatus {
   SUCCESS
   FAILED
+  DEAD_LETTER
 }
 
 model WebhookCall {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { generateWebhookSecret, signWebhookRequest } from './sign-webhook-request';
+import { generateWebhookSecret, signWebhookRequest, verifyWebhookRequest } from './sign-webhook-request';
 
 describe('signWebhookRequest', () => {
   // The reference vector from the Standard Webhooks libraries.
@@ -36,5 +36,79 @@ describe('signWebhookRequest', () => {
 
   it('refuses a secret that is not a version 2 signing secret', () => {
     expect(() => signWebhookRequest({ ...vector, secret: 'my-v1-secret' })).toThrow();
+  });
+});
+
+describe('verifyWebhookRequest', () => {
+  const secret = 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw';
+  const id = 'msg_p5jXN8AQM9LWM0D4loKWxJek';
+  const timestamp = 1700000000;
+  const body = '{"event":"DOCUMENT_COMPLETED","id":"env_123"}';
+
+  it('accepts a valid Standard Webhooks V2 request within the 5-minute window', () => {
+    const headers = signWebhookRequest({ secret, id, timestamp, body });
+
+    expect(
+      verifyWebhookRequest({
+        secret,
+        headers,
+        body,
+        nowSeconds: timestamp + 60,
+      }),
+    ).toEqual({
+      valid: true,
+      id,
+      timestamp,
+    });
+  });
+
+  it('rejects a 1-byte body mutation', () => {
+    const headers = signWebhookRequest({ secret, id, timestamp, body });
+    const mutatedBody = '{"event":"DOCUMENT_COMPLETED","id":"env_124"}';
+
+    expect(
+      verifyWebhookRequest({
+        secret,
+        headers,
+        body: mutatedBody,
+        nowSeconds: timestamp,
+      }),
+    ).toEqual({
+      valid: false,
+      reason: 'signature_mismatch',
+    });
+  });
+
+  it('rejects timestamps older than 5 minutes (replay window)', () => {
+    const headers = signWebhookRequest({ secret, id, timestamp, body });
+
+    expect(
+      verifyWebhookRequest({
+        secret,
+        headers,
+        body,
+        nowSeconds: timestamp + 301,
+      }),
+    ).toEqual({
+      valid: false,
+      reason: 'timestamp_out_of_tolerance',
+    });
+  });
+
+  it('supports space-delimited multi-signature secret rotation', () => {
+    const rotated = signWebhookRequest({ secret, id, timestamp, body });
+    const headers = {
+      ...rotated,
+      'webhook-signature': `v1,invalidSignatureBase64Placeholder= ${rotated['webhook-signature']}`,
+    };
+
+    expect(
+      verifyWebhookRequest({
+        secret,
+        headers,
+        body,
+        nowSeconds: timestamp,
+      }),
+    ).toMatchObject({ valid: true });
   });
 });

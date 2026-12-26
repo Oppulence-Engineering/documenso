@@ -2,6 +2,7 @@ import { TEAM_MEMBER_ROLE_PERMISSIONS_MAP } from '@documenso/lib/constants/teams
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { jobs } from '@documenso/lib/jobs/client';
 import { ZWebhookPayloadSchema } from '@documenso/lib/types/webhook-payload';
+import { isWebhookV2ReplayableEventType } from '@documenso/lib/types/webhook-v2';
 import { buildTeamWhereQuery } from '@documenso/lib/utils/teams';
 import { prisma } from '@documenso/prisma';
 
@@ -16,7 +17,10 @@ export const resendWebhookCallRoute = authenticatedProcedure
     const { webhookId, webhookCallId } = input;
 
     ctx.logger.info({
-      input: { webhookId, webhookCallId },
+      input: {
+        webhookId,
+        webhookCallId,
+      },
     });
 
     const webhookCall = await prisma.webhookCall.findFirst({
@@ -37,10 +41,10 @@ export const resendWebhookCallRoute = authenticatedProcedure
       throw new AppError(AppErrorCode.NOT_FOUND);
     }
 
-    // Version 2 calls are stored with their credentials redacted, so they cannot be sent again.
-    if (!webhookCall.event) {
+    // Credential-bearing V2 calls (such as external 2FA OTP deliveries) are redacted and cannot be replayed.
+    if (!webhookCall.event || !isWebhookV2ReplayableEventType(webhookCall.eventType)) {
       throw new AppError(AppErrorCode.INVALID_REQUEST, {
-        message: 'Version 2 webhook calls cannot be resent',
+        message: 'Credential-bearing webhook calls cannot be resent',
       });
     }
 
@@ -54,6 +58,8 @@ export const resendWebhookCallRoute = authenticatedProcedure
         event: webhookCall.event,
         webhookId,
         data,
+        teamId,
+        eventId: webhookCall.eventId ?? undefined,
       },
     });
   });

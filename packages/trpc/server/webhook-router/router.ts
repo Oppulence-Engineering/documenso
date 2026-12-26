@@ -11,6 +11,12 @@ import { prisma } from '@documenso/prisma';
 import { authenticatedProcedure, router } from '../trpc';
 import { createExternal2FAEndpointRoute } from './create-external-2fa-endpoint';
 import { deleteExternal2FAEndpointRoute } from './delete-external-2fa-endpoint';
+import {
+  findInstanceWebhookDlqRoute,
+  findOrganisationWebhookDlqRoute,
+  replayInstanceWebhookDlqRoute,
+  replayOrganisationWebhookDlqRoute,
+} from './dlq-webhooks';
 import { findWebhookCallsRoute } from './find-webhook-calls';
 import { getExternal2FAEndpointRoute } from './get-external-2fa-endpoint';
 import {
@@ -58,6 +64,10 @@ export const webhookRouter = router({
     get: getOrganisationWebhookRoute,
     update: updateOrganisationWebhookRoute,
     delete: deleteOrganisationWebhookRoute,
+    dlq: {
+      find: findOrganisationWebhookDlqRoute,
+      replay: replayOrganisationWebhookDlqRoute,
+    },
   },
 
   instance: {
@@ -66,6 +76,10 @@ export const webhookRouter = router({
     get: getInstanceWebhookRoute,
     update: updateInstanceWebhookRoute,
     delete: deleteInstanceWebhookRoute,
+    dlq: {
+      find: findInstanceWebhookDlqRoute,
+      replay: replayInstanceWebhookDlqRoute,
+    },
   },
 
   getTeamWebhooks: authenticatedProcedure.query(async ({ ctx }) => {

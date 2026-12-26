@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { WebhookTriggerEvents } from '@prisma/client';
 
 import { jobs } from '../../../jobs/client';
@@ -21,6 +22,8 @@ export const triggerWebhook = async ({ event, data, teamId }: TriggerWebhookOpti
 
     await Promise.allSettled(
       registeredWebhooks.map(async (webhook) => {
+        const eventId = `msg_${randomUUID().replace(/-/g, '')}`;
+
         await jobs.triggerJob({
           name: 'internal.execute-webhook',
           payload: {
@@ -28,6 +31,7 @@ export const triggerWebhook = async ({ event, data, teamId }: TriggerWebhookOpti
             webhookId: webhook.id,
             data,
             teamId,
+            eventId,
           },
         });
       }),

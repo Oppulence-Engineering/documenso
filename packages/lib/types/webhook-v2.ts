@@ -1,3 +1,6 @@
+import type { Prisma } from '@prisma/client';
+import { WebhookTriggerEvents } from '@prisma/client';
+
 export const WEBHOOK_VERSION = {
   V1: 1,
   V2: 2,
@@ -10,9 +13,44 @@ export const WEBHOOK_VERSION = {
  */
 export const WEBHOOK_V2_EVENT_TYPE = {
   RECIPIENT_EXTERNAL_2FA_REQUESTED: 'recipient.external_2fa_requested',
+  DOCUMENT_CREATED: 'document.created',
+  DOCUMENT_SENT: 'document.sent',
+  DOCUMENT_OPENED: 'document.opened',
+  DOCUMENT_SIGNED: 'document.signed',
+  DOCUMENT_COMPLETED: 'document.completed',
+  DOCUMENT_REJECTED: 'document.rejected',
+  DOCUMENT_CANCELLED: 'document.cancelled',
+  RECIPIENT_EXPIRED: 'recipient.expired',
+  DOCUMENT_RECIPIENT_COMPLETED: 'document.recipient_completed',
+  DOCUMENT_REMINDER_SENT: 'document.reminder_sent',
+  TEMPLATE_CREATED: 'template.created',
+  TEMPLATE_UPDATED: 'template.updated',
+  TEMPLATE_DELETED: 'template.deleted',
+  TEMPLATE_USED: 'template.used',
 } as const;
 
 export type TWebhookV2EventType = (typeof WEBHOOK_V2_EVENT_TYPE)[keyof typeof WEBHOOK_V2_EVENT_TYPE];
+
+export const WEBHOOK_TRIGGER_EVENT_TO_V2_TYPE: Record<WebhookTriggerEvents, TWebhookV2EventType> = {
+  [WebhookTriggerEvents.DOCUMENT_CREATED]: WEBHOOK_V2_EVENT_TYPE.DOCUMENT_CREATED,
+  [WebhookTriggerEvents.DOCUMENT_SENT]: WEBHOOK_V2_EVENT_TYPE.DOCUMENT_SENT,
+  [WebhookTriggerEvents.DOCUMENT_OPENED]: WEBHOOK_V2_EVENT_TYPE.DOCUMENT_OPENED,
+  [WebhookTriggerEvents.DOCUMENT_SIGNED]: WEBHOOK_V2_EVENT_TYPE.DOCUMENT_SIGNED,
+  [WebhookTriggerEvents.DOCUMENT_COMPLETED]: WEBHOOK_V2_EVENT_TYPE.DOCUMENT_COMPLETED,
+  [WebhookTriggerEvents.DOCUMENT_REJECTED]: WEBHOOK_V2_EVENT_TYPE.DOCUMENT_REJECTED,
+  [WebhookTriggerEvents.DOCUMENT_CANCELLED]: WEBHOOK_V2_EVENT_TYPE.DOCUMENT_CANCELLED,
+  [WebhookTriggerEvents.RECIPIENT_EXPIRED]: WEBHOOK_V2_EVENT_TYPE.RECIPIENT_EXPIRED,
+  [WebhookTriggerEvents.DOCUMENT_RECIPIENT_COMPLETED]: WEBHOOK_V2_EVENT_TYPE.DOCUMENT_RECIPIENT_COMPLETED,
+  [WebhookTriggerEvents.DOCUMENT_REMINDER_SENT]: WEBHOOK_V2_EVENT_TYPE.DOCUMENT_REMINDER_SENT,
+  [WebhookTriggerEvents.TEMPLATE_CREATED]: WEBHOOK_V2_EVENT_TYPE.TEMPLATE_CREATED,
+  [WebhookTriggerEvents.TEMPLATE_UPDATED]: WEBHOOK_V2_EVENT_TYPE.TEMPLATE_UPDATED,
+  [WebhookTriggerEvents.TEMPLATE_DELETED]: WEBHOOK_V2_EVENT_TYPE.TEMPLATE_DELETED,
+  [WebhookTriggerEvents.TEMPLATE_USED]: WEBHOOK_V2_EVENT_TYPE.TEMPLATE_USED,
+};
+
+export const mapWebhookTriggerEventToV2Type = (event: WebhookTriggerEvents): TWebhookV2EventType => {
+  return WEBHOOK_TRIGGER_EVENT_TO_V2_TYPE[event];
+};
 
 /**
  * Event types that only one webhook per team can subscribe to.
@@ -30,15 +68,50 @@ export type TWebhookV2EventData = {
     code: string;
     expiresAt: string;
   };
+  [WEBHOOK_V2_EVENT_TYPE.DOCUMENT_CREATED]: Record<string, Prisma.InputJsonValue>;
+  [WEBHOOK_V2_EVENT_TYPE.DOCUMENT_SENT]: Record<string, Prisma.InputJsonValue>;
+  [WEBHOOK_V2_EVENT_TYPE.DOCUMENT_OPENED]: Record<string, Prisma.InputJsonValue>;
+  [WEBHOOK_V2_EVENT_TYPE.DOCUMENT_SIGNED]: Record<string, Prisma.InputJsonValue>;
+  [WEBHOOK_V2_EVENT_TYPE.DOCUMENT_COMPLETED]: Record<string, Prisma.InputJsonValue>;
+  [WEBHOOK_V2_EVENT_TYPE.DOCUMENT_REJECTED]: Record<string, Prisma.InputJsonValue>;
+  [WEBHOOK_V2_EVENT_TYPE.DOCUMENT_CANCELLED]: Record<string, Prisma.InputJsonValue>;
+  [WEBHOOK_V2_EVENT_TYPE.RECIPIENT_EXPIRED]: Record<string, Prisma.InputJsonValue>;
+  [WEBHOOK_V2_EVENT_TYPE.DOCUMENT_RECIPIENT_COMPLETED]: Record<string, Prisma.InputJsonValue>;
+  [WEBHOOK_V2_EVENT_TYPE.DOCUMENT_REMINDER_SENT]: Record<string, Prisma.InputJsonValue>;
+  [WEBHOOK_V2_EVENT_TYPE.TEMPLATE_CREATED]: Record<string, Prisma.InputJsonValue>;
+  [WEBHOOK_V2_EVENT_TYPE.TEMPLATE_UPDATED]: Record<string, Prisma.InputJsonValue>;
+  [WEBHOOK_V2_EVENT_TYPE.TEMPLATE_DELETED]: Record<string, Prisma.InputJsonValue>;
+  [WEBHOOK_V2_EVENT_TYPE.TEMPLATE_USED]: Record<string, Prisma.InputJsonValue>;
 };
 
 /**
  * Fields that hold a credential. The webhook logs store the request with these values replaced.
  */
-export const WEBHOOK_V2_REDACTED_FIELDS: {
-  [T in TWebhookV2EventType]: (keyof TWebhookV2EventData[T] & string)[];
-} = {
+export const WEBHOOK_V2_REDACTED_FIELDS: Record<TWebhookV2EventType, string[]> = {
   [WEBHOOK_V2_EVENT_TYPE.RECIPIENT_EXTERNAL_2FA_REQUESTED]: ['code'],
+  [WEBHOOK_V2_EVENT_TYPE.DOCUMENT_CREATED]: [],
+  [WEBHOOK_V2_EVENT_TYPE.DOCUMENT_SENT]: [],
+  [WEBHOOK_V2_EVENT_TYPE.DOCUMENT_OPENED]: [],
+  [WEBHOOK_V2_EVENT_TYPE.DOCUMENT_SIGNED]: [],
+  [WEBHOOK_V2_EVENT_TYPE.DOCUMENT_COMPLETED]: [],
+  [WEBHOOK_V2_EVENT_TYPE.DOCUMENT_REJECTED]: [],
+  [WEBHOOK_V2_EVENT_TYPE.DOCUMENT_CANCELLED]: [],
+  [WEBHOOK_V2_EVENT_TYPE.RECIPIENT_EXPIRED]: [],
+  [WEBHOOK_V2_EVENT_TYPE.DOCUMENT_RECIPIENT_COMPLETED]: [],
+  [WEBHOOK_V2_EVENT_TYPE.DOCUMENT_REMINDER_SENT]: [],
+  [WEBHOOK_V2_EVENT_TYPE.TEMPLATE_CREATED]: [],
+  [WEBHOOK_V2_EVENT_TYPE.TEMPLATE_UPDATED]: [],
+  [WEBHOOK_V2_EVENT_TYPE.TEMPLATE_DELETED]: [],
+  [WEBHOOK_V2_EVENT_TYPE.TEMPLATE_USED]: [],
+};
+
+export const isWebhookV2ReplayableEventType = (eventType: string | null | undefined): boolean => {
+  if (!eventType) {
+    return true;
+  }
+
+  const redactedFields = WEBHOOK_V2_REDACTED_FIELDS[eventType as TWebhookV2EventType];
+  return !redactedFields || redactedFields.length === 0;
 };
 
 export type TWebhookV2Event<T extends TWebhookV2EventType = TWebhookV2EventType> = {
