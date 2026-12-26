@@ -3,6 +3,7 @@ import { createAttachmentRoute } from './attachment/create-attachment';
 import { deleteAttachmentRoute } from './attachment/delete-attachment';
 import { findAttachmentsRoute } from './attachment/find-attachments';
 import { updateAttachmentRoute } from './attachment/update-attachment';
+import { batchUseEnvelopeRoute } from './batch-use-envelope';
 import { bulkCancelEnvelopesRoute } from './bulk-cancel-envelopes';
 import { bulkDeleteEnvelopesRoute } from './bulk-delete-envelopes';
 import { bulkMoveEnvelopesRoute } from './bulk-move-envelopes';
@@ -32,6 +33,7 @@ import { findEnvelopeAuditLogsRoute } from './find-envelope-audit-logs';
 import { findEnvelopesRoute } from './find-envelopes';
 import { getEditorEnvelopeRoute } from './get-editor-envelope';
 import { getEnvelopeRoute } from './get-envelope';
+import { getEnvelopeBatchRoute } from './get-envelope-batch';
 import { getEnvelopeChangesRoute } from './get-envelope-changes';
 import { getEnvelopeItemsRoute } from './get-envelope-items';
 import { getEnvelopeItemsByTokenRoute } from './get-envelope-items-by-token';
@@ -132,6 +134,10 @@ export const envelopeRouter = router({
     move: bulkMoveEnvelopesRoute,
     delete: bulkDeleteEnvelopesRoute,
     cancel: bulkCancelEnvelopesRoute,
+  },
+  batch: {
+    use: batchUseEnvelopeRoute,
+    get: getEnvelopeBatchRoute,
   },
   editor: {
     get: getEditorEnvelopeRoute,

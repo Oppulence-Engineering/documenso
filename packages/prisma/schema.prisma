@@ -598,6 +598,63 @@ model EnvelopeRelation {
   @@index([organisationId, teamId])
 }
 
+enum EnvelopeBatchStatus {
+  QUEUED
+  PROCESSING
+  COMPLETED
+  PARTIAL_FAILED
+  FAILED
+}
+
+enum EnvelopeBatchItemStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+}
+
+model EnvelopeBatchJob {
+  id                 String              @id
+  organisationId     String
+  teamId             Int
+  userId             Int
+  templateEnvelopeId String
+  idempotencyKey     String?
+  status             EnvelopeBatchStatus @default(QUEUED)
+  distributeDocument Boolean             @default(false)
+  totalItems         Int
+  succeededItems     Int                 @default(0)
+  failedItems        Int                 @default(0)
+  completedAt        DateTime?
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+
+  items EnvelopeBatchItem[]
+
+  @@unique([teamId, idempotencyKey])
+  @@index([organisationId, status])
+  @@index([teamId, createdAt])
+}
+
+model EnvelopeBatchItem {
+  id                 String                  @id @default(cuid())
+  batchId            String
+  teamId             Int
+  itemIndex          Int
+  externalId         String?
+  itemIdempotencyKey String?
+  payloadJson        Json
+  status             EnvelopeBatchItemStatus @default(PENDING)
+  envelopeId         String?
+  errorMessage       String?
+  createdAt          DateTime                @default(now())
+  updatedAt          DateTime                @updatedAt
+
+  batch EnvelopeBatchJob @relation(fields: [batchId], references: [id], onDelete: Cascade)
+
+  @@unique([teamId, itemIdempotencyKey])
+  @@index([batchId, itemIndex])
+}
+
 model EnvelopeItem {
   id String @id
 

@@ -29,6 +29,7 @@ import { CLEANUP_AUTH_HANDOFFS_JOB_DEFINITION } from './definitions/internal/cle
 import { CLEANUP_RATE_LIMITS_JOB_DEFINITION } from './definitions/internal/cleanup-rate-limits';
 import { EXECUTE_WEBHOOK_JOB_DEFINITION } from './definitions/internal/execute-webhook';
 import { EXPIRE_RECIPIENTS_SWEEP_JOB_DEFINITION } from './definitions/internal/expire-recipients-sweep';
+import { PROCESS_BULK_ENVELOPE_BATCH_JOB_DEFINITION } from './definitions/internal/process-bulk-envelope-batch';
 import { PROCESS_RECIPIENT_EXPIRED_JOB_DEFINITION } from './definitions/internal/process-recipient-expired';
 import { PROCESS_SIGNING_REMINDER_JOB_DEFINITION } from './definitions/internal/process-signing-reminder';
 import { SEAL_DOCUMENT_JOB_DEFINITION } from './definitions/internal/seal-document';
@@ -75,6 +76,7 @@ export const jobsClient = new JobClient([
   ALERT_ORGANISATION_SEAT_DRIFT_JOB_DEFINITION,
   ARCHIVE_SEALED_ENVELOPE_JOB_DEFINITION,
   CHECK_SIGNING_CERT_EXPIRY_JOB_DEFINITION,
+  PROCESS_BULK_ENVELOPE_BATCH_JOB_DEFINITION,
 ] as const);
 
 export const jobs = jobsClient;

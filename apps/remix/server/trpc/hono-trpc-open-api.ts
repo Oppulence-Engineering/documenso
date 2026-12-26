@@ -31,6 +31,12 @@ export const openApiTrpcServerHandler = async (c: Context, { isBeta }: OpenApiTr
         };
       }
 
+      if (opts.errors.length === 0 && opts.paths?.includes('envelope.batch.use')) {
+        return {
+          status: 202,
+        };
+      }
+
       return {};
     },
   });
