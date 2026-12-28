@@ -23,11 +23,7 @@ export const ZCompileDocumentSourceSchema = z.object({
 
 export type CompileDocumentSourceInput = z.infer<typeof ZCompileDocumentSourceSchema>;
 
-export const decodeBase64Strict = (
-  raw: string,
-  label: string,
-  maxBytes: number = DOCUMENT_CONVERSION_MAX_BYTES(),
-): Buffer => {
+export const inspectBase64 = (raw: string, label: string, maxBytes: number = DOCUMENT_CONVERSION_MAX_BYTES()) => {
   // Reject extreme whitespace-padded payloads before stripping or allocating.
   const maxRawChars = Math.ceil(maxBytes / 3) * 4 + Math.max(4096, Math.ceil(maxBytes / 4));
 
@@ -48,6 +44,11 @@ export const decodeBase64Strict = (
   const decodedBytes = (cleaned.length / 4) * 3 - padding;
   assertConversionPayloadSize(decodedBytes, maxBytes);
 
+  return { cleaned, decodedBytes };
+};
+
+export const decodeBase64Strict = (raw: string, label: string, maxBytes?: number): Buffer => {
+  const { cleaned } = inspectBase64(raw, label, maxBytes);
   return Buffer.from(cleaned, 'base64');
 };
 

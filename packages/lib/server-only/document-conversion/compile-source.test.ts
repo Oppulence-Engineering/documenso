@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { compileDocumentSourceToPdf, decodeBase64Strict, normalizePdfFilename } from './compile-source';
+import { compileDocumentSourceToPdf, decodeBase64Strict, inspectBase64, normalizePdfFilename } from './compile-source';
 
 const MINIMAL_PDF = Buffer.from(
   '%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >> endobj\nxref\n0 4\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \ntrailer << /Size 4 /Root 1 0 R >>\nstartxref\n190\n%%EOF\n',
@@ -23,6 +23,13 @@ describe('compile-source pure validation & pdf_base64', () => {
     expect(normalizePdfFilename('.pdf', 'document.pdf')).toBe('document.pdf');
     expect(normalizePdfFilename('../../etc/passwd', 'document.pdf')).toBe('___etc_passwd.pdf');
     expect(normalizePdfFilename('   ', 'document.pdf')).toBe('document.pdf');
+  });
+
+  it('counts the actual bytes of wrapped, padded base64 before conversion', () => {
+    const wrapped = 'Y W\r\nJj ZA== ';
+    expect(inspectBase64(wrapped, 'Source', 4).decodedBytes).toBe(4);
+    expect(decodeBase64Strict(wrapped, 'Source', 4).toString()).toBe('abcd');
+    expect(() => inspectBase64(wrapped, 'Source', 3)).toThrow();
   });
 
   it('rejects malformed base64, oversized payloads before decode, and non-PDF payloads', async () => {

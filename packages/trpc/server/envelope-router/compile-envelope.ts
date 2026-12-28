@@ -1,5 +1,8 @@
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
-import { compileDocumentSourceToPdf } from '@documenso/lib/server-only/document-conversion/compile-source';
+import {
+  compileDocumentSourceToPdf,
+  inspectBase64,
+} from '@documenso/lib/server-only/document-conversion/compile-source';
 import { createEnvelopeBudget } from '@documenso/lib/server-only/document-conversion/envelope-budget';
 import { buildTeamWhereQuery } from '@documenso/lib/utils/teams';
 import { prisma } from '@documenso/prisma';
@@ -38,9 +41,11 @@ export const compileEnvelopeRoute = authenticatedProcedure
 
     const budget = createEnvelopeBudget();
     for (const { sourceType, source, assets } of sources) {
-      const size = Buffer.byteLength(source, sourceType.endsWith('_base64') ? 'base64' : 'utf8');
+      const size = sourceType.endsWith('_base64')
+        ? inspectBase64(source, 'Document source').decodedBytes
+        : Buffer.byteLength(source);
       budget.input(
-        size + (assets ?? []).reduce((sum, asset) => sum + Buffer.byteLength(asset.contentBase64, 'base64'), 0),
+        size + (assets ?? []).reduce((sum, asset) => sum + inspectBase64(asset.contentBase64, 'Asset').decodedBytes, 0),
       );
     }
 

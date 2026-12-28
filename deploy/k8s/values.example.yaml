@@ -1,7 +1,7 @@
 # Generic Helm-style deployment values template (no environment-specific secrets).
 image:
   repository: ghcr.io/oppulence-engineering/documenso
-  tag: latest
+  digest: sha256:REPLACE_WITH_VERIFIED_DIGEST
   pullPolicy: IfNotPresent
 
 replicaCount: 2

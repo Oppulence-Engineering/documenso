@@ -2,6 +2,8 @@
 
 Generic, open-source Kubernetes reference manifests for running **Oppulence Sign** (`ghcr.io/oppulence-engineering/documenso`) in production. All secret values are referenced via `Secret` keys — never commit real credentials into manifests.
 
+Use the [Helm chart](../helm/documenso/) for a new deployment. For this example, replace `sha256:REPLACE_WITH_VERIFIED_DIGEST` with the verified linux/amd64 manifest digest before applying the Deployment. The publisher does not update a floating tag.
+
 ## Topology & Hardening Highlights
 
 - **Non-root container execution:** Runs as UID/GID `1001` (`nodejs`), `allowPrivilegeEscalation: false`, all Linux capabilities dropped (`capabilities.drop: ["ALL"]`), and `seccompProfile.type: RuntimeDefault`.
