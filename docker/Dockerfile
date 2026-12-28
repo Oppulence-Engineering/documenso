@@ -107,7 +107,7 @@ ARG APP_COMMIT_SHA="main"
 ENV APP_COMMIT_SHA="$APP_COMMIT_SHA"
 
 # Install poppler-utils so staged HSM dry-run verification (`pdfsig`) works inside production containers.
-RUN apk add --no-cache poppler-utils nss-tools
+RUN apk upgrade --no-cache busybox busybox-binsh ssl_client && apk add --no-cache poppler-utils nss-tools
 
 # Don't run production as root
 RUN addgroup --system --gid 1001 nodejs
@@ -152,6 +152,11 @@ COPY --from=installer --chown=nodejs:nodejs /app/packages/prisma/migrations ./pa
 RUN npx prisma generate --schema ./packages/prisma/schema.prisma --generator client \
     && npm cache clean --force
 
+
+# Prisma and the application run directly with Node. Leave npm and its build tooling out of the runtime.
+USER root
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
+USER nodejs
 
 # Get the start script from docker/
 COPY --chown=nodejs:nodejs ./docker/start.sh /app/apps/remix/start.sh

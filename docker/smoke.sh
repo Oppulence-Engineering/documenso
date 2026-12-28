@@ -2,6 +2,7 @@
 set -euo pipefail
 IMAGE=${1:?local image}
 docker run --rm --network none "$IMAGE" sh -ec '
+  ! command -v npm && ! command -v npx &&
   command -v pdfsig && test -s public/fonts/inter-regular.ttf && test -d build/client/assets &&
   test -x /app/node_modules/.bin/prisma && test -s preflight.mjs'
 if output=$(docker run --rm --network none "$IMAGE" node /app/apps/remix/preflight.mjs 2>&1); then
