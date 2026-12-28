@@ -285,6 +285,7 @@ export const updateEmbeddingEnvelopeRoute = procedure
         })),
         envelope: {
           ...envelope,
+          envelopeItems: envelope.envelopeItems.filter((item) => !envelopeItemIdsToDelete.includes(item.id)),
           // Purposefully putting empty recipients here since placeholders should automatically injected on the client side for
           // embedded purposes. Todo: Embeds - (Not implemeneted yet)
           recipients: [],

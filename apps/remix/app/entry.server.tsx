@@ -1,5 +1,6 @@
 import { PassThrough } from 'node:stream';
 import { APP_I18N_OPTIONS } from '@documenso/lib/constants/i18n';
+import { env } from '@documenso/lib/utils/env';
 import { dynamicActivate, extractLocaleData } from '@documenso/lib/utils/i18n';
 import { i18n } from '@lingui/core';
 import { I18nProvider } from '@lingui/react';
@@ -12,6 +13,10 @@ import { ServerRouter } from 'react-router';
 
 import { langCookie } from './storage/lang-cookie.server';
 import { nonceContext } from './utils/nonce';
+
+export const handleError = (error: unknown) => {
+  console.error(env('NEXT_PRIVATE_REDACT_REQUEST_LOGS') === 'true' ? 'Server rendering failed' : error);
+};
 
 export const streamTimeout = 5_000;
 
@@ -76,7 +81,7 @@ export default async function handleRequest(
           // errors encountered during initial shell rendering since they'll
           // reject and get logged in handleDocumentRequest.
           if (shellRendered) {
-            console.error(error);
+            handleError(error);
           }
         },
       },

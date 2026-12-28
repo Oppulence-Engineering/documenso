@@ -1,0 +1,37 @@
+{{- if not .Values.preflightOnly }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-migrate
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: documenso
+        app.kubernetes.io/instance: {{ .Release.Name | quote }}
+        app.kubernetes.io/component: migration
+    spec:
+      {{- include "documenso.pod" (dict "Values" .Values "migration" true) | nindent 6 }}
+      serviceAccountName: documenso-migration
+      restartPolicy: Never
+      containers:
+        - name: migrate
+          {{- include "documenso.container" (dict "Values" .Values "migration" true) | nindent 10 }}
+          workingDir: /app/apps/remix
+          command: ["/app/node_modules/.bin/prisma", "migrate", "deploy", "--schema", "../../packages/prisma/schema.prisma"]
+          env:
+            - name: HOME
+              value: /tmp
+            - name: NEXT_PRIVATE_DIRECT_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.migrationSecret | quote }}
+                  key: NEXT_PRIVATE_DIRECT_DATABASE_URL
+            - name: NEXT_PRIVATE_DATABASE_URL
+              value: "$(NEXT_PRIVATE_DIRECT_DATABASE_URL)"
+{{- end }}

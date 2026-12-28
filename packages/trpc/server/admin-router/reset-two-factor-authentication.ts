@@ -1,4 +1,5 @@
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
+import { requireAdminMfa } from '@documenso/lib/server-only/2fa/privileged-access';
 import { prisma } from '@documenso/prisma';
 
 import { adminProcedure } from '../trpc';
@@ -42,6 +43,11 @@ export const resetTwoFactor = async ({ userId }: ResetTwoFactorOptions) => {
       twoFactorEnabled: false,
       twoFactorBackupCodes: null,
       twoFactorSecret: null,
+      sessions: requireAdminMfa()
+        ? {
+            deleteMany: {},
+          }
+        : undefined,
     },
   });
 };

@@ -27,6 +27,8 @@ import { convertPlaceholdersToFieldInputs, extractPdfPlaceholders } from '../pdf
 import { findRecipientByPlaceholder } from '../pdf/helpers';
 import { insertFormValuesInPdf } from '../pdf/insert-form-values-in-pdf';
 
+import { getEditBudget } from './upload-budget';
+
 type UnsafeReplaceEnvelopeItemPdfOptions = {
   envelope: Pick<Envelope, 'id' | 'type' | 'status' | 'formValues' | 'teamId'>;
 
@@ -96,17 +98,20 @@ export const UNSAFE_replaceEnvelopeItemPdf = async ({
   user,
   apiRequestMetadata,
 }: UnsafeReplaceEnvelopeItemPdfOptions): Promise<UnsafeReplaceEnvelopeItemPdfResult> => {
+  const budget = await getEditBudget(envelope, [data.file], { replacingId: envelopeItemId });
   let buffer = Buffer.from(await data.file.arrayBuffer());
 
   if (envelope.formValues) {
     buffer = await insertFormValuesInPdf({ pdf: buffer, formValues: envelope.formValues });
   }
 
-  const { pdf: normalized } = await normalizePdf(buffer, {
+  const { pdf: normalized, pageCount } = await normalizePdf(buffer, {
     flattenForm: envelope.type !== 'TEMPLATE',
   });
 
   const { cleanedPdf, placeholders } = await extractPdfPlaceholders(normalized);
+
+  budget.output(cleanedPdf.byteLength, pageCount);
 
   // Upload the new PDF and get a new DocumentData record.
   const { documentData: newDocumentData, filePageCount } = await putPdfFileServerSide(
@@ -217,6 +222,7 @@ export const UNSAFE_replaceEnvelopeItemPdf = async ({
   try {
     replaceOutcome = await prisma.$transaction(async (tx) => {
       const lockedEnvelope = await lockEnvelope(tx, envelope.id);
+      await budget.assertCurrent(tx);
 
       if (lockedEnvelope.legalHold) {
         return {

@@ -56,6 +56,10 @@ case "$SIGNING_TRANSPORT" in
     ;;
 esac
 
+if [ -n "${PREFLIGHT_KEY_VERSION:-}${PREFLIGHT_CERT_SHA256:-}" ]; then
+  node /app/apps/remix/preflight.mjs --identity-only
+fi
+
 PORT_VALUE="${PORT:-3000}"
 
 printf "\nUseful Endpoints & Links:\n"

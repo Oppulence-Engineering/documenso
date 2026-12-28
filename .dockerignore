@@ -34,3 +34,10 @@ yarn-error.log*
 
 # vercel
 .vercel
+
+.git
+.code-review-graph
+**/.env*
+!**/.env.example
+**/*.key
+**/*.kubeconfig

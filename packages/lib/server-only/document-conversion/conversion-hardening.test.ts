@@ -1,7 +1,9 @@
 import { PDFDocument } from '@cantoo/pdf-lib';
 import { AppError } from '@documenso/lib/errors/app-error';
+import { strToU8, zipSync } from 'fflate';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { createEnvelopeBudget } from './envelope-budget';
 import { checkGotenbergHealth, convertDocxToPdfViaGotenberg, convertHtmlToPdfViaGotenberg } from './gotenberg';
 import {
   assertConversionPayloadSize,
@@ -10,6 +12,17 @@ import {
   isBlockedConversionUrl,
 } from './guards';
 import { compileTypstToPdf } from './typst';
+import { assertValidDocx } from './validate-docx';
+
+const docxParts = {
+  '[Content_Types].xml': strToU8(
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+  ),
+  'word/document.xml': strToU8(
+    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body/></w:document>',
+  ),
+};
+const documentPackage = Buffer.from(zipSync(docxParts));
 
 const createPdfBufferWithPages = async (pageCount: number): Promise<Buffer> => {
   const doc = await PDFDocument.create();
@@ -111,12 +124,65 @@ describe('Gotenberg 8 PDF conversion hardening & Typst adapter', () => {
     });
   });
 
+  it('rejects combined byte, file, page and output overflow independently at the exact boundary', () => {
+    const boundary = () => {
+      const budget = createEnvelopeBudget({ files: 5, bytes: 10 * 1024 * 1024, pages: 100 });
+      for (let i = 0; i < 5; i++) {
+        budget.input(2 * 1024 * 1024);
+        budget.output(2 * 1024 * 1024, 20);
+      }
+      return budget;
+    };
+
+    expect(() => boundary().input(0)).toThrow(AppError);
+    expect(() => boundary().output(0, 1)).toThrow(AppError);
+    expect(() => boundary().output(1, 0)).toThrow(AppError);
+    const separate = createEnvelopeBudget({ files: 5, bytes: 10, pages: 100 });
+    separate.input(5);
+    expect(() => separate.input(6)).toThrow(AppError);
+  });
+
+  it('checks DOCX members and actual expanded bytes, even with a forged directory size', () => {
+    const size = Object.values(docxParts).reduce((sum, part) => sum + part.length, 0);
+    expect(() => assertValidDocx(documentPackage, size)).not.toThrow();
+    expect(() => assertValidDocx(documentPackage, size - 1)).toThrow(AppError);
+    expect(() => assertValidDocx(Buffer.from(zipSync({ 'unrelated.xml': strToU8('<r/>') })))).toThrow(AppError);
+    expect(() =>
+      assertValidDocx(Buffer.from(zipSync({ ...docxParts, 'word/vbaProject.bin': new Uint8Array(2) }))),
+    ).toThrow(AppError);
+
+    const forged = Buffer.from(documentPackage);
+    forged.writeUInt32LE(1, forged.lastIndexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02])) + 24);
+    expect(() => assertValidDocx(forged)).toThrow(AppError);
+  });
+
+  it('refuses plaintext conversion before sending the file when TLS is required', async () => {
+    const key = 'NEXT_PRIVATE_DOCUMENT_CONVERSION_REQUIRE_TLS';
+    const original = process.env[key];
+    process.env[key] = 'true';
+    process.env.NEXT_PRIVATE_DOCUMENT_CONVERSION_URL = 'http://gotenberg.invalid';
+    try {
+      await expect(
+        convertDocxToPdfViaGotenberg({ buffer: documentPackage, filename: 'contract.docx' }),
+      ).rejects.toMatchObject({
+        message: 'A verified HTTPS converter and credentials are required',
+        statusCode: 503,
+      });
+    } finally {
+      if (original === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = original;
+      }
+    }
+  });
+
   it('fails cleanly with HTTP 504 on conversion timeout and forwards PDF/A-2b option on success', async () => {
     process.env.NEXT_PRIVATE_DOCUMENT_CONVERSION_URL = 'http://gotenberg.test:3000';
 
     await expect(
       convertDocxToPdfViaGotenberg({
-        buffer: Buffer.from('PK\x03\x04fake-docx'),
+        buffer: documentPackage,
         filename: 'contract.docx',
         timeoutMs: 20,
         fetchImpl: async (_input, init) => {
@@ -138,7 +204,7 @@ describe('Gotenberg 8 PDF conversion hardening & Typst adapter', () => {
     let capturedPdfa: FormDataEntryValue | null = null;
 
     const converted = await convertDocxToPdfViaGotenberg({
-      buffer: Buffer.from('PK\x03\x04valid-docx'),
+      buffer: documentPackage,
       filename: 'contract.docx',
       pdfa: 'PDF/A-2b',
       fetchImpl: async (_input, init) => {

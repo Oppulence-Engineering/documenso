@@ -1,9 +1,9 @@
 import { prisma } from '@documenso/prisma';
 import type { WebhookTriggerEvents } from '@prisma/client';
-
 import { TEAM_MEMBER_ROLE_PERMISSIONS_MAP } from '../../constants/teams';
 import { AppError, AppErrorCode } from '../../errors/app-error';
 import { buildTeamWhereQuery } from '../../utils/teams';
+import { assertSignedSubscriptionsOnly } from './destination-policy';
 
 export interface CreateWebhookOptions {
   webhookUrl: string;
@@ -35,6 +35,8 @@ export const createWebhook = async ({
       message: 'Team not found',
     });
   }
+
+  assertSignedSubscriptionsOnly();
 
   return await prisma.webhook.create({
     data: {

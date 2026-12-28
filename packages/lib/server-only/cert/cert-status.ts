@@ -1,4 +1,5 @@
 import { createHash, randomBytes, scryptSync, X509Certificate } from 'node:crypto';
+import { getAwsKmsConfigFingerprint, loadAwsKmsCertificates } from '@documenso/signing/transports/aws-kms';
 import {
   getGoogleCloudConfigFingerprint,
   loadGoogleCloudCertificates,
@@ -116,7 +117,7 @@ const unavailableStatus = (provider: string, slot: SigningKeySlot, error?: strin
 });
 
 /**
- * Inspects the configured signing certificate for both `local` and `gcloud-hsm`
+ * Inspects the configured signing certificate for local and managed signing
  * transports and reports validity, subject, SHA-256 thumbprint, and remaining
  * days to expiry (degraded <60d, critical <14d, unavailable when expired).
  * Cached for 60s so Prometheus scrapes do not hammer Secret Manager or P12 decryption.
@@ -130,16 +131,18 @@ export const getCertificateStatus = async (options?: {
   const now = options?.now ?? new Date();
   const transport = NEXT_PRIVATE_SIGNING_TRANSPORT();
   const configFingerprint =
-    transport === 'gcloud-hsm'
-      ? getGoogleCloudConfigFingerprint(slot)
-      : [
-          env('NEXT_PRIVATE_SIGNING_LOCAL_FILE_PATH') ?? '',
-          fingerprintSecretEnv(
-            'NEXT_PRIVATE_SIGNING_LOCAL_FILE_CONTENTS',
-            env('NEXT_PRIVATE_SIGNING_LOCAL_FILE_CONTENTS'),
-          ),
-          fingerprintSecretEnv('NEXT_PRIVATE_SIGNING_PASSPHRASE', env('NEXT_PRIVATE_SIGNING_PASSPHRASE')),
-        ].join(':');
+    transport === 'aws-kms'
+      ? getAwsKmsConfigFingerprint(slot)
+      : transport === 'gcloud-hsm'
+        ? getGoogleCloudConfigFingerprint(slot)
+        : [
+            env('NEXT_PRIVATE_SIGNING_LOCAL_FILE_PATH') ?? '',
+            fingerprintSecretEnv(
+              'NEXT_PRIVATE_SIGNING_LOCAL_FILE_CONTENTS',
+              env('NEXT_PRIVATE_SIGNING_LOCAL_FILE_CONTENTS'),
+            ),
+            fingerprintSecretEnv('NEXT_PRIVATE_SIGNING_PASSPHRASE', env('NEXT_PRIVATE_SIGNING_PASSPHRASE')),
+          ].join(':');
   const cacheKey = `${transport}:${slot}`;
   const useCache = !options?.bypassCache && !options?.now;
 
@@ -156,12 +159,12 @@ export const getCertificateStatus = async (options?: {
 
   let status: SigningCertificateStatus;
 
-  if (transport === 'gcloud-hsm') {
+  if (transport === 'gcloud-hsm' || transport === 'aws-kms') {
     try {
-      const certs = await loadGoogleCloudCertificates(slot);
+      const certs = transport === 'aws-kms' ? loadAwsKmsCertificates(slot) : await loadGoogleCloudCertificates(slot);
 
       if (certs.length === 0) {
-        status = unavailableStatus(transport, slot, 'No certificate found for gcloud-hsm');
+        status = unavailableStatus(transport, slot, 'No signing certificate found');
       } else {
         status = evaluateX509CertificateStatus({
           certificateDer: certs[0],
@@ -179,7 +182,7 @@ export const getCertificateStatus = async (options?: {
     }
   } else if (transport === 'local') {
     if (slot === 'staged') {
-      status = unavailableStatus(transport, slot, 'Staged slot is only supported for gcloud-hsm transport');
+      status = unavailableStatus(transport, slot, 'Staged slot requires a managed signing transport');
     } else {
       try {
         const signer = await createLocalSigner({ buildChain: false });

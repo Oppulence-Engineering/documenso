@@ -28,6 +28,11 @@ declare namespace NodeJS {
     NEXT_PRIVATE_ENCRYPTION_SECONDARY_KEY: string;
 
     NEXT_PRIVATE_LOGGER_FILE_PATH?: string;
+    NEXT_PRIVATE_REQUIRE_ADMIN_MFA?: string;
+    NEXT_PRIVATE_REDACT_REQUEST_LOGS?: string;
+    NEXT_PRIVATE_NO_STORE?: string;
+    NEXT_PRIVATE_ADMIN_HOST?: string;
+    NEXT_PRIVATE_WEBHOOK_TEAM_DESTINATIONS?: string;
 
     NEXT_PRIVATE_STRIPE_API_KEY?: string;
     NEXT_PRIVATE_STRIPE_WEBHOOK_SECRET?: string;
@@ -55,7 +60,12 @@ declare namespace NodeJS {
     NEXT_PRIVATE_UPLOAD_AZURE_CONTAINER?: string;
     NEXT_PRIVATE_UPLOAD_AZURE_ENDPOINT?: string;
 
-    NEXT_PRIVATE_SIGNING_TRANSPORT?: 'local' | 'http' | 'gcloud-hsm' | 'csc';
+    NEXT_PRIVATE_SIGNING_TRANSPORT?: 'local' | 'http' | 'gcloud-hsm' | 'aws-kms' | 'csc';
+    AWS_REGION?: string;
+    NEXT_PRIVATE_SIGNING_AWS_KMS_KEY_ARN?: string;
+    NEXT_PRIVATE_SIGNING_AWS_KMS_CERT_CHAIN_CONTENTS?: string;
+    NEXT_PRIVATE_SIGNING_AWS_KMS_STAGED_KEY_ARN?: string;
+    NEXT_PRIVATE_SIGNING_AWS_KMS_STAGED_CERT_CHAIN_CONTENTS?: string;
     /**
      * Derived from `NEXT_PRIVATE_SIGNING_TRANSPORT` in `createPublicEnv()`; do
      * not set manually. Lets the client detect CSC mode for authoring UI gating.

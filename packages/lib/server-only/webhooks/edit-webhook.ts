@@ -1,9 +1,9 @@
 import { prisma } from '@documenso/prisma';
 import type { Prisma } from '@prisma/client';
-
 import { TEAM_MEMBER_ROLE_PERMISSIONS_MAP } from '../../constants/teams';
 import { WEBHOOK_VERSION } from '../../types/webhook-v2';
 import { buildTeamWhereQuery } from '../../utils/teams';
+import { assertSignedSubscriptionsOnly } from './destination-policy';
 
 export type EditWebhookOptions = {
   id: string;
@@ -13,6 +13,8 @@ export type EditWebhookOptions = {
 };
 
 export const editWebhook = async ({ id, data, userId, teamId }: EditWebhookOptions) => {
+  assertSignedSubscriptionsOnly();
+
   return await prisma.webhook.update({
     where: {
       id,

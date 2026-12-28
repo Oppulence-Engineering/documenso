@@ -1,0 +1,31 @@
+image:
+  repository: ghcr.io/oppulence-engineering/documenso
+  digest: ""
+imagePullSecrets: []
+replicaCount: 1
+priorityClassName: ""
+runtimeSecret: documenso-runtime
+migrationSecret: documenso-migrations
+resources:
+  requests:
+    cpu: 500m
+    memory: 1Gi
+  limits:
+    cpu: "2"
+    memory: 2Gi
+
+# Legacy sidecars are rejected. Use the separate documenso-converter chart.
+gotenbergDigest: ""
+# Only the diagnostic Job renders in this mode. Never set it on an install or upgrade.
+preflightOnly: false
+preflightSecret: documenso-preflight
+# Existing ConfigMap containing the internal converter CA in ca.crt.
+converterCA: documenso-converter-ca
+# Change when rotating synchronized configuration to refresh pod environments.
+configRevision: ""
+# Optional trust root for verified database TLS, key ca.crt.
+databaseCA: ""
+# Project only a short-lived STS token to the two workloads that sign.
+awsWebIdentity: false
+expectedKeyVersion: ""
+expectedCertificate: ""

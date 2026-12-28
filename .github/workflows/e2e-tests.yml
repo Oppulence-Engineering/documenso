@@ -4,13 +4,10 @@ name: Playwright Tests
 on:
   pull_request:
     branches: ['main']
-    paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
-      - 'LICENSE'
-      - '.github/ISSUE_TEMPLATE/**'
-      - '.github/labeler.yml'
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -22,7 +19,7 @@ jobs:
     timeout-minutes: 20
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 
       - name: Copy env
         run: cp .env.example .env
@@ -32,7 +29,7 @@ jobs:
       - name: Build app
         run: npm run build -w @documenso/remix
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: remix-build
           path: apps/remix/build
@@ -67,7 +64,7 @@ jobs:
           - name: ui-6
             args: --project=ui --shard=6/6
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 
       - name: Copy env
         run: cp .env.example .env
@@ -79,7 +76,7 @@ jobs:
 
       - uses: ./.github/actions/playwright-install
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: remix-build
           path: apps/remix/build
@@ -105,7 +102,7 @@ jobs:
           # The external 2FA tests deliver webhooks to a receiver on the loopback address.
           NEXT_PRIVATE_WEBHOOK_SSRF_BYPASS_HOSTS: '127.0.0.1'
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: test-results-${{ matrix.name }}

@@ -53,6 +53,7 @@ export const createDocumentRoute = authenticatedProcedure
         arrayBuffer: async () => Promise.resolve(pdf),
       },
       {
+        enforceUploadLimits: true,
         tenant: {
           teamId,
         },

@@ -261,6 +261,15 @@ export const maybeAuthenticatedMiddleware = t.middleware(async ({ ctx, next, pat
 });
 
 export const adminMiddleware = t.middleware(async ({ ctx, next, path, meta }) => {
+  const privateHost = process.env.NEXT_PRIVATE_ADMIN_HOST;
+
+  if (privateHost && ctx.req.headers.get('host') !== privateHost) {
+    throw new AppError(AppErrorCode.FORBIDDEN, {
+      message: 'Private administration only',
+      statusCode: 403,
+    });
+  }
+
   const authorizationHeader = ctx.req.headers.get('authorization');
 
   const isApiV2 = Boolean(meta?.openapi?.path);

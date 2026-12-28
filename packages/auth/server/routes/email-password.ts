@@ -10,6 +10,7 @@ import { jobsClient } from '@documenso/lib/jobs/client';
 import { disableTwoFactorAuthentication } from '@documenso/lib/server-only/2fa/disable-2fa';
 import { enableTwoFactorAuthentication } from '@documenso/lib/server-only/2fa/enable-2fa';
 import { isTwoFactorAuthenticationEnabled } from '@documenso/lib/server-only/2fa/is-2fa-availble';
+import { assertUnprivilegedWithoutMfa } from '@documenso/lib/server-only/2fa/privileged-access';
 import { setupTwoFactorAuthentication } from '@documenso/lib/server-only/2fa/setup-2fa';
 import { validateTwoFactorAuthentication } from '@documenso/lib/server-only/2fa/validate-2fa';
 import { viewBackupCodes } from '@documenso/lib/server-only/2fa/view-backup-codes';
@@ -138,6 +139,10 @@ export const emailPasswordRoute = new Hono<HonoAuthContext>()
     const is2faEnabled = isTwoFactorAuthenticationEnabled({ user });
 
     if (is2faEnabled) {
+      if (backupCode && !totpCode) {
+        await assertUnprivilegedWithoutMfa(user.id);
+      }
+
       const isValid = await validateTwoFactorAuthentication({
         backupCode,
         totpCode,
@@ -183,7 +188,7 @@ export const emailPasswordRoute = new Hono<HonoAuthContext>()
 
     // The disabled check now lives inside `onAuthorize` so every sign-in path
     // (password, passkey, OAuth, OIDC) shares the same enforcement.
-    await onAuthorize({ userId: user.id }, c);
+    await onAuthorize({ userId: user.id, mfaVerified: is2faEnabled }, c);
 
     return c.text('', 201);
   })

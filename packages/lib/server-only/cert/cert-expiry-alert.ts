@@ -135,6 +135,7 @@ export const checkAndDispatchCertExpiryAlerts = async ({
   dispatchWebhook = async ({ url, secret, payload, eventId }) => {
     const version = secret?.startsWith('whsec_') ? WEBHOOK_VERSION.V2 : WEBHOOK_VERSION.V1;
     const result = await executeWebhookCall({
+      team: 'alerts',
       url,
       body: payload,
       secret,

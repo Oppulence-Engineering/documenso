@@ -3,6 +3,8 @@ import { env } from '@documenso/lib/utils/env';
 import type { DigestAlgorithm, TimestampAuthority } from '@libpdf/core';
 import { HttpTimestampAuthority } from '@libpdf/core';
 
+import { withTimeout } from './with-timeout';
+
 const DEFAULT_TSA_TIMEOUT_MS = 10_000;
 const DEFAULT_MAX_RETRIES_PER_URL = 2;
 
@@ -49,25 +51,6 @@ export type FailoverTsaOptions = {
   maxAttemptsPerAuthority?: number;
 };
 
-const withTimeout = async <T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> => {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-
-  try {
-    return await Promise.race([
-      promise,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-          reject(new Error(`TSA request timed out after ${timeoutMs}ms (${label})`));
-        }, timeoutMs);
-      }),
-    ]);
-  } finally {
-    if (timer) {
-      clearTimeout(timer);
-    }
-  }
-};
-
 /**
  * Wraps one or more RFC 3161 Timestamp Authority clients with bounded retries
  * and automatic failover across secondary URLs on transient failures/timeouts.
@@ -88,7 +71,7 @@ export const createFailoverTimestampAuthority = ({
       for (const authority of authorities) {
         for (let attempt = 1; attempt <= maxAttemptsPerAuthority; attempt += 1) {
           try {
-            const token = await withTimeout(authority.client.timestamp(digest, algorithm), timeoutMs, authority.url);
+            const token = await withTimeout(authority.client.timestamp(digest, algorithm), timeoutMs, 'TSA request');
             lastUsedUrl = authority.url;
             return token;
           } catch (error) {

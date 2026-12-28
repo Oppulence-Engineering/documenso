@@ -1,4 +1,5 @@
 import { AppError } from '@documenso/lib/errors/app-error';
+import { env } from '@documenso/lib/utils/env';
 
 import {
   DOCUMENT_CONVERSION_AUTH,
@@ -19,6 +20,7 @@ import {
   extractNormalizedCssSurfaces,
   parseHtmlOpeningTagsAndStyles,
 } from './guards';
+import { assertValidDocx } from './validate-docx';
 
 type ConvertDocxToPdfViaGotenbergOptions = {
   buffer: Buffer;
@@ -119,8 +121,25 @@ const hasMatchingRasterMagicBytes = (filename: string, buf: Buffer): boolean => 
   return false;
 };
 
-const buildAuthHeaders = (): Record<string, string> => {
+const buildAuthHeaders = (baseUrl: string): Record<string, string> => {
   const auth = DOCUMENT_CONVERSION_AUTH();
+
+  if (env('NEXT_PRIVATE_DOCUMENT_CONVERSION_REQUIRE_TLS') === 'true') {
+    const endpoint = new URL(baseUrl);
+    if (
+      !auth ||
+      endpoint.protocol !== 'https:' ||
+      endpoint.username ||
+      endpoint.password ||
+      env('NODE_TLS_REJECT_UNAUTHORIZED') === '0'
+    ) {
+      throw new AppError('CONVERSION_SERVICE_UNAVAILABLE', {
+        message: 'A verified HTTPS converter and credentials are required',
+        userMessage: UNAVAILABLE_USER_MESSAGE,
+        statusCode: 503,
+      });
+    }
+  }
 
   if (!auth) {
     return {};
@@ -214,7 +233,7 @@ const postGotenbergForm = async ({
     });
   }
 
-  const headers = buildAuthHeaders();
+  const headers = buildAuthHeaders(url);
   const controller = new AbortController();
   const timeoutHandle = setTimeout(() => controller.abort(), timeoutMs);
   const convertEndpoint = new URL(endpointPath, url).toString();
@@ -246,7 +265,7 @@ const postGotenbergForm = async ({
         (response.status === 503 && /deadline\s+exceeded|timed?\s*out/i.test(truncatedBody))
       ) {
         throw new AppError('CONVERSION_TIMEOUT', {
-          message: `Conversion service timed out (${response.status}): ${truncatedBody}`,
+          message: `Conversion service timed out (${response.status})`,
           userMessage: UNAVAILABLE_USER_MESSAGE,
           statusCode: 504,
         });
@@ -254,14 +273,14 @@ const postGotenbergForm = async ({
 
       if (response.status === 429 || response.status === 401 || response.status === 403 || response.status >= 500) {
         throw new AppError('CONVERSION_SERVICE_UNAVAILABLE', {
-          message: `Conversion service returned ${response.status}: ${truncatedBody}`,
+          message: `Conversion service returned ${response.status}`,
           userMessage: UNAVAILABLE_USER_MESSAGE,
           statusCode: 503,
         });
       }
 
       throw new AppError('CONVERSION_FAILED', {
-        message: `Conversion service returned ${response.status}: ${truncatedBody}`,
+        message: `Conversion service returned ${response.status}`,
         userMessage: CONVERSION_FAILED_USER_MESSAGE,
         statusCode: 422,
       });
@@ -287,10 +306,8 @@ const postGotenbergForm = async ({
       });
     }
 
-    const errMessage = err instanceof Error ? err.message : String(err);
-
     throw new AppError('CONVERSION_SERVICE_UNAVAILABLE', {
-      message: `Conversion service request failed: ${errMessage}`,
+      message: 'Conversion service request failed',
       userMessage: UNAVAILABLE_USER_MESSAGE,
       statusCode: 503,
     });
@@ -308,25 +325,14 @@ export const convertDocxToPdfViaGotenberg = async ({
   filename: _filename,
   pdfa = DOCUMENT_CONVERSION_PDFA_FORMAT(),
   maxBytes = DOCUMENT_CONVERSION_MAX_BYTES(),
-  maxOutputBytes = DEFAULT_MAX_OUTPUT_PDF_BYTES,
+  maxOutputBytes = Math.min(DEFAULT_MAX_OUTPUT_PDF_BYTES, maxBytes),
   maxPages = DOCUMENT_CONVERSION_MAX_PAGES(),
   timeoutMs = DOCUMENT_CONVERSION_TIMEOUT_MS(),
   fetchImpl = fetch,
 }: ConvertDocxToPdfViaGotenbergOptions): Promise<Buffer> => {
   assertConversionPayloadSize(buffer.byteLength, maxBytes);
 
-  // Verify ZIP local-file-header magic bytes (`PK\x03\x04`) and always dispatch with a fixed `.docx`
-  // filename so untrusted user extensions cannot trigger non-DOCX LibreOffice import filters.
-  const isZipHeader =
-    buffer.byteLength >= 4 && buffer[0] === 0x50 && buffer[1] === 0x4b && buffer[2] === 0x03 && buffer[3] === 0x04;
-
-  if (!isZipHeader) {
-    throw new AppError('CONVERSION_INVALID_DOCX', {
-      message: 'Input buffer does not have a valid DOCX ZIP header',
-      userMessage: CONVERSION_FAILED_USER_MESSAGE,
-      statusCode: 422,
-    });
-  }
+  assertValidDocx(buffer);
 
   const formData = new FormData();
   const blob = new Blob([buffer], {
@@ -360,7 +366,7 @@ export const convertHtmlToPdfViaGotenberg = async ({
   assets = [],
   pdfa = DOCUMENT_CONVERSION_PDFA_FORMAT(),
   maxBytes = DOCUMENT_CONVERSION_MAX_BYTES(),
-  maxOutputBytes = DEFAULT_MAX_OUTPUT_PDF_BYTES,
+  maxOutputBytes = Math.min(DEFAULT_MAX_OUTPUT_PDF_BYTES, maxBytes),
   maxPages = DOCUMENT_CONVERSION_MAX_PAGES(),
   timeoutMs = DOCUMENT_CONVERSION_TIMEOUT_MS(),
   fetchImpl = fetch,
@@ -555,7 +561,7 @@ export const checkGotenbergHealth = async ({
       const healthEndpoint = new URL('/health', baseUrl).toString();
       const response = await fetchImpl(healthEndpoint, {
         method: 'GET',
-        headers: buildAuthHeaders(),
+        headers: buildAuthHeaders(baseUrl),
         redirect: 'error',
         signal: controller.signal,
       });
@@ -576,11 +582,11 @@ export const checkGotenbergHealth = async ({
           latencyMs,
         };
       }
-    } catch (err) {
+    } catch {
       result = {
         status: 'degraded',
         latencyMs: Date.now() - startedAt,
-        detail: err instanceof Error ? err.message : String(err),
+        detail: 'Converter health check failed',
       };
     } finally {
       clearTimeout(timeoutHandle);

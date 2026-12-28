@@ -1,0 +1,5 @@
+apiVersion: v2
+name: documenso
+description: Documenso web application, signing, embeds and API
+type: application
+version: 0.2.0

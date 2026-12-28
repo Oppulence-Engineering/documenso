@@ -1,0 +1,94 @@
+import { createSession, generateSessionToken, validateSessionToken } from '@documenso/auth/server/lib/session/session';
+import { assertUnprivilegedWithoutMfa } from '@documenso/lib/server-only/2fa/privileged-access';
+import { setupTwoFactorAuthentication } from '@documenso/lib/server-only/2fa/setup-2fa';
+import { prisma } from '@documenso/prisma';
+import { seedUser } from '@documenso/prisma/seed/users';
+import { resetTwoFactor } from '@documenso/trpc/server/admin-router/reset-two-factor-authentication';
+import { expect, test } from '@playwright/test';
+
+const previous = process.env.NEXT_PRIVATE_REQUIRE_ADMIN_MFA;
+
+test.beforeEach(() => {
+  process.env.NEXT_PRIVATE_REQUIRE_ADMIN_MFA = 'true';
+});
+
+test.afterEach(() => {
+  if (previous === undefined) {
+    delete process.env.NEXT_PRIVATE_REQUIRE_ADMIN_MFA;
+  } else {
+    process.env.NEXT_PRIVATE_REQUIRE_ADMIN_MFA = previous;
+  }
+});
+
+test('privilege elevation invalidates unverified staff sessions and a factor reset invalidates verified ones', async () => {
+  const { user } = await seedUser({ isPersonalOrganisation: true });
+  await setupTwoFactorAuthentication({ user });
+  const oldToken = generateSessionToken();
+
+  await createSession(oldToken, user.id, {});
+  expect((await validateSessionToken(oldToken)).isAuthenticated).toBe(true);
+
+  await prisma.user.update({
+    where: {
+      id: user.id,
+    },
+    data: {
+      roles: ['USER', 'ADMIN'],
+      twoFactorEnabled: true,
+    },
+  });
+
+  await expect(assertUnprivilegedWithoutMfa(user.id)).rejects.toThrow('verified second factor');
+  expect((await validateSessionToken(oldToken)).isAuthenticated).toBe(false);
+  expect((await validateSessionToken(`mfa_${oldToken}`)).isAuthenticated).toBe(false);
+
+  const verifiedToken = generateSessionToken(true);
+  await createSession(verifiedToken, user.id, {});
+  expect((await validateSessionToken(verifiedToken)).isAuthenticated).toBe(true);
+
+  const before = await prisma.user.findUniqueOrThrow({
+    where: {
+      id: user.id,
+    },
+  });
+  await expect(setupTwoFactorAuthentication({ user })).rejects.toThrow('Disable the current factor');
+  const after = await prisma.user.findUniqueOrThrow({
+    where: {
+      id: user.id,
+    },
+  });
+  expect(after.twoFactorEnabled).toBe(true);
+  expect(after.twoFactorSecret).toBe(before.twoFactorSecret);
+  expect(after.twoFactorBackupCodes).toBe(before.twoFactorBackupCodes);
+  expect((await validateSessionToken(verifiedToken)).isAuthenticated).toBe(true);
+
+  await resetTwoFactor({ userId: user.id });
+
+  expect((await validateSessionToken(verifiedToken)).isAuthenticated).toBe(false);
+  const activeSessions = await prisma.session.count({
+    where: {
+      userId: user.id,
+    },
+  });
+  expect(activeSessions).toBe(0);
+});
+
+test('organisation owners require MFA, signing-only sessions still expire independently', async () => {
+  const { user } = await seedUser();
+  await expect(assertUnprivilegedWithoutMfa(user.id)).rejects.toThrow('verified second factor');
+  const token = generateSessionToken();
+  const session = await createSession(token, user.id, {}, { isEmbed: true });
+  const result = await validateSessionToken(token);
+  expect(result.session?.isEmbed).toBe(true);
+
+  await prisma.session.update({
+    where: {
+      id: session.id,
+    },
+    data: {
+      createdAt: new Date(Date.now() - 31 * 60_000),
+    },
+  });
+
+  expect((await validateSessionToken(token)).isAuthenticated).toBe(false);
+});

@@ -2,8 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 
 import { WEBHOOK_VERSION } from '../../types/webhook-v2';
-import { fetchWithTimeout } from '../../utils/timeout';
-import { assertNotPrivateUrl } from './assert-webhook-url';
+import { postWebhook, restrictedWebhooks } from './destination-policy';
 import { readWebhookResponseBody } from './read-webhook-response-body';
 import { signWebhookRequest, WEBHOOK_V2_SECRET_PREFIX } from './v2/sign-webhook-request';
 
@@ -74,6 +73,7 @@ export const buildWebhookRequestHeaders = ({
 
 export const executeWebhookCall = async (options: {
   url: string;
+  team?: number | 'alerts' | null;
   body: unknown;
   secret: string | null;
   version?: number;
@@ -82,8 +82,6 @@ export const executeWebhookCall = async (options: {
   const { url, body, secret, version = WEBHOOK_VERSION.V1, eventId } = options;
 
   try {
-    await assertNotPrivateUrl(url);
-
     const serializedBody = JSON.stringify(body);
     const { headers, eventId: resolvedEventId } = buildWebhookRequestHeaders({
       version,
@@ -92,10 +90,9 @@ export const executeWebhookCall = async (options: {
       eventId,
     });
 
-    const response = await fetchWithTimeout(url, {
-      method: 'POST',
+    const response = await postWebhook(url, {
+      team: options.team,
       body: serializedBody,
-      redirect: 'manual',
       timeoutMs: WEBHOOK_TIMEOUT_MS,
       headers,
     });
@@ -111,7 +108,7 @@ export const executeWebhookCall = async (options: {
     return {
       success: false,
       responseCode: 0,
-      responseBody: err instanceof Error ? err.message : 'Unknown error',
+      responseBody: restrictedWebhooks ? 'Delivery failed' : err instanceof Error ? err.message : 'Unknown error',
       responseHeaders: {},
       eventId,
     };

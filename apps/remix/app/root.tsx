@@ -210,7 +210,7 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
   const errorCode = isRouteErrorResponse(error) ? error.status : 500;
 
   if (errorCode !== 404) {
-    console.error('[RootErrorBoundary]', error);
+    console.error('[RootErrorBoundary]', errorCode);
   }
 
   useEffect(() => {

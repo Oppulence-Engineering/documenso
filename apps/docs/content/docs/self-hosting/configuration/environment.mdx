@@ -206,7 +206,7 @@ Documenso requires a certificate to digitally sign documents.
 
 | Variable                         | Description                                       | Default |
 | -------------------------------- | ------------------------------------------------- | ------- |
-| `NEXT_PRIVATE_SIGNING_TRANSPORT` | Signing backend: `local` or `gcloud-hsm`          | `local` |
+| `NEXT_PRIVATE_SIGNING_TRANSPORT` | Signing backend. Choose `local`, `gcloud-hsm` or `aws-kms`.          | `local` |
 
 ### Local Signing
 
@@ -228,9 +228,21 @@ Documenso requires a certificate to digitally sign documents.
 | `NEXT_PRIVATE_SIGNING_GCLOUD_HSM_CERT_CHAIN_CONTENTS`          | Base64-encoded certificate chain                     |
 | `NEXT_PRIVATE_SIGNING_GCLOUD_HSM_SECRET_MANAGER_CERT_PATH`     | Google Secret Manager path for certificate retrieval |
 
+### AWS KMS
+
+Set `NEXT_PRIVATE_SIGNING_TRANSPORT=aws-kms`. Provide an existing asymmetric RSA signing key and its matching certificate. Use the SDK credential chain with scoped workload roles. The signer needs `kms:GetPublicKey` and `kms:Sign` on the approved key.
+
+| Variable | Required value |
+| --- | --- |
+| `AWS_REGION` | Region of the signing key |
+| `NEXT_PRIVATE_SIGNING_AWS_KMS_KEY_ARN` | Immutable key ARN. Aliases are rejected. |
+| `NEXT_PRIVATE_SIGNING_AWS_KMS_CERT_CHAIN_CONTENTS` | Base64-encoded PEM certificate chain, leaf first |
+
+For preflight, set `PREFLIGHT_KEY_VERSION` to the lowercase SHA-256 hex digest of the complete ARN and `PREFLIGHT_CERT_SHA256` to the leaf fingerprint. Use separate test and production keys. Configure a trusted timestamp authority before signing.
+
 ### Signing Architecture Note
 
-Commercial CSC QES adapters are excluded from this pure AGPL-3.0 fork. For production deployments, configure Google Cloud HSM (`NEXT_PRIVATE_SIGNING_TRANSPORT=gcloud-hsm`) with your AATL certificate chain and RFC 3161 TSA failover URLs (`NEXT_PRIVATE_SIGNING_TIMESTAMP_AUTHORITY`). See `SIGNING.md` for the full setup and rotation runbook.
+Commercial CSC QES adapters are excluded from this pure AGPL-3.0 fork. For Google Cloud deployments, configure Google Cloud HSM (`NEXT_PRIVATE_SIGNING_TRANSPORT=gcloud-hsm`) with your AATL certificate chain and RFC 3161 TSA failover URLs (`NEXT_PRIVATE_SIGNING_TIMESTAMP_AUTHORITY`). See `SIGNING.md` for the full setup and rotation runbook.
 
 ### Signature Options
 

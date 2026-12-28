@@ -1,0 +1,31 @@
+{{- if .Values.preflightOnly }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-preflight
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 180
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: documenso
+        app.kubernetes.io/instance: {{ .Release.Name | quote }}
+        app.kubernetes.io/component: preflight
+    spec:
+      {{- include "documenso.pod" . | nindent 6 }}
+      serviceAccountName: documenso-preflight
+      restartPolicy: Never
+      containers:
+        - name: preflight
+          {{- include "documenso.container" . | nindent 10 }}
+          command: ["node", "/app/apps/remix/preflight.mjs"]
+          env:
+            - name: HOME
+              value: /tmp
+            {{- include "documenso.approvedSigner" . | nindent 12 }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.preflightSecret | quote }}
+{{- end }}
