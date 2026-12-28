@@ -15,6 +15,7 @@ import IORedis from 'ioredis';
 
 import { env } from '../../utils/env';
 import type { JobDefinition, JobRunIO, SimpleTriggerJobOptions } from './_internal/job';
+import { createJobLogger, logJob } from './_internal/job-log';
 import type { Json } from './_internal/json';
 import { BaseJobProvider } from './base';
 
@@ -89,6 +90,11 @@ export class BullMQJobProvider extends BaseJobProvider {
       prefix,
     });
 
+    // Without a listener BullMQ writes the raw Redis error to stderr.
+    for (const queue of [this._queue, this._dlqQueue, this._siemQueue, this._siemDlqQueue]) {
+      queue.on('error', (error) => logJob('error', '[JOBS]: Queue error', error));
+    }
+
     const concurrency = Number(env('NEXT_PRIVATE_BULLMQ_CONCURRENCY')) || DEFAULT_CONCURRENCY;
 
     this._worker = new Worker(
@@ -116,22 +122,26 @@ export class BullMQJobProvider extends BaseJobProvider {
     );
 
     this._worker.on('failed', (job, error) => {
-      console.error(`[JOBS]: Job ${job?.name ?? 'unknown'} failed`, error);
+      logJob('error', '[JOBS]: Job failed', `[JOBS]: Job ${job?.name ?? 'unknown'} failed`, error);
     });
 
     this._worker.on('error', (error) => {
-      console.error('[JOBS]: Worker error', error);
+      logJob('error', '[JOBS]: Worker error', '[JOBS]: Worker error', error);
     });
 
     this._siemWorker.on('failed', (job, error) => {
-      console.error(`[SIEM-JOBS]: Job ${job?.name ?? 'unknown'} failed`, error);
+      logJob('error', '[SIEM-JOBS]: Job failed', `[SIEM-JOBS]: Job ${job?.name ?? 'unknown'} failed`, error);
     });
 
     this._siemWorker.on('error', (error) => {
-      console.error('[SIEM-JOBS]: Worker error', error);
+      logJob('error', '[SIEM-JOBS]: Worker error', '[SIEM-JOBS]: Worker error', error);
     });
 
-    console.log(`[JOBS]: BullMQ provider initialized (concurrency: ${concurrency})`);
+    logJob(
+      'log',
+      '[JOBS]: BullMQ provider initialized',
+      `[JOBS]: BullMQ provider initialized (concurrency: ${concurrency})`,
+    );
   }
 
   /**
@@ -177,10 +187,19 @@ export class BullMQJobProvider extends BaseJobProvider {
           },
         )
         .then(() => {
-          console.log(`[JOBS]: Registered cron job ${definition.id} (${definition.trigger.cron})`);
+          logJob(
+            'log',
+            '[JOBS]: Registered cron job',
+            `[JOBS]: Registered cron job ${definition.id} (${definition.trigger.cron})`,
+          );
         })
         .catch((error) => {
-          console.error(`[JOBS]: Failed to register cron job ${definition.id}`, error);
+          logJob(
+            'error',
+            '[JOBS]: Failed to register cron job',
+            `[JOBS]: Failed to register cron job ${definition.id}`,
+            error,
+          );
         });
     }
   }
@@ -251,10 +270,15 @@ export class BullMQJobProvider extends BaseJobProvider {
     // or write final-attempt DLQ records before queue handles and Redis connections close.
     await Promise.allSettled([
       this._worker.close().catch((error) => {
-        console.error('[JOBS]: Error closing BullMQ worker', error);
+        logJob('error', '[JOBS]: Error closing BullMQ worker', '[JOBS]: Error closing BullMQ worker', error);
       }),
       this._siemWorker.close().catch((error) => {
-        console.error('[SIEM-JOBS]: Error closing SIEM BullMQ worker', error);
+        logJob(
+          'error',
+          '[SIEM-JOBS]: Error closing SIEM BullMQ worker',
+          '[SIEM-JOBS]: Error closing SIEM BullMQ worker',
+          error,
+        );
       }),
     ]);
     await Promise.allSettled([
@@ -399,12 +423,12 @@ export class BullMQJobProvider extends BaseJobProvider {
     const definition = this._jobDefinitions[definitionId];
 
     if (!definition) {
-      console.error(`[JOBS]: No definition found for job ${definitionId}`);
+      logJob('error', '[JOBS]: Unknown job', `[JOBS]: No definition found for job ${definitionId}`);
       throw new Error(`No definition found for job ${definitionId}`);
     }
 
     if (!definition.enabled) {
-      console.log(`[JOBS]: Skipping disabled job ${definitionId}`);
+      logJob('log', '[JOBS]: Skipping disabled job', `[JOBS]: Skipping disabled job ${definitionId}`);
       return;
     }
 
@@ -420,7 +444,12 @@ export class BullMQJobProvider extends BaseJobProvider {
       const result = definition.trigger.schema.safeParse(payload);
 
       if (!result.success) {
-        console.error(`[JOBS]: Payload validation failed for ${definitionId}`, result.error);
+        logJob(
+          'error',
+          '[JOBS]: Payload validation failed',
+          `[JOBS]: Payload validation failed for ${definitionId}`,
+          result.error,
+        );
         throw new Error(`Payload validation failed for ${definitionId}`);
       }
 
@@ -445,7 +474,7 @@ export class BullMQJobProvider extends BaseJobProvider {
         .catch(() => null);
     }
 
-    console.log(`[JOBS]: Processing job ${definitionId} with payload`, payload);
+    logJob('log', '[JOBS]: Processing job', `[JOBS]: Processing job ${definitionId} with payload`, payload);
 
     const maxAttempts = job.opts.attempts ?? definition.retry?.maxAttempts ?? DEFAULT_MAX_RETRIES;
     const currentAttempt = job.attemptsMade + 1;
@@ -580,19 +609,13 @@ export class BullMQJobProvider extends BaseJobProvider {
             },
           });
 
-          console.log(`[JOBS:${task.id}] Task failed`, err);
+          logJob('log', '[JOBS]: Task failed', `[JOBS:${task.id}] Task failed`, err);
 
           throw err;
         }
       },
       triggerJob: async (_cacheKey, payload) => await this.triggerJob(payload),
-      logger: {
-        debug: (...args) => console.debug(`[${jobId}]`, ...args),
-        error: (...args) => console.error(`[${jobId}]`, ...args),
-        info: (...args) => console.info(`[${jobId}]`, ...args),
-        log: (...args) => console.log(`[${jobId}]`, ...args),
-        warn: (...args) => console.warn(`[${jobId}]`, ...args),
-      },
+      logger: createJobLogger(jobId),
       // eslint-disable-next-line @typescript-eslint/require-await
       wait: async () => {
         throw new Error('Not implemented');

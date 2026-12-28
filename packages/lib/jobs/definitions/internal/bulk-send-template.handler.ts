@@ -105,7 +105,7 @@ export const run = async ({ payload, io }: { payload: TBulkSendTemplateJobDefini
               requestMetadata: requestMetadata || {},
             },
           }).catch((err) => {
-            console.error(err);
+            io.logger.error(err);
 
             throw new AppError('DOCUMENT_SEND_FAILED');
           });

@@ -2,6 +2,7 @@ import { prisma } from '@documenso/prisma';
 import { EnvelopeType } from '@prisma/client';
 
 import { isEnvelopeEligibleForRetentionShred, shredEnvelope } from '../../../server-only/envelope/shred-envelope';
+import { logJob } from '../../client/_internal/job-log';
 
 const RETENTION_BATCH_SIZE = 100;
 const MAX_SHREDS_PER_SWEEP = 500;
@@ -70,7 +71,12 @@ export const run = async () => {
           executedBy: 'RETENTION_WORKER',
         });
       } catch (err) {
-        console.error(`[RETENTION]: Failed to resume interrupted crypto-shred for envelope ${envRow.id}`, err);
+        logJob(
+          'error',
+          '[RETENTION]: Failed to resume interrupted crypto-shred',
+          `[RETENTION]: Failed to resume interrupted crypto-shred for envelope ${envRow.id}`,
+          err,
+        );
       }
     }
   }
@@ -148,7 +154,12 @@ export const run = async () => {
           executedBy: 'RETENTION_WORKER',
         });
       } catch (err) {
-        console.error(`[RETENTION]: Failed to crypto-shred envelope ${envRow.id}`, err);
+        logJob(
+          'error',
+          '[RETENTION]: Failed to crypto-shred',
+          `[RETENTION]: Failed to crypto-shred envelope ${envRow.id}`,
+          err,
+        );
       }
     }
   }
@@ -284,7 +295,12 @@ export const run = async () => {
             executedBy: 'RETENTION_WORKER',
           });
         } catch (err) {
-          console.error(`[RETENTION]: Failed to crypto-shred envelope ${envRow.id}`, err);
+          logJob(
+            'error',
+            '[RETENTION]: Failed to crypto-shred',
+            `[RETENTION]: Failed to crypto-shred envelope ${envRow.id}`,
+            err,
+          );
         }
       }
     }

@@ -13,6 +13,7 @@ import {
   type SimpleTriggerJobOptions,
   ZSimpleTriggerJobOptionsSchema,
 } from './_internal/job';
+import { createJobLogger, logJob } from './_internal/job-log';
 import type { Json } from './_internal/json';
 import { BaseJobProvider } from './base';
 
@@ -75,7 +76,11 @@ export class LocalJobProvider extends BaseJobProvider {
           lastTickAt: new Date(),
         });
 
-        console.log(`[JOBS]: Registered cron job ${definition.id} (${definition.trigger.cron})`);
+        logJob(
+          'log',
+          '[JOBS]: Registered cron job',
+          `[JOBS]: Registered cron job ${definition.id} (${definition.trigger.cron})`,
+        );
       }
     }
   }
@@ -111,7 +116,7 @@ export class LocalJobProvider extends BaseJobProvider {
 
     tick();
 
-    console.log(`[JOBS]: Started cron poller for ${this._cronJobs.length} job(s)`);
+    logJob('log', '[JOBS]: Started cron poller', `[JOBS]: Started cron poller for ${this._cronJobs.length} job(s)`);
   }
 
   private async processCronTick() {
@@ -163,7 +168,7 @@ export class LocalJobProvider extends BaseJobProvider {
           isRetry: false,
         });
       } catch (error) {
-        console.error(`[JOBS]: Cron tick failed for ${cronJob.definition.id}`, error);
+        logJob('error', '[JOBS]: Cron tick failed', `[JOBS]: Cron tick failed for ${cronJob.definition.id}`, error);
       }
     }
   }
@@ -251,7 +256,7 @@ export class LocalJobProvider extends BaseJobProvider {
       }
 
       if (definition && !definition.enabled) {
-        console.log('Attempted to trigger a disabled job', options.name);
+        logJob('log', '[JOBS]: Disabled job', 'Attempted to trigger a disabled job', options.name);
 
         return c.text('Job not found', 404);
       }
@@ -272,7 +277,7 @@ export class LocalJobProvider extends BaseJobProvider {
         payload = result.data;
       }
 
-      console.log(`[JOBS]: Triggering job ${options.name} with payload`, payload);
+      logJob('log', '[JOBS]: Triggering job', `[JOBS]: Triggering job ${options.name} with payload`, payload);
 
       let backgroundJob = await prisma.backgroundJob
         .update({
@@ -311,7 +316,7 @@ export class LocalJobProvider extends BaseJobProvider {
           },
         });
       } catch (error) {
-        console.log(`[JOBS]: Job ${options.name} failed`, error);
+        logJob('log', '[JOBS]: Job failed', `[JOBS]: Job ${options.name} failed`, error);
 
         const taskHasExceededRetries = error instanceof BackgroundTaskExceededRetriesError;
         const jobHasExceededRetries =
@@ -375,7 +380,7 @@ export class LocalJobProvider extends BaseJobProvider {
       headers['X-Job-Retry'] = '1';
     }
 
-    console.log('Submitting job to endpoint:', endpoint);
+    logJob('log', '[JOBS]: Submitting job', 'Submitting job to endpoint:', endpoint);
     await Promise.race([
       fetch(endpoint, {
         method: 'POST',
@@ -450,19 +455,13 @@ export class LocalJobProvider extends BaseJobProvider {
             },
           });
 
-          console.log(`[JOBS:${task.id}] Task failed`, err);
+          logJob('log', '[JOBS]: Task failed', `[JOBS:${task.id}] Task failed`, err);
 
           throw new BackgroundTaskFailedError('Task failed');
         }
       },
       triggerJob: async (_cacheKey, payload) => await this.triggerJob(payload),
-      logger: {
-        debug: (...args) => console.debug(`[${jobId}]`, ...args),
-        error: (...args) => console.error(`[${jobId}]`, ...args),
-        info: (...args) => console.info(`[${jobId}]`, ...args),
-        log: (...args) => console.log(`[${jobId}]`, ...args),
-        warn: (...args) => console.warn(`[${jobId}]`, ...args),
-      },
+      logger: createJobLogger(jobId),
       // eslint-disable-next-line @typescript-eslint/require-await
       wait: async () => {
         throw new Error('Not implemented');
