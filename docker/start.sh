@@ -74,7 +74,7 @@ if [ "${SKIP_MIGRATIONS:-false}" = "true" ]; then
   printf "Skipping database migrations (SKIP_MIGRATIONS=true).\n"
 else
   printf "Running database migrations...\n"
-  npx prisma migrate deploy --schema ../../packages/prisma/schema.prisma
+  /app/node_modules/.bin/prisma migrate deploy --schema ../../packages/prisma/schema.prisma
 fi
 
 printf "Starting server on 0.0.0.0:%s...\n" "$PORT_VALUE"
