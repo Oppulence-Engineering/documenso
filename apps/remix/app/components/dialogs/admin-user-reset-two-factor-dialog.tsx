@@ -55,6 +55,11 @@ export const AdminUserResetTwoFactorDialog = ({ className, user }: AdminUserRese
       const errorMessage = match(error.code)
         .with(AppErrorCode.NOT_FOUND, () => msg`User not found.`)
         .with(
+          AppErrorCode.TWO_FACTOR_SETUP_REQUIRED,
+          () =>
+            msg`Transfer organization ownership and remove admin and manager roles before resetting 2FA. Restore access after the user verifies a new factor.`,
+        )
+        .with(
           AppErrorCode.UNAUTHORIZED,
           () => msg`You are not authorized to reset two factor authentcation for this user.`,
         )

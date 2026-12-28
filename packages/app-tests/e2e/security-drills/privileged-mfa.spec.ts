@@ -23,7 +23,7 @@ test.afterEach(() => {
   }
 });
 
-test('privilege elevation invalidates unverified staff sessions and a factor reset invalidates verified ones', async () => {
+test('a staff factor reset requires removal of privileges and revokes all sessions', async () => {
   const { user } = await seedUser({ isPersonalOrganisation: true });
   await setupTwoFactorAuthentication({ user });
   const oldToken = generateSessionToken();
@@ -55,6 +55,9 @@ test('privilege elevation invalidates unverified staff sessions and a factor res
     },
   });
   await expect(setupTwoFactorAuthentication({ user })).rejects.toThrow('Disable the current factor');
+  await expect(resetTwoFactor({ userId: user.id })).rejects.toMatchObject({
+    code: 'TWO_FACTOR_SETUP_REQUIRED',
+  });
   const after = await prisma.user.findUniqueOrThrow({
     where: {
       id: user.id,
@@ -65,6 +68,14 @@ test('privilege elevation invalidates unverified staff sessions and a factor res
   expect(after.twoFactorBackupCodes).toBe(before.twoFactorBackupCodes);
   expect((await validateSessionToken(verifiedToken)).isAuthenticated).toBe(true);
 
+  await prisma.user.update({
+    where: {
+      id: user.id,
+    },
+    data: {
+      roles: ['USER'],
+    },
+  });
   await resetTwoFactor({ userId: user.id });
 
   expect((await validateSessionToken(verifiedToken)).isAuthenticated).toBe(false);
@@ -74,11 +85,15 @@ test('privilege elevation invalidates unverified staff sessions and a factor res
     },
   });
   expect(activeSessions).toBe(0);
+  await expect(setupTwoFactorAuthentication({ user })).resolves.toHaveProperty('uri');
 });
 
 test('organisation owners require MFA, signing-only sessions still expire independently', async () => {
   const { user } = await seedUser();
   await expect(assertUnprivilegedWithoutMfa(user.id)).rejects.toThrow('verified second factor');
+  await expect(resetTwoFactor({ userId: user.id })).rejects.toMatchObject({
+    code: 'TWO_FACTOR_SETUP_REQUIRED',
+  });
   const token = generateSessionToken();
   const session = await createSession(token, user.id, {}, { isEmbed: true });
   const result = await validateSessionToken(token);

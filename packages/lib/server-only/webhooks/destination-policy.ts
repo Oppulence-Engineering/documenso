@@ -47,7 +47,16 @@ export const assertSignedSubscriptionsOnly = () => {
   }
 };
 
-// Preserve the event shape and id for DLQ replay without persisting bearer credentials.
+export const assertWebhookReplayAllowed = (storedUrl: string) => {
+  // Both delivery paths mark restricted history this way, even after the policy is removed.
+  if (restrictedWebhooks || storedUrl === '[redacted]') {
+    throw new AppError(AppErrorCode.INVALID_REQUEST, {
+      message: 'Restricted webhook calls cannot be replayed or resent',
+    });
+  }
+};
+
+// Restricted history is diagnostic only. Preserve the event shape without persisting bearer credentials.
 export const redactWebhookPayload = (payload: unknown): Prisma.InputJsonValue =>
   JSON.parse(
     JSON.stringify(payload, (key, value) =>

@@ -3,7 +3,7 @@ import { AppError } from '@documenso/lib/errors/app-error';
 import { strToU8, zipSync } from 'fflate';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { createEnvelopeBudget } from './envelope-budget';
+import { canSaveEmbeddedFilesTogether, createEnvelopeBudget } from './envelope-budget';
 import { checkGotenbergHealth, convertDocxToPdfViaGotenberg, convertHtmlToPdfViaGotenberg } from './gotenberg';
 import {
   assertConversionPayloadSize,
@@ -140,6 +140,23 @@ describe('Gotenberg 8 PDF conversion hardening & Typst adapter', () => {
     const separate = createEnvelopeBudget({ files: 5, bytes: 10, pages: 100 });
     separate.input(5);
     expect(() => separate.input(6)).toThrow(AppError);
+  });
+
+  it('rejects embedded file changes that could commit before a later upload fails its budget', () => {
+    const limits = { files: undefined, bytes: undefined, pages: 10 };
+    const swap = { additions: 1, replacements: 0, deletions: 1 };
+    expect(canSaveEmbeddedFilesTogether(swap, limits)).toBe(false);
+    const withImage = { additions: 0, replacements: 0, deletions: 0, hasNewImages: true };
+    expect(canSaveEmbeddedFilesTogether(withImage, limits)).toBe(true);
+    expect(canSaveEmbeddedFilesTogether({ ...withImage, additions: 1 }, limits)).toBe(false);
+    expect(canSaveEmbeddedFilesTogether({ ...withImage, replacements: 1 }, limits)).toBe(false);
+    expect(canSaveEmbeddedFilesTogether(swap, { ...limits, pages: undefined })).toBe(true);
+    expect(canSaveEmbeddedFilesTogether({ additions: 0, replacements: 1, deletions: 1 }, limits)).toBe(false);
+    expect(canSaveEmbeddedFilesTogether({ additions: 1, replacements: 1, deletions: 0 }, limits)).toBe(false);
+    expect(canSaveEmbeddedFilesTogether({ additions: 0, replacements: 2, deletions: 0 }, limits)).toBe(false);
+    expect(canSaveEmbeddedFilesTogether({ additions: 0, replacements: 1, deletions: 0 }, limits)).toBe(true);
+    expect(canSaveEmbeddedFilesTogether({ additions: 2, replacements: 0, deletions: 0 }, limits)).toBe(true);
+    expect(canSaveEmbeddedFilesTogether({ additions: 0, replacements: 0, deletions: 2 }, limits)).toBe(true);
   });
 
   it('checks DOCX members and actual expanded bytes, even with a forged directory size', () => {

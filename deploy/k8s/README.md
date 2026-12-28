@@ -2,7 +2,7 @@
 
 Generic, open-source Kubernetes reference manifests for running **Oppulence Sign** (`ghcr.io/oppulence-engineering/documenso`) in production. All secret values are referenced via `Secret` keys — never commit real credentials into manifests.
 
-Use the [Helm chart](../helm/documenso/) for a new deployment. For this example, replace `sha256:REPLACE_WITH_VERIFIED_DIGEST` with the verified linux/amd64 manifest digest before applying the Deployment. The publisher does not update a floating tag.
+Use the [Helm chart](../helm/documenso/) for a new deployment. For this example, replace `sha256:REPLACE_WITH_VERIFIED_DIGEST` with the verified linux/amd64 manifest digest before applying the Deployment. The publisher does not update a floating tag. On a mixed cluster, schedule the workload only on nodes labeled `kubernetes.io/arch=amd64`. Follow the [ARM64 migration guidance](../../docker/production/README.md) before replacing an existing ARM64 release.
 
 ## Topology & Hardening Highlights
 

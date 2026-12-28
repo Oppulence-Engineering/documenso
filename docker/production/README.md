@@ -47,4 +47,6 @@ docker compose -f docker/production/compose.yml --env-file .env.production --pro
 
 The [publisher](../../.github/workflows/publish.yml) builds for `linux/amd64`. It tests the image with temporary PostgreSQL, Valkey and Gotenberg containers, verifies the health endpoints and AGPL source link, and scans the image before publishing. Verify the build attestation against the expected repository and revision before using its digest. The publisher does not update a floating tag.
 
+The release workflow no longer publishes ARM64 images. For an existing ARM64 installation, retain the previous verified digest for rollback, prepare an AMD64 host and rehearse the restore and migration there. Drain writers and workers on the old host before switching. Verify health, document access and a synthetic signature before resuming traffic. Never run both worker sets against the live queue during the move.
+
 For Kubernetes deployments with HPA, NetworkPolicies, and Gotenberg sidecar isolation, see [`deploy/k8s/README.md`](../../deploy/k8s/README.md).

@@ -1,5 +1,5 @@
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
-import { requireAdminMfa } from '@documenso/lib/server-only/2fa/privileged-access';
+import { privilegedAccount, requireAdminMfa } from '@documenso/lib/server-only/2fa/privileged-access';
 import { prisma } from '@documenso/prisma';
 
 import { adminProcedure } from '../trpc';
@@ -25,29 +25,47 @@ export type ResetTwoFactorOptions = {
 };
 
 export const resetTwoFactor = async ({ userId }: ResetTwoFactorOptions) => {
-  const user = await prisma.user.findFirst({
-    where: {
-      id: userId,
-    },
-  });
+  const strict = requireAdminMfa();
 
-  if (!user) {
-    throw new AppError(AppErrorCode.NOT_FOUND, { message: 'User not found' });
-  }
+  await prisma.$transaction(async (tx) => {
+    const { count } = await tx.user.updateMany({
+      where: {
+        id: userId,
+        ...(strict ? { NOT: privilegedAccount } : {}),
+      },
+      data: {
+        twoFactorEnabled: false,
+        twoFactorBackupCodes: null,
+        twoFactorSecret: null,
+      },
+    });
 
-  await prisma.user.update({
-    where: {
-      id: user.id,
-    },
-    data: {
-      twoFactorEnabled: false,
-      twoFactorBackupCodes: null,
-      twoFactorSecret: null,
-      sessions: requireAdminMfa()
-        ? {
-            deleteMany: {},
-          }
-        : undefined,
-    },
+    if (!count) {
+      const user = await tx.user.findUnique({
+        where: {
+          id: userId,
+        },
+        select: {
+          id: true,
+        },
+      });
+
+      if (!user) {
+        throw new AppError(AppErrorCode.NOT_FOUND, { message: 'User not found' });
+      }
+
+      throw new AppError(AppErrorCode.TWO_FACTOR_SETUP_REQUIRED, {
+        statusCode: 403,
+        message: 'Transfer ownership and remove privileged roles before resetting the second factor.',
+      });
+    }
+
+    if (strict) {
+      await tx.session.deleteMany({
+        where: {
+          userId,
+        },
+      });
+    }
   });
 };

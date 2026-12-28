@@ -1,4 +1,5 @@
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
+import { canSaveEmbeddedFilesTogether } from '@documenso/lib/server-only/document-conversion/envelope-budget';
 import { verifyEmbeddingPresignToken } from '@documenso/lib/server-only/embedding-presign/verify-embedding-presign-token';
 import { getEnvelopeWhereInput } from '@documenso/lib/server-only/envelope/get-envelope-by-id';
 import { updateEnvelope } from '@documenso/lib/server-only/envelope/update-envelope';
@@ -238,6 +239,21 @@ export const updateEmbeddingEnvelopeRoute = procedure
       }
     }
 
+    if (
+      !canSaveEmbeddedFilesTogether({
+        additions: envelopeItemsToCreate.length,
+        replacements: envelopeItemsToReplace.length,
+        deletions: envelopeItemIdsToDelete.length,
+        hasNewImages: contentsToSet?.some((content) => content.imageIndex !== undefined),
+      })
+    ) {
+      throw new AppError(AppErrorCode.INVALID_REQUEST, {
+        message: 'Save new content images, file additions, deletions and each replacement separately.',
+        userMessage: 'Save new content images, file additions, deletions and each replacement separately.',
+        statusCode: 422,
+      });
+    }
+
     // Checked up front since the contents are only set in the last step, so an
     // invalid content cannot leave the envelope half updated.
     if (contentsToSet) {
@@ -326,20 +342,6 @@ export const updateEmbeddingEnvelopeRoute = procedure
       return envelopeItemId;
     };
 
-    if (envelopeItemsToUpdate.length > 0) {
-      await UNSAFE_updateEnvelopeItems({
-        envelopeId: envelope.id,
-        envelopeType: envelope.type,
-        existingEnvelopeItems: envelope.envelopeItems,
-        data: envelopeItemsToUpdate,
-        user: {
-          name: apiToken.user.name,
-          email: apiToken.user.email,
-        },
-        apiRequestMetadata: ctx.metadata,
-      });
-    }
-
     // Each replacement validates a new envelope-wide snapshot after the preceding commit.
     for (const item of envelopeItemsToReplace) {
       await UNSAFE_replaceEnvelopeItemPdf({
@@ -353,6 +355,20 @@ export const updateEmbeddingEnvelopeRoute = procedure
           file: item.file,
         },
         user: apiToken.user,
+        apiRequestMetadata: ctx.metadata,
+      });
+    }
+
+    if (envelopeItemsToUpdate.length > 0) {
+      await UNSAFE_updateEnvelopeItems({
+        envelopeId: envelope.id,
+        envelopeType: envelope.type,
+        existingEnvelopeItems: envelope.envelopeItems,
+        data: envelopeItemsToUpdate,
+        user: {
+          name: apiToken.user.name,
+          email: apiToken.user.email,
+        },
         apiRequestMetadata: ctx.metadata,
       });
     }

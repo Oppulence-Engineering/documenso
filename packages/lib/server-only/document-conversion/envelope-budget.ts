@@ -10,6 +10,24 @@ export const envelopeLimits = () => ({
   pages: limit.parse(env('NEXT_PRIVATE_ENVELOPE_MAX_PAGES')),
 });
 
+export const canSaveEmbeddedFilesTogether = (
+  {
+    additions,
+    replacements,
+    deletions,
+    hasNewImages,
+  }: { additions: number; replacements: number; deletions: number; hasNewImages?: boolean },
+  limits = envelopeLimits(),
+) => {
+  if (!limits.files && !limits.bytes && !limits.pages) {
+    return true;
+  }
+
+  // Additions commit as one batch. Each replacement and deletion commits independently.
+  const uploadTransactions = replacements + (additions > 0 ? 1 : 0);
+  return uploadTransactions === 0 || (uploadTransactions === 1 && deletions === 0 && !hasNewImages);
+};
+
 export const createEnvelopeBudget = (limits = envelopeLimits()) => {
   let count = 0;
   let inputs = 0;
