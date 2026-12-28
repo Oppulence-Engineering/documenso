@@ -104,7 +104,7 @@ describe('AWS SESv2 email transport', () => {
         },
       ]),
     );
-    expect(headers.some((header) => header.Name.toLowerCase() === 'from')).toBe(false);
+    expect(headers.every(({ Name }) => Name !== undefined && Name.toLowerCase() !== 'from')).toBe(true);
     expect(commandInput.Content?.Simple?.Attachments).toBeUndefined();
   });
 

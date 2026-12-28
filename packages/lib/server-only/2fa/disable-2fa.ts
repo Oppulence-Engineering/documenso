@@ -5,6 +5,7 @@ import { UserSecurityAuditLogType } from '@prisma/client';
 import { AppError, AppErrorCode } from '../../errors/app-error';
 import type { RequestMetadata } from '../../universal/extract-request-metadata';
 import { createUserSecurityAuditLogData } from '../../utils/user-security-audit-logs';
+import { assertUnprivilegedWithoutMfa, requireAdminMfa } from './privileged-access';
 import { validateTwoFactorAuthentication } from './validate-2fa';
 
 type DisableTwoFactorAuthenticationOptions = {
@@ -36,6 +37,8 @@ export const disableTwoFactorAuthentication = async ({
     throw new AppError(AppErrorCode.INCORRECT_TWO_FACTOR_CODE);
   }
 
+  await assertUnprivilegedWithoutMfa(user.id);
+
   await prisma.$transaction(async (tx) => {
     await tx.user.update({
       where: {
@@ -45,6 +48,11 @@ export const disableTwoFactorAuthentication = async ({
         twoFactorEnabled: false,
         twoFactorBackupCodes: null,
         twoFactorSecret: null,
+        sessions: requireAdminMfa()
+          ? {
+              deleteMany: {},
+            }
+          : undefined,
       },
     });
 

@@ -5,6 +5,7 @@ import crypto from 'crypto';
 import { createTOTPKeyURI } from 'oslo/otp';
 
 import { DOCUMENSO_ENCRYPTION_KEY } from '../../constants/crypto';
+import { AppError } from '../../errors/app-error';
 import { symmetricEncrypt } from '../../universal/crypto';
 
 type SetupTwoFactorAuthenticationOptions = {
@@ -31,12 +32,12 @@ export const setupTwoFactorAuthentication = async ({ user }: SetupTwoFactorAuthe
   const uri = createTOTPKeyURI(ISSUER, accountName, secret);
   const encodedSecret = base32.encode(new Uint8Array(secret));
 
-  await prisma.user.update({
+  const { count } = await prisma.user.updateMany({
     where: {
       id: user.id,
+      twoFactorEnabled: false,
     },
     data: {
-      twoFactorEnabled: false,
       twoFactorBackupCodes: symmetricEncrypt({
         data: JSON.stringify(backupCodes),
         key: key,
@@ -47,6 +48,12 @@ export const setupTwoFactorAuthentication = async ({ user }: SetupTwoFactorAuthe
       }),
     },
   });
+
+  if (count !== 1) {
+    throw new AppError('TWO_FACTOR_ALREADY_ENABLED', {
+      message: 'Disable the current factor before starting setup',
+    });
+  }
 
   return {
     secret: encodedSecret,

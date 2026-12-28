@@ -6,6 +6,7 @@ import { match } from 'ts-pattern';
 
 import { AppError } from '../../errors/app-error';
 import { encryptEnvelopeBytesForOrg } from '../../server-only/crypto/cmek-envelope';
+import { createEnvelopeBudget } from '../../server-only/document-conversion/envelope-budget';
 import { createDocumentData } from '../../server-only/document-data/create-document-data';
 import { normalizePdf } from '../../server-only/pdf/normalize-pdf';
 import { type CmekContext, resolveCmekOrganisationId } from './get-file.server';
@@ -29,11 +30,18 @@ export type PutPdfFileOptions = {
  * a document data record.
  */
 export const putPdfFileServerSide = async (file: File, initialDataOrOptions?: string | PutPdfFileOptions) => {
-  const isEncryptedDocumentsAllowed = false; // Was feature flag.
-
   const options: PutPdfFileOptions =
     typeof initialDataOrOptions === 'string' ? { initialData: initialDataOrOptions } : (initialDataOrOptions ?? {});
 
+  const { documentData, filePageCount } = await stagePdfFile(file, options);
+
+  return {
+    documentData: await createDocumentData(documentData),
+    filePageCount,
+  };
+};
+
+export const stagePdfFile = async (file: File, options: PutPdfFileOptions) => {
   const arrayBuffer = await file.arrayBuffer();
 
   const pdf = await PDF.load(new Uint8Array(arrayBuffer)).catch((e) => {
@@ -42,7 +50,7 @@ export const putPdfFileServerSide = async (file: File, initialDataOrOptions?: st
     throw new AppError('INVALID_DOCUMENT_FILE');
   });
 
-  if (!isEncryptedDocumentsAllowed && pdf.isEncrypted) {
+  if (pdf.isEncrypted) {
     throw new AppError('INVALID_DOCUMENT_FILE');
   }
 
@@ -50,20 +58,20 @@ export const putPdfFileServerSide = async (file: File, initialDataOrOptions?: st
     file.name = `${file.name}.pdf`;
   }
 
+  const filePageCount = pdf.getPageCount();
   const { type, data } = await putFileServerSide(file, {
     tenant: options.tenant,
     cmekContext: options.cmekContext,
   });
 
-  const createdData = await createDocumentData({ type, data, initialData: options.initialData });
-
   return {
-    documentData: createdData,
-    filePageCount: pdf.getPageCount(),
+    documentData: { type, data, initialData: options.initialData || data },
+    filePageCount,
   };
 };
 
 type PutNormalizedPdfFileOptions = {
+  enforceUploadLimits?: boolean;
   flattenForm?: boolean;
   initialData?: string;
   tenant?: TenantKeyScope;
@@ -75,11 +83,14 @@ type PutNormalizedPdfFileOptions = {
  */
 export const putNormalizedPdfFileServerSide = async (
   file: File,
-  { initialData, tenant, cmekContext, ...normalizePdfOptions }: PutNormalizedPdfFileOptions = {},
+  { initialData, tenant, cmekContext, enforceUploadLimits, ...normalizePdfOptions }: PutNormalizedPdfFileOptions = {},
 ) => {
   const buffer = Buffer.from(await file.arrayBuffer());
 
+  const budget = enforceUploadLimits ? createEnvelopeBudget() : undefined;
+  budget?.input(buffer.length);
   const { pdf: normalized, pageCount } = await normalizePdf(buffer, normalizePdfOptions);
+  budget?.output(normalized.length, pageCount);
 
   const fileName = file.name.endsWith('.pdf') ? file.name : `${file.name}.pdf`;
 

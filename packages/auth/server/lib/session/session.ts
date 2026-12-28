@@ -1,4 +1,5 @@
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
+import { privilegedAccount, requireAdminMfa } from '@documenso/lib/server-only/2fa/privileged-access';
 import type { RequestMetadata } from '@documenso/lib/universal/extract-request-metadata';
 import { createUserSecurityAuditLogData } from '@documenso/lib/utils/user-security-audit-logs';
 import { prisma } from '@documenso/prisma';
@@ -26,14 +27,18 @@ export type SessionValidationResult =
     }
   | { session: null; user: null; isAuthenticated: false };
 
-export const generateSessionToken = (): string => {
+// The entire token, including this tag, is hashed for lookup. Adding the tag to an old cookie changes its ID.
+const MFA_PREFIX = 'mfa_';
+export const STRICT_SESSION_LIFETIME = 8 * 60 * 60_000;
+
+export const generateSessionToken = (mfaVerified = false): string => {
   const bytes = new Uint8Array(20);
 
   crypto.getRandomValues(bytes);
 
   const token = encodeBase32LowerCaseNoPadding(bytes);
 
-  return token;
+  return mfaVerified && requireAdminMfa() ? MFA_PREFIX + token : token;
 };
 
 export type CreateSessionOptions = {
@@ -83,6 +88,16 @@ export const validateSessionToken = async (token: string): Promise<SessionValida
   const result = await prisma.session.findUnique({
     where: {
       id: sessionId,
+      ...(requireAdminMfa()
+        ? {
+            OR: [
+              { isEmbed: true },
+              {
+                user: token.startsWith(MFA_PREFIX) ? { twoFactorEnabled: true } : { NOT: privilegedAccount },
+              },
+            ],
+          }
+        : {}),
     },
     include: {
       user: {
@@ -104,19 +119,28 @@ export const validateSessionToken = async (token: string): Promise<SessionValida
     },
   });
 
-  if (!result?.user) {
+  if (!result?.user || (requireAdminMfa() && result.user.disabled)) {
     return { session: null, user: null, isAuthenticated: false };
   }
 
   const { user, ...session } = result;
 
-  if (Date.now() >= session.expiresAt.getTime()) {
-    await prisma.session.delete({ where: { id: sessionId } });
+  const lifetime = session.isEmbed ? 30 * 60_000 : STRICT_SESSION_LIFETIME;
+
+  if (
+    Date.now() >= session.expiresAt.getTime() ||
+    (requireAdminMfa() && Date.now() >= session.createdAt.getTime() + lifetime)
+  ) {
+    await prisma.session.deleteMany({
+      where: {
+        id: sessionId,
+      },
+    });
     return { session: null, user: null, isAuthenticated: false };
   }
 
   // Embed sessions are never extended; the user starts a new popup flow instead.
-  if (!session.isEmbed && Date.now() >= session.expiresAt.getTime() - 1000 * 60 * 60 * 24 * 15) {
+  if (!requireAdminMfa() && !session.isEmbed && Date.now() >= session.expiresAt.getTime() - 1000 * 60 * 60 * 24 * 15) {
     session.expiresAt = new Date(Date.now() + AUTH_SESSION_LIFETIME);
 
     await prisma.session.update({

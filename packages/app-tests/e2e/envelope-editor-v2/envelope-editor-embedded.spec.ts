@@ -60,7 +60,7 @@ const enableEmbedAuthoringWhiteLabel = async (userId: number) => {
     where: { id: organisation.organisationClaim.id },
     data: {
       flags: {
-        allowLegacyEnvelopes: true,
+        ...(organisation.organisationClaim.flags as Record<string, unknown>),
         embedAuthoringWhiteLabel: true,
       },
     },

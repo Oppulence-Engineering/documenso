@@ -4,11 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { signPdfWithMetadata } from '@documenso/signing';
+import { checkActiveSigner } from '@documenso/signing/helpers/check-active-signer';
 import type { SigningKeySlot } from '@documenso/signing/transports/google-cloud';
 import { PDF } from '@libpdf/core';
 
 import { NEXT_PRIVATE_SIGNING_TRANSPORT } from '../../constants/app';
 import { AppError, AppErrorCode } from '../../errors/app-error';
+import { env } from '../../utils/env';
 
 const execFileAsync = promisify(execFile);
 const PDFSIG_TIMEOUT_MS = 15_000;
@@ -34,11 +36,24 @@ export const dryRunSigningCertificate = async ({
 }: {
   slot?: SigningKeySlot;
 } = {}): Promise<DryRunSigningCertResult> => {
-  if (slot === 'staged' && NEXT_PRIVATE_SIGNING_TRANSPORT() !== 'gcloud-hsm') {
+  if (slot === 'staged' && !['gcloud-hsm', 'aws-kms'].includes(NEXT_PRIVATE_SIGNING_TRANSPORT())) {
     throw new AppError(AppErrorCode.INVALID_REQUEST, {
-      message: 'Staged signing dry-run requires NEXT_PRIVATE_SIGNING_TRANSPORT=gcloud-hsm',
+      message: 'Staged signing dry-run requires a managed signing transport',
       statusCode: 400,
     });
+  }
+
+  if (
+    slot === 'active' &&
+    ['PREFLIGHT_CERT_SHA256', 'PREFLIGHT_KEY_VERSION', 'PREFLIGHT_SIGNER_CA_PEM', 'PREFLIGHT_TSA_CA_PEM'].some(
+      (name) => env(name) !== undefined,
+    )
+  ) {
+    try {
+      return await checkActiveSigner();
+    } catch {
+      throw new AppError(AppErrorCode.UNKNOWN_ERROR, { message: 'Signing preflight failed' });
+    }
   }
 
   const pdf = PDF.create();

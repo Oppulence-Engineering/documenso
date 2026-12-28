@@ -5,7 +5,10 @@ import { seedBlankTemplate } from '@documenso/prisma/seed/templates';
 import { seedUser } from '@documenso/prisma/seed/users';
 import { expect, test } from '@playwright/test';
 
+import { grantEmbedAuthoring } from '../fixtures/embed-authoring';
+
 const createPresignToken = async (user: { id: number }, team: { id: number }, scope: string) => {
+  await grantEmbedAuthoring(team.id);
   const { token: apiToken } = await createApiToken({
     userId: user.id,
     teamId: team.id,

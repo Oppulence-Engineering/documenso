@@ -1,11 +1,11 @@
 import { prisma } from '@documenso/prisma';
 import type { WebhookTriggerEvents } from '@prisma/client';
 import { WebhookScope } from '@prisma/client';
-
 import { ORGANISATION_MEMBER_ROLE_PERMISSIONS_MAP } from '../../../constants/organisations';
 import { AppError, AppErrorCode } from '../../../errors/app-error';
 import { WEBHOOK_VERSION } from '../../../types/webhook-v2';
 import { buildOrganisationWhereQuery } from '../../../utils/organisations';
+import { assertSignedSubscriptionsOnly } from '../destination-policy';
 
 export type ScopedWebhookData = {
   webhookUrl: string;
@@ -52,6 +52,8 @@ export const createOrganisationWebhook = async ({
   ...data
 }: ScopedWebhookData & OrganisationActor) => {
   await assertCanManageOrganisationWebhooks({ userId, organisationId });
+
+  assertSignedSubscriptionsOnly();
 
   return await prisma.webhook.create({
     data: {
@@ -104,6 +106,8 @@ export const editOrganisationWebhook = async ({
 }: OrganisationActor & { id: string; data: ScopedWebhookData }) => {
   await assertCanManageOrganisationWebhooks({ userId, organisationId });
 
+  assertSignedSubscriptionsOnly();
+
   return await prisma.webhook.update({
     where: {
       id,
@@ -133,6 +137,8 @@ export const deleteOrganisationWebhook = async ({ id, userId, organisationId }: 
  */
 
 export const createInstanceWebhook = async ({ userId, ...data }: ScopedWebhookData & { userId: number }) => {
+  assertSignedSubscriptionsOnly();
+
   return await prisma.webhook.create({
     data: {
       ...data,
@@ -166,6 +172,8 @@ export const getInstanceWebhookById = async ({ id }: { id: string }) => {
 };
 
 export const editInstanceWebhook = async ({ id, data }: { id: string; data: ScopedWebhookData }) => {
+  assertSignedSubscriptionsOnly();
+
   return await prisma.webhook.update({
     where: {
       id,

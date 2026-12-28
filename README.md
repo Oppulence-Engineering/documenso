@@ -123,11 +123,13 @@ node scripts/check-agpl-boundary.mjs
 
 ## Deployment
 
-Multi-arch (amd64 + arm64) images are published to
-`ghcr.io/oppulence-engineering/documenso` on every `v*` tag (`latest` for stable
-releases, `rc` for release candidates, plus the version and commit SHA).
-`docker/production/compose.yml` and `deploy/k8s/` provide production deployment
-manifests; see [`ARCHITECTURE.md`](ARCHITECTURE.md) and [`SIGNING.md`](SIGNING.md)
+The full image workflow tests linux/amd64 on main. After commissioning, set
+`IMAGE_PUBLICATION_ENABLED=true` to publish protected main pushes by revision,
+run ID and attempt. Verify the resulting digest and provenance before use.
+Manual runs only test the image.
+Use the [Helm chart](deploy/helm/documenso/) for the full application on Kubernetes.
+See `docker/production/compose.yml` for Compose, `deploy/k8s/` for reference
+manifests, and [`ARCHITECTURE.md`](ARCHITECTURE.md) and [`SIGNING.md`](SIGNING.md)
 for full runtime, HSM signing, and verification details.
 
 Configuration is entirely through environment variables; `.env.example` lists

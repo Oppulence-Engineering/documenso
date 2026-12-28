@@ -1,0 +1,14 @@
+{{- if not .Values.preflightOnly }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: documenso-{{ .Release.Name }}
+spec:
+  type: ClusterIP
+  ports:
+    - port: 80
+      targetPort: http
+      name: http
+  selector:
+    {{- include "documenso.selector" . | nindent 4 }}
+{{- end }}

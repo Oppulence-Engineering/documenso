@@ -26,7 +26,43 @@ if (loggingFilePath) {
   });
 }
 
+const safeLogFields = new Set([
+  'requestId',
+  'nonBatchedRequestId',
+  'event',
+  'userId',
+  'teamId',
+  'apiTokenId',
+  'documentId',
+  'webhookId',
+  'eventId',
+  'status',
+  'statusCode',
+  'durationMs',
+  'method',
+  'auth',
+  'source',
+  'position',
+  'trpcMiddleware',
+]);
+
+const restrictLog = (record: Record<string, unknown>) =>
+  Object.fromEntries(
+    Object.entries(record).filter(
+      ([key, value]) => safeLogFields.has(key) && (typeof value === 'number' || typeof value === 'string'),
+    ),
+  );
+
 export const logger = pino({
+  ...(env('NEXT_PRIVATE_REDACT_REQUEST_LOGS') === 'true'
+    ? {
+        formatters: {
+          log: restrictLog,
+        },
+        // Child bindings skip the object formatter. Pino also copies err.message into msg.
+        redact: ['path', 'requestPath', 'userAgent', 'ipAddress', 'url', 'msg', 'token', 'authorization', 'appError'],
+      }
+    : {}),
   level: 'info',
   transport:
     transports.length > 0

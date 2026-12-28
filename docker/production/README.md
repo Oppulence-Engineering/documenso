@@ -5,7 +5,7 @@ This directory contains the reference single-host Docker Compose stack for **Opp
 ## Quickstart
 
 1. Copy `.env.example` from the repository root into an environment file and fill in all required secrets (`NEXTAUTH_SECRET`, `NEXT_PRIVATE_ENCRYPTION_KEY`, `NEXT_PRIVATE_ENCRYPTION_SECONDARY_KEY`, database credentials, SMTP credentials, and signing configuration).
-2. Validate your Compose configuration before starting:
+2. Set `DOCUMENSO_IMAGE_DIGEST` in the environment file to the verified release digest (`sha256:` followed by 64 lowercase hexadecimal characters). Validate your Compose configuration before starting.
 
 ```sh
 docker compose -f docker/production/compose.yml --env-file .env.production config
@@ -45,6 +45,8 @@ docker compose -f docker/production/compose.yml --env-file .env.production --pro
 
 ## Multi-Arch Container Verification
 
-Images published to `ghcr.io/oppulence-engineering/documenso` support both `linux/amd64` and `linux/arm64`. The release workflow (`.github/workflows/publish.yml`) runs a live smoke test against ephemeral Postgres, Valkey, and Gotenberg containers and verifies `/api/health`, `/api/health/signing-cert`, and the AGPL §13 `Link` header before tagging `:latest` or release manifests.
+The [publisher](../../.github/workflows/publish.yml) builds for `linux/amd64`. It tests the image with temporary PostgreSQL, Valkey and Gotenberg containers, verifies the health endpoints and AGPL source link, and scans the image before publishing. Verify the build attestation against the expected repository and revision before using its digest. The publisher does not update a floating tag.
+
+The release workflow no longer publishes ARM64 images. For an existing ARM64 installation, retain the previous verified digest for rollback, prepare an AMD64 host and rehearse the restore and migration there. Drain writers and workers on the old host before switching. Verify health, document access and a synthetic signature before resuming traffic. Never run both worker sets against the live queue during the move.
 
 For Kubernetes deployments with HPA, NetworkPolicies, and Gotenberg sidecar isolation, see [`deploy/k8s/README.md`](../../deploy/k8s/README.md).

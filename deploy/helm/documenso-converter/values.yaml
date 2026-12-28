@@ -1,0 +1,18 @@
+# Full Gotenberg 8.x image with TLS and LibreOffice private IP filtering.
+image:
+  digest: ""
+replicaCount: 1
+priorityClassName: ""
+secretName: documenso-converter
+tlsSecret: documenso-converter-tls
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+    ephemeral-storage: 512Mi
+  limits:
+    cpu: "1"
+    memory: 1536Mi
+    ephemeral-storage: 2Gi
+# Change when rotating synchronized configuration to refresh pod environments.
+configRevision: ""

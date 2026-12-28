@@ -1,5 +1,6 @@
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { convertToPdf } from '@documenso/lib/server-only/document-conversion';
+import { createEnvelopeBudget } from '@documenso/lib/server-only/document-conversion/envelope-budget';
 import { createEnvelope } from '@documenso/lib/server-only/envelope/create-envelope';
 import { getServerLimits } from '@documenso/lib/server-only/limits/get-server-limits';
 import { insertFormValuesInPdf } from '@documenso/lib/server-only/pdf/insert-form-values-in-pdf';
@@ -36,6 +37,7 @@ export const createDocumentRoute = authenticatedProcedure
       attachments,
     } = payload;
 
+    createEnvelopeBudget().input(file.size);
     let pdf = await convertToPdf(file, ctx.logger);
 
     if (formValues) {
@@ -53,6 +55,7 @@ export const createDocumentRoute = authenticatedProcedure
         arrayBuffer: async () => Promise.resolve(pdf),
       },
       {
+        enforceUploadLimits: true,
         tenant: {
           teamId,
         },

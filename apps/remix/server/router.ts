@@ -72,6 +72,23 @@ const fileRateLimitMiddleware = createRateLimitMiddleware(fileUploadRateLimit);
 /**
  * Attach session and context to requests.
  */
+if (env('NEXT_PRIVATE_NO_STORE') === 'true') {
+  app.use('*', async (c, next) => {
+    await next();
+
+    const isStaticAsset =
+      c.req.path.startsWith(`${basePath}/assets/`) &&
+      c.res.status === 200 &&
+      !c.res.headers.has('Set-Cookie') &&
+      c.res.headers.get('Cache-Control')?.includes('immutable');
+
+    if (!isStaticAsset) {
+      c.header('Cache-Control', 'private, no-store');
+      c.header('Referrer-Policy', 'no-referrer');
+    }
+  });
+}
+
 app.use(contextStorage());
 app.use(appContext);
 
@@ -102,7 +119,7 @@ for (const signingPattern of ['/embed/*', '/sign/*', '/d/*']) {
  * RR7 app middleware.
  */
 app.use('*', appMiddleware);
-app.use('*', requestId());
+app.use('*', requestId(env('NEXT_PRIVATE_REDACT_REQUEST_LOGS') === 'true' ? { limitLength: 0 } : {}));
 app.use(async (c, next) => {
   const metadata = c.get('context').requestMetadata;
 

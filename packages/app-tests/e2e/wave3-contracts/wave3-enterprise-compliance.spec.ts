@@ -297,7 +297,7 @@ test.describe('Wave 3 Contracts — Enterprise Identity, CMEK, Access Policy, Le
       data: {
         idvStatus: IdvVerificationStatus.VERIFIED,
         idvProvider: 'stripe_identity',
-        idvSessionId: 'vs_contract_verified',
+        idvSessionId: `vs_contract_verified_${recipient.id}`,
         idvVerifiedAt: new Date(),
       },
     });
@@ -308,20 +308,28 @@ test.describe('Wave 3 Contracts — Enterprise Identity, CMEK, Access Policy, Le
     });
     expect(allowed.recipient.id).toBe(recipient.id);
 
-    // 5-attempt access PIN lockout enforces fail-closed rate limiting on attempt #6.
-    const rateLimitIdentifier = `pin-lockout-test:${envelope.id}:${recipient.id}`;
-    for (let attempt = 1; attempt <= 5; attempt += 1) {
-      const check = await verifyAccessPinRateLimit.check({
-        ip: '198.51.100.77',
-        identifier: rateLimitIdentifier,
-      });
-      expect(check.isLimited).toBe(false);
-    }
-    const lockedCheck = await verifyAccessPinRateLimit.check({
+    // CI bypasses rate limits globally. Exercise the real counters only in this worker.
+    const previousBypass = process.env.DANGEROUS_BYPASS_RATE_LIMITS;
+    const params = {
       ip: '198.51.100.77',
-      identifier: rateLimitIdentifier,
-    });
-    expect(lockedCheck.isLimited).toBe(true);
+      identifier: `pin-lockout-test:${envelope.id}:${recipient.id}`,
+    };
+
+    try {
+      delete process.env.DANGEROUS_BYPASS_RATE_LIMITS;
+      for (let attempt = 1; attempt <= 5; attempt += 1) {
+        const check = await verifyAccessPinRateLimit.check(params);
+        expect(check.isLimited).toBe(false);
+      }
+      const lockedCheck = await verifyAccessPinRateLimit.check(params);
+      expect(lockedCheck.isLimited).toBe(true);
+    } finally {
+      if (previousBypass === undefined) {
+        delete process.env.DANGEROUS_BYPASS_RATE_LIMITS;
+      } else {
+        process.env.DANGEROUS_BYPASS_RATE_LIMITS = previousBypass;
+      }
+    }
   });
 
   test('#23 per-org CMEK encrypts/decrypts at rest, fails closed 403 on CMK revocation, and CIDR/geo policy blocks disallowed IPs', async () => {

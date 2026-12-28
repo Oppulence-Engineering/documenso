@@ -4,6 +4,7 @@ import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { jobs } from '@documenso/lib/jobs/client';
 import { assertRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limit-middleware';
 import { replayWebhookDlqRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limits';
+import { assertWebhookReplayAllowed } from '@documenso/lib/server-only/webhooks/destination-policy';
 import { Webhook } from '@documenso/lib/server-only/webhooks/v2/webhook';
 import { ZWebhookPayloadSchema } from '@documenso/lib/types/webhook-payload';
 import {
@@ -170,6 +171,8 @@ const replayWebhookDlqCall = async (where: Prisma.WebhookCallWhereInput) => {
       message: 'Enable the webhook endpoint before replaying dead-letter calls',
     });
   }
+
+  assertWebhookReplayAllowed(webhookCall.url);
 
   if (!isWebhookV2ReplayableEventType(webhookCall.eventType)) {
     throw new AppError(AppErrorCode.INVALID_REQUEST, {

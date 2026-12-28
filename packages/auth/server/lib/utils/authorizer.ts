@@ -1,3 +1,4 @@
+import { assertUnprivilegedWithoutMfa } from '@documenso/lib/server-only/2fa/privileged-access';
 import { assertUserNotDisabledById } from '@documenso/lib/server-only/user/assert-user-not-disabled';
 import type { Context } from 'hono';
 
@@ -7,6 +8,7 @@ import { setSessionCookie } from '../session/session-cookies';
 
 type AuthorizeUser = {
   userId: number;
+  mfaVerified?: boolean;
 };
 
 /**
@@ -20,9 +22,13 @@ type AuthorizeUser = {
 export const onAuthorize = async (user: AuthorizeUser, c: Context<HonoAuthContext>) => {
   await assertUserNotDisabledById({ userId: user.userId });
 
+  if (!user.mfaVerified) {
+    await assertUnprivilegedWithoutMfa(user.userId);
+  }
+
   const metadata = c.get('requestMetadata');
 
-  const sessionToken = generateSessionToken();
+  const sessionToken = generateSessionToken(user.mfaVerified);
 
   await createSession(sessionToken, user.userId, metadata);
 

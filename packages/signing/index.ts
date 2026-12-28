@@ -11,6 +11,7 @@ import type { PDF, Signer } from '@libpdf/core';
 import { match } from 'ts-pattern';
 
 import { assertProductionTsaConfigured, getTimestampAuthority } from './helpers/tsa';
+import { createAwsKmsSigner, getAwsKmsConfigFingerprint } from './transports/aws-kms';
 import {
   createGoogleCloudSigner,
   getGoogleCloudConfigFingerprint,
@@ -63,6 +64,10 @@ const fingerprintSecretEnv = (key: string, value?: string): string => {
 };
 
 const getTransportFingerprint = (transport: string, slot: SigningKeySlot): string => {
+  if (transport === 'aws-kms') {
+    return `aws-kms:${getAwsKmsConfigFingerprint(slot)}`;
+  }
+
   if (transport === 'gcloud-hsm') {
     return `gcloud-hsm:${getGoogleCloudConfigFingerprint(slot)}`;
   }
@@ -109,6 +114,7 @@ export const getSigner = async ({
 
   const nextSigner = await match(transport)
     .with('local', async () => await createLocalSigner())
+    .with('aws-kms', async () => await createAwsKmsSigner(slot))
     .with('gcloud-hsm', async () => await createGoogleCloudSigner({ slot }))
     .otherwise(() => {
       throw new Error(`Unsupported signing transport: ${transport}`);

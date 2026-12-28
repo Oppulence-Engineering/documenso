@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { TEAM_MEMBER_ROLE_PERMISSIONS_MAP } from '@documenso/lib/constants/teams';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { jobs } from '@documenso/lib/jobs/client';
+import { assertWebhookReplayAllowed } from '@documenso/lib/server-only/webhooks/destination-policy';
 import { ZWebhookPayloadSchema } from '@documenso/lib/types/webhook-payload';
 import { isWebhookV2ReplayableEventType } from '@documenso/lib/types/webhook-v2';
 import { buildTeamWhereQuery } from '@documenso/lib/utils/teams';
@@ -55,6 +56,8 @@ export const resendWebhookCallRoute = authenticatedProcedure
         message: 'Enable the webhook endpoint before resending webhook calls',
       });
     }
+
+    assertWebhookReplayAllowed(webhookCall.url);
 
     // Credential-bearing V2 calls (such as external 2FA OTP deliveries) are redacted and cannot be replayed.
     if (!webhookCall.event || !isWebhookV2ReplayableEventType(webhookCall.eventType)) {

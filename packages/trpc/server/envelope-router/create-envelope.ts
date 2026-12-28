@@ -1,5 +1,6 @@
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { convertToPdf } from '@documenso/lib/server-only/document-conversion';
+import { createEnvelopeBudget } from '@documenso/lib/server-only/document-conversion/envelope-budget';
 import { createEnvelope } from '@documenso/lib/server-only/envelope/create-envelope';
 import { createEnvelopeContentImages } from '@documenso/lib/server-only/envelope-content/create-envelope-content-images';
 import { getServerLimits } from '@documenso/lib/server-only/limits/get-server-limits';
@@ -146,26 +147,38 @@ export const createEnvelopeRouteCaller = async ({
     });
   }
 
-  // For each file: convert to PDF if needed, normalize, extract & clean placeholders, then upload.
-  const envelopeItems = await Promise.all(
-    files.map(async (file) => {
-      let pdf = await convertToPdf(file, logger);
+  const budget = createEnvelopeBudget();
 
-      if (formValues) {
-        // eslint-disable-next-line require-atomic-updates
-        pdf = await insertFormValuesInPdf({
-          pdf,
-          formValues,
-        });
-      }
+  for (const file of files) {
+    budget.input(file.size);
+  }
 
-      const { pdf: normalized } = await normalizePdf(pdf, {
-        flattenForm: type !== EnvelopeType.TEMPLATE,
+  // Keep files in memory until the entire envelope passes validation.
+  const prepared = [];
+  for (const file of files) {
+    let pdf = await convertToPdf(file, logger);
+
+    if (formValues) {
+      // eslint-disable-next-line require-atomic-updates
+      pdf = await insertFormValuesInPdf({
+        pdf,
+        formValues,
       });
+    }
 
-      // Todo: Embeds - Might need to add this for client-side embeds in the future.
-      const { cleanedPdf, placeholders } = await extractPdfPlaceholders(normalized);
+    const { pdf: normalized, pageCount } = await normalizePdf(pdf, {
+      flattenForm: type !== EnvelopeType.TEMPLATE,
+    });
 
+    // Todo: Embeds - Might need to add this for client-side embeds in the future.
+    const { cleanedPdf, placeholders } = await extractPdfPlaceholders(normalized);
+
+    budget.output(cleanedPdf.byteLength, pageCount);
+    prepared.push({ file, cleanedPdf, placeholders });
+  }
+
+  const envelopeItems = await Promise.all(
+    prepared.map(async ({ file, cleanedPdf, placeholders }) => {
       const { documentData, filePageCount } = await putPdfFileServerSide(
         {
           name: file.name,

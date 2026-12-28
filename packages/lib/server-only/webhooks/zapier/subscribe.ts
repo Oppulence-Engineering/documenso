@@ -2,8 +2,8 @@ import { TEAM_MEMBER_ROLE_PERMISSIONS_MAP } from '@documenso/lib/constants/teams
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { buildTeamWhereQuery } from '@documenso/lib/utils/teams';
 import { prisma } from '@documenso/prisma';
-
 import { assertNotPrivateUrl } from '../assert-webhook-url';
+import { assertSignedSubscriptionsOnly } from '../destination-policy';
 import { validateApiToken } from './validateApiToken';
 
 export const subscribeHandler = async (req: Request) => {
@@ -16,6 +16,7 @@ export const subscribeHandler = async (req: Request) => {
 
     const { webhookUrl, eventTrigger } = await req.json();
 
+    assertSignedSubscriptionsOnly();
     await assertNotPrivateUrl(webhookUrl);
 
     const result = await validateApiToken({ authorization }).catch(() => {

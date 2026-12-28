@@ -127,7 +127,11 @@ test.describe('API V2 partial signed PDF downloads', () => {
 
     expect(pendingResponse.status()).toBe(200);
     expect(pendingResponse.headers()['content-type']).toContain('application/pdf');
-    expect(pendingResponse.headers()['cache-control']).toBe('no-store, private');
+    const cacheDirectives = pendingResponse
+      .headers()
+      ['cache-control'].split(',')
+      .map((value) => value.trim());
+    expect(cacheDirectives.sort()).toEqual(['no-store', 'private']);
     expect(pendingResponse.headers()['content-disposition']).toContain('_pending.pdf');
 
     const etag = pendingResponse.headers().etag;

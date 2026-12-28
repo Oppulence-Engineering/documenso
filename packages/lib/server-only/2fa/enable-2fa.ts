@@ -38,6 +38,8 @@ export const enableTwoFactorAuthentication = async ({
     const updatedUser = await tx.user.update({
       where: {
         id: user.id,
+        twoFactorEnabled: false,
+        twoFactorSecret: user.twoFactorSecret,
       },
       data: {
         twoFactorEnabled: true,

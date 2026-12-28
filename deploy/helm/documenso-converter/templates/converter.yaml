@@ -1,0 +1,139 @@
+{{- if not (regexMatch "^sha256:[0-9a-f]{64}$" .Values.image.digest) }}
+{{- fail "Provide a pinned sha256 converter digest" }}
+{{- end }}
+{{- if eq .Values.secretName .Values.tlsSecret }}
+{{- fail "Use distinct authentication and TLS Secrets" }}
+{{- end }}
+{{- if not (regexMatch "^[1-3]$" (toString .Values.replicaCount)) }}
+{{- fail "replicaCount must be an integer from 1 to 3" }}
+{{- end }}
+{{- $full := eq (int .Values.replicaCount) 3 }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: documenso-{{ .Release.Name }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  strategy:
+    rollingUpdate:
+      maxUnavailable: {{ ternary 1 0 $full }}
+      maxSurge: {{ ternary 0 1 $full }}
+  selector:
+    matchLabels: &converter
+      app.kubernetes.io/name: documenso
+      app.kubernetes.io/instance: {{ .Release.Name | quote }}
+      app.kubernetes.io/component: converter
+  template:
+    metadata:
+      {{- with .Values.configRevision }}
+      annotations:
+        documenso.com/config-revision: {{ . | quote }}
+      {{- end }}
+      labels: *converter
+    spec:
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
+      serviceAccountName: documenso-converter
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+        - name: scratch
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: tls
+          secret:
+            secretName: {{ .Values.tlsSecret | quote }}
+            defaultMode: 0440
+            items:
+              - key: tls.crt
+                path: tls.crt
+              - key: tls.key
+                path: tls.key
+      containers:
+        - name: gotenberg
+          image: gotenberg/gotenberg@{{ .Values.image.digest }}
+          args:
+            - gotenberg
+            - --api-port=3001
+            - --api-enable-basic-auth
+            - --api-tls-cert-file=/etc/converter/tls.crt
+            - --api-tls-key-file=/etc/converter/tls.key
+            - --api-disable-download-from
+            - --api-body-limit=12MB
+            - --api-timeout=30s
+            - --libreoffice-deny-private-ips
+            - --libreoffice-auto-start
+            - --libreoffice-start-timeout=120s
+            - --libreoffice-max-queue-size=2
+            - --chromium-disable-javascript
+            - --chromium-allow-list=^file:///tmp/
+            - --chromium-max-queue-size=2
+            - --pdfengines-disable-routes
+            - --webhook-disable
+            - --log-level=warn
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: scratch
+              mountPath: /tmp
+            - name: tls
+              mountPath: /etc/converter
+              readOnly: true
+          env:
+            - name: HOME
+              value: /tmp
+            - name: GOTENBERG_API_BASIC_AUTH_USERNAME
+              value: documenso
+            - name: GOTENBERG_API_BASIC_AUTH_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secretName | quote }}
+                  key: NEXT_PRIVATE_DOCUMENT_CONVERSION_PASSWORD
+          ports:
+            - name: https
+              containerPort: 3001
+          startupProbe:
+            httpGet: &health
+              scheme: HTTPS
+              path: /health
+              port: https
+            periodSeconds: 5
+            failureThreshold: 30
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: *health
+            periodSeconds: 10
+            failureThreshold: 9
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet: *health
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: documenso-{{ .Release.Name }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: https
+      port: 3001
+      targetPort: https
+  selector:
+    app.kubernetes.io/name: documenso
+    app.kubernetes.io/instance: {{ .Release.Name | quote }}
+    app.kubernetes.io/component: converter

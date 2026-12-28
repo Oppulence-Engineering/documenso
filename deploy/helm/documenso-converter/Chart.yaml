@@ -1,0 +1,5 @@
+apiVersion: v2
+name: documenso-converter
+description: Isolated internal Gotenberg converter for Documenso
+type: application
+version: 0.1.0

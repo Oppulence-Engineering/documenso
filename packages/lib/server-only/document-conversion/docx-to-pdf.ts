@@ -52,7 +52,6 @@ export const convertDocxToPdf = async (
 
     logger?.info({
       event: 'document_conversion_attempt',
-      filename,
       sourceMimeType: DOCUMENT_CONVERSION_MIME_TYPE_DOCX,
       durationMs: Date.now() - startedAt,
       inputBytes: buffer.byteLength,
@@ -61,26 +60,21 @@ export const convertDocxToPdf = async (
 
     return outputBuffer;
   } catch (err) {
-    recordFailure();
+    if (!(err instanceof AppError) || (err.statusCode ?? 500) >= 500) {
+      recordFailure();
+    }
 
-    const errMessage = err instanceof Error ? err.message : String(err);
     const errCode = err instanceof AppError ? err.code : 'UNKNOWN';
 
     const logData = {
       event: 'document_conversion_attempt',
-      filename,
       sourceMimeType: DOCUMENT_CONVERSION_MIME_TYPE_DOCX,
       durationMs: Date.now() - startedAt,
       inputBytes: buffer.byteLength,
       failed: true,
       errorCode: errCode,
-      error: errMessage,
     };
 
-    // A non-2xx from the conversion service surfaces as CONVERSION_FAILED.
-    // We log those at `error` level (status + truncated body live in the
-    // AppError message). All other failures stay at `info` to avoid noisy
-    // logs from transient network blips that the breaker already handles.
     if (errCode === 'CONVERSION_FAILED') {
       logger?.error(logData);
     } else {

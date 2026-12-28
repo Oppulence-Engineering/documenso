@@ -1,9 +1,12 @@
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { sendDocument } from '@documenso/lib/server-only/document/send-document';
+import { createEnvelopeBudget, envelopeLimits } from '@documenso/lib/server-only/document-conversion/envelope-budget';
+import { assertValidConvertedPdf } from '@documenso/lib/server-only/document-conversion/guards';
 import { getEnvelopeById } from '@documenso/lib/server-only/envelope/get-envelope-by-id';
 import { getServerLimits } from '@documenso/lib/server-only/limits/get-server-limits';
 import { createDocumentFromTemplate } from '@documenso/lib/server-only/template/create-document-from-template';
 import { getOrganisationTemplateById } from '@documenso/lib/server-only/template/get-organisation-template-by-id';
+import { getFileServerSide } from '@documenso/lib/universal/upload/get-file.server';
 import { putNormalizedPdfFileServerSide } from '@documenso/lib/universal/upload/put-file.server';
 import { removePdfExtension } from '@documenso/lib/utils/envelope';
 import { formatSigningLink } from '@documenso/lib/utils/recipients';
@@ -90,12 +93,42 @@ export const useEnvelopeRoute = authenticatedProcedure
         customDocumentData.some((mapping) => mapping.identifier === file.name || mapping.identifier === index),
       );
 
+    const uploadLimits = envelopeLimits();
+    if (filesToUpload.length && (uploadLimits.files || uploadLimits.bytes || uploadLimits.pages)) {
+      const uploads = createEnvelopeBudget(uploadLimits);
+      for (const { file } of filesToUpload) {
+        uploads.input(file.size);
+      }
+
+      // Count each template slot, even if one uploaded PDF replaces several items.
+      const budget = createEnvelopeBudget(uploadLimits);
+      for (const item of envelope.envelopeItems) {
+        const identifier = customDocumentData.find((mapping) => mapping.envelopeItemId === item.id)?.identifier;
+        const replacement = filesToUpload.find(({ index, file }) => index === identifier || file.name === identifier);
+        const bytes = replacement
+          ? Buffer.from(await replacement.file.arrayBuffer())
+          : Buffer.from(
+              await getFileServerSide({
+                ...item.documentData,
+                cmekContext: {
+                  teamId: envelope.teamId,
+                  envelopeId: envelope.id,
+                },
+              }),
+            );
+        budget.input(bytes.length);
+        const { pageCount } = await assertValidConvertedPdf(bytes, uploadLimits.pages ?? Number.MAX_SAFE_INTEGER);
+        budget.output(bytes.length, pageCount);
+      }
+    }
+
     // Process uploaded files and create document data for them
     const uploadedFiles = await Promise.all(
       filesToUpload.map(async ({ file, index }) => {
         // We disable flattening here since `createDocumentFromTemplate` will handle it.
         const { documentData } = await putNormalizedPdfFileServerSide(file, {
           flattenForm: false,
+          enforceUploadLimits: true,
           tenant: {
             teamId: ctx.teamId,
           },

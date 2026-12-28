@@ -205,7 +205,7 @@ export const extractFieldInsertionValues = ({
       };
     })
     .with({ type: FieldType.TEXT }, (fieldValue) => {
-      if (fieldValue.value === null || fieldValue.value === '') {
+      if (fieldValue.value === null) {
         return {
           customText: '',
           inserted: false,
@@ -213,6 +213,15 @@ export const extractFieldInsertionValues = ({
       }
 
       const parsedTextFieldMeta = ZTextFieldMeta.parse(field.fieldMeta);
+
+      // An explicit empty answer to optional plain text is an insertion in the audit trail.
+      if (fieldValue.value === '') {
+        return {
+          customText: '',
+          inserted:
+            !parsedTextFieldMeta.required && !parsedTextFieldMeta.typedFormat && !parsedTextFieldMeta.lineItemTable,
+        };
+      }
 
       if (fieldValue.value.trim().length === 0) {
         if (parsedTextFieldMeta.lineItemTable || parsedTextFieldMeta.typedFormat) {

@@ -24,7 +24,7 @@ import './utils/polyfills/promise-with-resolvers';
  * `recipientId` where needed instead.
  */
 const redactTokensFromUrl = (value: string) => {
-  return value.replace(/(\/(?:sign|d|direct)\/)([^/?#]+)/g, '$1:token');
+  return value.split(/[?#]/, 1)[0].replace(/(\/(?:embed|sign|d|direct)\/).*/i, '$1:token');
 };
 
 const URL_EVENT_PROPERTIES = [

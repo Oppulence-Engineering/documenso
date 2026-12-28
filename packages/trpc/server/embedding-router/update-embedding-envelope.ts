@@ -1,4 +1,5 @@
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
+import { canSaveEmbeddedFilesTogether } from '@documenso/lib/server-only/document-conversion/envelope-budget';
 import { verifyEmbeddingPresignToken } from '@documenso/lib/server-only/embedding-presign/verify-embedding-presign-token';
 import { getEnvelopeWhereInput } from '@documenso/lib/server-only/envelope/get-envelope-by-id';
 import { updateEnvelope } from '@documenso/lib/server-only/envelope/update-envelope';
@@ -238,6 +239,21 @@ export const updateEmbeddingEnvelopeRoute = procedure
       }
     }
 
+    if (
+      !canSaveEmbeddedFilesTogether({
+        additions: envelopeItemsToCreate.length,
+        replacements: envelopeItemsToReplace.length,
+        deletions: envelopeItemIdsToDelete.length,
+        hasNewImages: contentsToSet?.some((content) => content.imageIndex !== undefined),
+      })
+    ) {
+      throw new AppError(AppErrorCode.INVALID_REQUEST, {
+        message: 'Save new content images, file additions, deletions and each replacement separately.',
+        userMessage: 'Save new content images, file additions, deletions and each replacement separately.',
+        statusCode: 422,
+      });
+    }
+
     // Checked up front since the contents are only set in the last step, so an
     // invalid content cannot leave the envelope half updated.
     if (contentsToSet) {
@@ -285,6 +301,7 @@ export const updateEmbeddingEnvelopeRoute = procedure
         })),
         envelope: {
           ...envelope,
+          envelopeItems: envelope.envelopeItems.filter((item) => !envelopeItemIdsToDelete.includes(item.id)),
           // Purposefully putting empty recipients here since placeholders should automatically injected on the client side for
           // embedded purposes. Todo: Embeds - (Not implemeneted yet)
           recipients: [],
@@ -325,6 +342,23 @@ export const updateEmbeddingEnvelopeRoute = procedure
       return envelopeItemId;
     };
 
+    // Each replacement validates a new envelope-wide snapshot after the preceding commit.
+    for (const item of envelopeItemsToReplace) {
+      await UNSAFE_replaceEnvelopeItemPdf({
+        envelope,
+        recipients: [],
+        envelopeItemId: item.envelopeItemId,
+        oldDocumentDataId: item.oldDocumentDataId,
+        data: {
+          title: item.title,
+          order: item.order,
+          file: item.file,
+        },
+        user: apiToken.user,
+        apiRequestMetadata: ctx.metadata,
+      });
+    }
+
     if (envelopeItemsToUpdate.length > 0) {
       await UNSAFE_updateEnvelopeItems({
         envelopeId: envelope.id,
@@ -337,30 +371,6 @@ export const updateEmbeddingEnvelopeRoute = procedure
         },
         apiRequestMetadata: ctx.metadata,
       });
-    }
-
-    // Replace PDFs for existing envelope items without creating placeholder fields
-    // field cleanup is handled in later steps.
-    if (envelopeItemsToReplace.length > 0) {
-      await pMap(
-        envelopeItemsToReplace,
-        async (item) => {
-          await UNSAFE_replaceEnvelopeItemPdf({
-            envelope,
-            recipients: [],
-            envelopeItemId: item.envelopeItemId,
-            oldDocumentDataId: item.oldDocumentDataId,
-            data: {
-              title: item.title,
-              order: item.order,
-              file: item.file,
-            },
-            user: apiToken.user,
-            apiRequestMetadata: ctx.metadata,
-          });
-        },
-        { concurrency: 2 },
-      );
     }
 
     // Step 2: Update the general envelope data and meta.

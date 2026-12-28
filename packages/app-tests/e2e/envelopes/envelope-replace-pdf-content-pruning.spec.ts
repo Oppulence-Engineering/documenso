@@ -175,3 +175,48 @@ test('replacing a PDF keeps contents which still fit', async () => {
   expect(contents).toHaveLength(3);
   expect(await getContentDeletedLogs(envelope.id)).toHaveLength(0);
 });
+
+test('an over-budget replacement preserves the current PDF and version', async () => {
+  const { user, team } = await seedUser();
+  const document = await seedBlankDocument(user, team.id, { internalVersion: 2 });
+  const key = 'NEXT_PRIVATE_ENVELOPE_MAX_PAGES';
+  const previous = process.env[key];
+  process.env[key] = '1';
+
+  try {
+    const accepted = await replacePdf(document.id, singlePagePdf, 'accepted.pdf');
+
+    await expect(replacePdf(document.id, multiPagePdf, 'too-long.pdf')).rejects.toMatchObject({
+      code: 'ENVELOPE_ITEM_LIMIT_EXCEEDED',
+      statusCode: 422,
+    });
+
+    const current = await prisma.envelopeItem.findUniqueOrThrow({
+      where: {
+        id: accepted.updatedItem.id,
+      },
+      select: {
+        documentDataId: true,
+      },
+    });
+    expect(current.documentDataId).toBe(accepted.updatedItem.documentDataId);
+    const version = await prisma.envelopeItemVersion.findFirstOrThrow({
+      where: {
+        envelopeItemId: accepted.updatedItem.id,
+      },
+      orderBy: {
+        versionNumber: 'desc',
+      },
+      select: {
+        versionNumber: true,
+      },
+    });
+    expect(version.versionNumber).toBe(accepted.versionNumber);
+  } finally {
+    if (previous === undefined) {
+      delete process.env[key];
+    } else {
+      process.env[key] = previous;
+    }
+  }
+});

@@ -15,6 +15,7 @@ import {
   WebhookTriggerEvents,
 } from '@prisma/client';
 import { DateTime } from 'luxon';
+import pMap from 'p-map';
 import { match } from 'ts-pattern';
 
 import { validateCheckboxLength } from '../../advanced-fields-validation/validate-checkbox';
@@ -50,7 +51,7 @@ import type { ApiRequestMetadata } from '../../universal/extract-request-metadat
 import { extractFormulaConfigFromMeta, validateFormulaFieldGraph } from '../../universal/formula-ast';
 import { validateTypedFieldValue } from '../../universal/typed-fields';
 import { getFileServerSide } from '../../universal/upload/get-file.server';
-import { putFileServerSide, putNormalizedPdfFileServerSide } from '../../universal/upload/put-file.server';
+import { putFileServerSide, putPdfFileServerSide } from '../../universal/upload/put-file.server';
 import { extractDerivedDocumentMeta } from '../../utils/document';
 import { createDocumentAuditLogData } from '../../utils/document-audit-logs';
 import {
@@ -65,10 +66,12 @@ import { assertFieldGroupsValid } from '../../utils/field-groups';
 import { buildTeamWhereQuery } from '../../utils/teams';
 import { assertOrgEncryptionKeyNotRevoked } from '../crypto/cmek-envelope';
 import { encryptExistingEnvelopeDocumentDataIfCmekEnabled } from '../crypto/encrypt-existing-envelope-data';
+import { createEnvelopeBudget, envelopeLimits } from '../document-conversion/envelope-budget';
 import { getEnvelopeWhereInput } from '../envelope/get-envelope-by-id';
 import { incrementDocumentId } from '../envelope/increment-id';
 import { assertFieldMetaValid } from '../field/validate-field-meta';
 import { insertFormValuesInPdf } from '../pdf/insert-form-values-in-pdf';
+import { normalizePdf } from '../pdf/normalize-pdf';
 import { assertOrganisationRatesAndLimits } from '../rate-limit/assert-organisation-rates-and-limits';
 import { assignOmittedRecipientSigningOrders } from '../recipient/assign-omitted-recipient-signing-orders';
 import { assertCompatibleRecipientGrouping } from '../signature-level/assert-compatible-recipient-grouping';
@@ -569,8 +572,12 @@ export const createDocumentFromTemplate = async ({
 
   // Duplicate the envelope item data.
   // Note: This is duplicated in createDocumentFromDirectTemplate
-  const envelopeItemsToCreate = await Promise.all(
-    template.envelopeItems.map(async (item, i) => {
+  const limits = envelopeLimits();
+  const budget = createEnvelopeBudget(limits);
+  const concurrency = limits.files || limits.bytes || limits.pages ? 1 : Number.POSITIVE_INFINITY;
+  const prepared = await pMap(
+    template.envelopeItems,
+    async (item) => {
       let documentDataIdToDuplicate = item.documentDataId;
 
       const foundCustomDocumentData = customDocumentData.find((customDocumentDataItem) => {
@@ -607,6 +614,7 @@ export const createDocumentFromTemplate = async ({
         },
       });
 
+      budget.input(originalBuffer.byteLength);
       let buffer = originalBuffer;
 
       const titleToUse = getCopiedEnvelopeItemTitle({
@@ -615,15 +623,31 @@ export const createDocumentFromTemplate = async ({
         envelopeTitle: finalEnvelopeTitle,
       });
 
-      let unsharedInitialData: string | undefined;
-
       if (formValues) {
         // eslint-disable-next-line require-atomic-updates
         buffer = await insertFormValuesInPdf({
           pdf: Buffer.from(originalBuffer),
           formValues,
         });
+      }
 
+      const { pdf, pageCount } = await normalizePdf(Buffer.from(buffer));
+      budget.output(pdf.byteLength, pageCount);
+      if (foundCustomDocumentData?.documentDataId !== undefined) {
+        replacedEnvelopeItemPageCounts.set(item.id, pageCount);
+      }
+
+      return { item, titleToUse, pdf, originalBuffer: formValues ? originalBuffer : undefined };
+    },
+    { concurrency },
+  );
+
+  const envelopeItemsToCreate = await pMap(
+    prepared,
+    async ({ item, titleToUse, pdf, originalBuffer }, i) => {
+      let unsharedInitialData: string | undefined;
+
+      if (originalBuffer) {
         // Upload an unshared copy of the pre-prefill PDF so shredding one document never affects the template.
         const storedInitial = await putFileServerSide(
           {
@@ -641,11 +665,11 @@ export const createDocumentFromTemplate = async ({
         unsharedInitialData = storedInitial.data;
       }
 
-      const { documentData: newDocumentData, filePageCount } = await putNormalizedPdfFileServerSide(
+      const { documentData: newDocumentData } = await putPdfFileServerSide(
         {
           name: titleToUse,
           type: 'application/pdf',
-          arrayBuffer: async () => Promise.resolve(buffer),
+          arrayBuffer: async () => Promise.resolve(pdf),
         },
         {
           initialData: unsharedInitialData,
@@ -655,10 +679,6 @@ export const createDocumentFromTemplate = async ({
           },
         },
       );
-
-      if (foundCustomDocumentData?.documentDataId !== undefined) {
-        replacedEnvelopeItemPageCounts.set(item.id, filePageCount);
-      }
 
       const newEnvelopeItemId = prefixedId('envelope_item');
 
@@ -670,7 +690,8 @@ export const createDocumentFromTemplate = async ({
         documentDataId: newDocumentData.id,
         order: item.order !== undefined ? item.order : i + 1,
       };
-    }),
+    },
+    { concurrency },
   );
 
   // Enforce the organisation document-creation limit before creating the document.

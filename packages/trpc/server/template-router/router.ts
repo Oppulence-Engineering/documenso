@@ -245,6 +245,7 @@ export const templateRouter = router({
         },
         {
           flattenForm: false,
+          enforceUploadLimits: true,
           tenant: {
             teamId,
           },

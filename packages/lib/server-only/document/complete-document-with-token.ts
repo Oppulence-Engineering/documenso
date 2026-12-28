@@ -1063,7 +1063,10 @@ export const completeDocumentWithToken = async ({
         },
         where: {
           envelopeId: envelope.id,
-          signingStatus: SigningStatus.NOT_SIGNED,
+          // A rejection blocks later turns until the asynchronous seal job closes the envelope.
+          signingStatus: {
+            in: [SigningStatus.NOT_SIGNED, SigningStatus.REJECTED],
+          },
           role: {
             not: RecipientRole.CC,
           },
@@ -1118,7 +1121,11 @@ export const completeDocumentWithToken = async ({
             isRecipientBefore(lockedRecipient, pendingRecipient, sequencing),
           );
 
-          if (!hasCompletedCurrentStep || candidateStep.length === 0) {
+          if (
+            !hasCompletedCurrentStep ||
+            candidateStep.length === 0 ||
+            !isRecipientTurnBySigningOrder(pendingRecipients, candidateStep[0], sequencing)
+          ) {
             break;
           }
 
@@ -1460,7 +1467,7 @@ export const completeDocumentWithToken = async ({
       return {
         recipientName,
         recipientEmail,
-        hasPendingRecipients: pendingRecipients.length > 0,
+        hasPendingRecipients: pendingRecipients.some((pending) => pending.signingStatus === SigningStatus.NOT_SIGNED),
         nextRecipientsToNotify,
         shouldTriggerSeal: Boolean(haveAllRecipientsSigned),
       };

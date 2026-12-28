@@ -1,5 +1,9 @@
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
-import { compileDocumentSourceToPdf } from '@documenso/lib/server-only/document-conversion/compile-source';
+import {
+  compileDocumentSourceToPdf,
+  inspectBase64,
+} from '@documenso/lib/server-only/document-conversion/compile-source';
+import { createEnvelopeBudget } from '@documenso/lib/server-only/document-conversion/envelope-budget';
 import { buildTeamWhereQuery } from '@documenso/lib/utils/teams';
 import { prisma } from '@documenso/prisma';
 
@@ -35,6 +39,16 @@ export const compileEnvelopeRoute = authenticatedProcedure
       });
     }
 
+    const budget = createEnvelopeBudget();
+    for (const { sourceType, source, assets } of sources) {
+      const size = sourceType.endsWith('_base64')
+        ? inspectBase64(source, 'Document source').decodedBytes
+        : Buffer.byteLength(source);
+      budget.input(
+        size + (assets ?? []).reduce((sum, asset) => sum + inspectBase64(asset.contentBase64, 'Asset').decodedBytes, 0),
+      );
+    }
+
     const compiledFiles: File[] = [];
 
     for (const source of sources) {
@@ -42,6 +56,7 @@ export const compileEnvelopeRoute = authenticatedProcedure
         logger: ctx.logger,
       });
 
+      budget.output(compiled.buffer.byteLength, 0);
       compiledFiles.push(
         new File([new Uint8Array(compiled.buffer)], compiled.filename, {
           type: 'application/pdf',

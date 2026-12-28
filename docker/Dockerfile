@@ -88,6 +88,12 @@ ENV NODE_OPTIONS="--max-old-space-size=8192"
 
 RUN npx turbo run build --filter=@documenso/remix...
 
+# Keep the signing probe independent of the web server and worker bootstrap.
+RUN ./node_modules/.bin/esbuild packages/signing/preflight.ts packages/signing/preflight.integration.ts \
+    --platform=node --bundle --format=esm --external:@libpdf/core --external:@aws-sdk/client-kms \
+    --external:@peculiar/x509 --external:@aws-sdk/credential-provider-node --external:ts-pattern --external:zod \
+    --outdir=apps/remix --out-extension:.js=.mjs
+
 ###########################
 #     RUNNER CONTAINER    #
 ###########################
@@ -101,7 +107,7 @@ ARG APP_COMMIT_SHA="main"
 ENV APP_COMMIT_SHA="$APP_COMMIT_SHA"
 
 # Install poppler-utils so staged HSM dry-run verification (`pdfsig`) works inside production containers.
-RUN apk add --no-cache poppler-utils
+RUN apk add --no-cache poppler-utils nss-tools
 
 # Don't run production as root
 RUN addgroup --system --gid 1001 nodejs
@@ -132,6 +138,11 @@ RUN rm -rf \
 # https://nodejs.org/docs/advanced-features/output-file-tracing
 COPY --from=installer --chown=nodejs:nodejs /app/apps/remix/build ./apps/remix/build
 COPY --from=installer --chown=nodejs:nodejs /app/apps/remix/public ./apps/remix/public
+COPY --from=installer --chown=nodejs:nodejs /app/apps/remix/preflight.mjs ./apps/remix/preflight.mjs
+
+# Exercise the runner's real verification tools with ephemeral, offline test identities.
+RUN --mount=type=bind,from=installer,source=/app/apps/remix/preflight.integration.mjs,target=/app/apps/remix/preflight.integration.mjs \
+    node --test apps/remix/preflight.integration.mjs
 
 # Copy the prisma binary, schema and migrations
 COPY --from=installer --chown=nodejs:nodejs /app/packages/prisma/schema.prisma ./packages/prisma/schema.prisma

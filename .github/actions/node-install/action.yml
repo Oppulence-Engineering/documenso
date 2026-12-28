@@ -1,6 +1,8 @@
 name: 'Setup node'
+description: Install Node and generate the Prisma client
 inputs:
   node_version:
+    description: Version of Node to install
     required: false
     default: v24.x
 
@@ -8,7 +10,7 @@ runs:
   using: 'composite'
   steps:
     - name: Set up Node ${{ inputs.node_version }}
-      uses: actions/setup-node@v4
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
       with:
         node-version: ${{ inputs.node_version }}
 

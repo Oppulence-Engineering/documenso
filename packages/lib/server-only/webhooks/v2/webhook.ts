@@ -11,8 +11,14 @@ import {
 } from '../../../types/webhook-v2';
 import { prefixedId } from '../../../universal/id';
 import { logger } from '../../../utils/logger';
-import { fetchWithTimeout } from '../../../utils/timeout';
 import { assertNotPrivateUrl, isSSRFBypassedHost } from '../assert-webhook-url';
+import {
+  assertApprovedDestination,
+  postWebhook,
+  redactWebhookPayload,
+  restrictedWebhookError,
+  restrictedWebhooks,
+} from '../destination-policy';
 import { readWebhookResponseBody } from '../read-webhook-response-body';
 import { generateWebhookSecret, signWebhookRequest } from './sign-webhook-request';
 
@@ -77,6 +83,7 @@ export class Webhook {
     events,
     siemCategories,
   }: CreateWebhookOptions) {
+    assertApprovedDestination(webhookUrl, scope === WebhookScope.TEAM ? teamId : null);
     assertSecureWebhookUrl(webhookUrl);
     await assertNotPrivateUrl(webhookUrl);
 
@@ -111,6 +118,21 @@ export class Webhook {
    * Point a webhook at another URL. The signing secret stays the same.
    */
   static async updateUrl({ id, webhookUrl }: UpdateWebhookUrlOptions) {
+    if (restrictedWebhooks) {
+      const existing = await prisma.webhook.findUnique({
+        where: {
+          id,
+          version: WEBHOOK_VERSION.V2,
+          scope: WebhookScope.TEAM,
+        },
+        select: {
+          teamId: true,
+        },
+      });
+
+      assertApprovedDestination(webhookUrl, existing?.teamId);
+    }
+
     assertSecureWebhookUrl(webhookUrl);
     await assertNotPrivateUrl(webhookUrl);
 
@@ -190,13 +212,29 @@ export class Webhook {
       const body = JSON.stringify(event);
 
       assertSecureWebhookUrl(webhook.webhookUrl);
-      await assertNotPrivateUrl(webhook.webhookUrl);
+      const subscription = restrictedWebhooks
+        ? await prisma.webhook.findUnique({
+            where: {
+              id: webhook.id,
+              version: WEBHOOK_VERSION.V2,
+              scope: WebhookScope.TEAM,
+              enabled: true,
+              webhookUrl: webhook.webhookUrl,
+              secret: webhook.secret,
+              events: {
+                has: type,
+              },
+            },
+            select: {
+              teamId: true,
+            },
+          })
+        : null;
 
-      const response = await fetchWithTimeout(webhook.webhookUrl, {
-        method: 'POST',
+      const response = await postWebhook(webhook.webhookUrl, {
+        team: subscription?.teamId,
         body,
-        redirect: 'manual',
-        timeoutMs,
+        timeoutMs: timeoutMs - (Date.now() - now.getTime()),
         headers: {
           'content-type': 'application/json',
           ...signWebhookRequest({
@@ -220,7 +258,11 @@ export class Webhook {
         responseBody,
       };
     } catch (err) {
-      const error = err instanceof Error ? err.message : 'Unknown error';
+      const error = restrictedWebhooks
+        ? restrictedWebhookError(err)
+        : err instanceof Error
+          ? err.message
+          : 'Unknown error';
 
       responseBody = error;
 
@@ -265,17 +307,17 @@ const storeWebhookCall = async ({ webhook, event, result, responseHeaders, respo
     await prisma.webhookCall.create({
       data: {
         webhookId: webhook.id,
-        url: webhook.webhookUrl,
+        url: restrictedWebhooks ? '[redacted]' : webhook.webhookUrl,
         eventType: event.type,
         eventId: event.id,
         status: result.success ? WebhookCallStatus.SUCCESS : WebhookCallStatus.FAILED,
         requestBody: {
           ...event,
-          data,
+          data: restrictedWebhooks ? redactWebhookPayload(data) : data,
         },
         responseCode: result.responseCode,
         responseHeaders,
-        responseBody,
+        responseBody: restrictedWebhooks ? '[redacted]' : responseBody,
       },
     });
   } catch (err) {
@@ -284,7 +326,7 @@ const storeWebhookCall = async ({ webhook, event, result, responseHeaders, respo
       msg: 'Failed to store webhook call',
       webhookId: webhook.id,
       eventId: event.id,
-      error: err instanceof Error ? err.message : 'Unknown error',
+      error: restrictedWebhooks ? 'Webhook log unavailable' : err instanceof Error ? err.message : 'Unknown error',
     });
   }
 };
