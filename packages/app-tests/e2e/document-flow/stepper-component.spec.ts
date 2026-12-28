@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { PDF_VIEWER_PAGE_SELECTOR } from '@documenso/lib/constants/pdf-viewer';
+import { verifyCompletionHandoffToken } from '@documenso/lib/server-only/embedding/completion-handoff';
 import { prisma } from '@documenso/prisma';
 import { seedBlankDocument, seedPendingDocumentWithFullFields } from '@documenso/prisma/seed/documents';
 import { seedUser } from '@documenso/prisma/seed/users';
@@ -404,7 +405,8 @@ test('[DOCUMENT_FLOW]: should be able to create, send with redirect url, sign a 
   await expect(page.getByRole('heading', { name: 'General' })).toBeVisible();
   await page.getByLabel('Title').fill(documentTitle);
   await page.getByRole('button', { name: 'Advanced Options' }).click();
-  await page.getByLabel('Redirect URL').fill('https://documenso.com');
+  const redirect = new URL('/api/health', page.url());
+  await page.getByLabel('Redirect URL').fill(redirect.href);
 
   await page.getByRole('button', { name: 'Continue' }).click();
 
@@ -436,7 +438,7 @@ test('[DOCUMENT_FLOW]: should be able to create, send with redirect url, sign a 
   const url = page.url().split('/');
   const documentId = url[url.length - 1];
 
-  const { token } = await prisma.recipient.findFirstOrThrow({
+  const { token, id: recipientId } = await prisma.recipient.findFirstOrThrow({
     where: {
       envelope: {
         id: documentId,
@@ -458,7 +460,13 @@ test('[DOCUMENT_FLOW]: should be able to create, send with redirect url, sign a 
   ).toBeVisible();
   await page.getByRole('button', { name: 'Approve' }).click();
 
-  await page.waitForURL('https://documenso.com');
+  await page.waitForURL((url) => url.origin === redirect.origin && url.pathname === redirect.pathname);
+  const destination = new URL(page.url());
+  expect([...destination.searchParams.keys()]).toEqual(['handoff']);
+  expect(verifyCompletionHandoffToken(destination.searchParams.get('handoff') ?? '')).toMatchObject({
+    valid: true,
+    payload: { envelopeId: documentId, recipientId },
+  });
 
   await expect(async () => {
     // Check if document has been signed

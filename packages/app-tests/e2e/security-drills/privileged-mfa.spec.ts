@@ -1,4 +1,7 @@
+import { createAuthHandoff } from '@documenso/auth/server/lib/handoff/create-auth-handoff';
+import { redeemAuthHandoff } from '@documenso/auth/server/lib/handoff/redeem-auth-handoff';
 import { createSession, generateSessionToken, validateSessionToken } from '@documenso/auth/server/lib/session/session';
+import { AUTH_HANDOFF_TYPE } from '@documenso/lib/constants/auth-handoff';
 import { assertUnprivilegedWithoutMfa } from '@documenso/lib/server-only/2fa/privileged-access';
 import { setupTwoFactorAuthentication } from '@documenso/lib/server-only/2fa/setup-2fa';
 import { prisma } from '@documenso/prisma';
@@ -91,4 +94,26 @@ test('organisation owners require MFA, signing-only sessions still expire indepe
   });
 
   expect((await validateSessionToken(token)).isAuthenticated).toBe(false);
+});
+
+test('a fresh embed handoff cannot extend an expired staff session', async () => {
+  const { user } = await seedUser({ isPersonalOrganisation: true });
+  const session = await createSession(generateSessionToken(), user.id, {});
+  const nonce = crypto.randomUUID();
+  await createAuthHandoff({
+    nonce,
+    type: AUTH_HANDOFF_TYPE.EMBED_SESSION,
+    payload: { userId: user.id, sessionId: session.id },
+  });
+  expect((await redeemAuthHandoff({ nonce }))?.type).toBe(AUTH_HANDOFF_TYPE.EMBED_SESSION);
+
+  await prisma.session.update({
+    where: {
+      id: session.id,
+    },
+    data: {
+      createdAt: new Date(Date.now() - 8 * 60 * 60_000),
+    },
+  });
+  expect(await redeemAuthHandoff({ nonce })).toBeNull();
 });

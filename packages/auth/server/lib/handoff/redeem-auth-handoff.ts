@@ -3,10 +3,11 @@ import type {
   TAuthHandoffEmbedCscSadPayload,
 } from '@documenso/lib/constants/auth-handoff';
 import { AUTH_HANDOFF_TYPE, ZAuthHandoffStoredSchema } from '@documenso/lib/constants/auth-handoff';
+import { requireAdminMfa } from '@documenso/lib/server-only/2fa/privileged-access';
 import { prisma } from '@documenso/prisma';
 import { match } from 'ts-pattern';
 
-import { createSession, generateSessionToken } from '../session/session';
+import { createSession, generateSessionToken, STRICT_SESSION_LIFETIME } from '../session/session';
 import { getAuthSecret } from '../session/session-cookies';
 import { AUTH_HANDOFF_TTL_MS } from './constants';
 import { hashAuthHandoffNonce, ZAuthHandoffNonceSchema } from './hash-auth-handoff-nonce';
@@ -121,17 +122,22 @@ const redeemAuthHandoffById = async ({
 
   return match(handoff)
     .with({ type: AUTH_HANDOFF_TYPE.EMBED_SESSION }, async ({ payload }) => {
-      if (payload.sessionToken) {
-        return {
-          type: AUTH_HANDOFF_TYPE.EMBED_SESSION,
-          payload: { sessionToken: payload.sessionToken },
-        };
-      }
-
       // The handoff must not outlive the top-level session that produced it.
       const originatingSession = await prisma.session.findFirst({
         where: {
           id: payload.sessionId,
+          userId: payload.userId,
+          isEmbed: false,
+          ...(requireAdminMfa()
+            ? {
+                createdAt: {
+                  gt: new Date(Date.now() - STRICT_SESSION_LIFETIME),
+                },
+                user: {
+                  disabled: false,
+                },
+              }
+            : {}),
           expiresAt: {
             gt: new Date(),
           },
@@ -149,6 +155,13 @@ const redeemAuthHandoffById = async ({
         });
 
         return null;
+      }
+
+      if (payload.sessionToken) {
+        return {
+          type: AUTH_HANDOFF_TYPE.EMBED_SESSION,
+          payload: { sessionToken: payload.sessionToken },
+        };
       }
 
       const sessionToken = generateSessionToken();

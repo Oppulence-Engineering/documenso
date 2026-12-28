@@ -12,7 +12,7 @@ Prepare the namespace, restricted Pod Security, admission rules, private ingress
 
 | Service account | Dependency | Contents |
 | --- | --- | --- |
-| `documenso-web` | `documenso-runtime` Secret | Application [environment](../../../.env.example). Use the canonical HTTPS URL, pooled runtime connection, isolated queue, authentication, encryption, private storage, mail, signing and health configuration. Omit direct database credentials. |
+| `documenso-web` | `documenso-runtime` Secret | Application [environment](../../../.env.example). Use the canonical HTTPS URL, pooled runtime connection, isolated queue, authentication, encryption, private storage, mail, signing and health configuration. Include the same trust anchors `PREFLIGHT_SIGNER_CA_PEM` and `PREFLIGHT_TSA_CA_PEM` as preflight. Omit direct database credentials. |
 | `documenso-web` | `documenso-converter-ca` ConfigMap | Dedicated issuer in `ca.crt` for Node trust. Set `converterCA` empty if no converter is used or if its certificate already chains to a trusted root. |
 | `documenso-migration` | `documenso-migrations` Secret | Only `NEXT_PRIVATE_DIRECT_DATABASE_URL` for the schema role on the same database. |
 | `documenso-preflight` | `documenso-preflight` Secret | Dedicated, signing-only [HSM configuration](../../../SIGNING.md), approved HTTPS timestamp service, `PREFLIGHT_KEY_VERSION`, `PREFLIGHT_CERT_SHA256`, `PREFLIGHT_SIGNER_CA_PEM`, `PREFLIGHT_TSA_CA_PEM`. No database, mail, storage or queue access. |

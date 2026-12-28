@@ -9,14 +9,15 @@ if output=$(docker run --rm --network none "$IMAGE" node /app/apps/remix/preflig
 fi
 grep -Fq 'Signing preflight failed' <<< "$output"
 NET="documenso-smoke-$$"
+docker network create "$NET"
 
 cleanup() {
-  docker rm -f smoke-app smoke-gotenberg smoke-valkey smoke-postgres >/dev/null 2>&1 || true
+  docker ps -aq --filter "network=$NET" | while read -r id; do
+    docker rm -f "$id" >/dev/null 2>&1 || true
+  done
   docker network rm "$NET" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
-
-docker network create "$NET"
 
 docker run -d --name smoke-postgres --network "$NET" \
   -e POSTGRES_USER=documenso \

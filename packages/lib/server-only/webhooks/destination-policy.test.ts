@@ -1,16 +1,56 @@
+import { ValidationFailMode } from '@prisma/client';
 import { describe, expect, it } from 'vitest';
 import { ZWebhookPayloadSchema } from '../../types/webhook-payload';
 import {
   assertApprovedDestination,
   readDestinations,
   redactWebhookPayload,
+  restrictedWebhookError,
   selectPublicAddress,
+  shouldReadWebhookBody,
 } from './destination-policy';
 import { generateSampleWebhookPayload } from './trigger/generate-sample-data';
+import { evaluateFieldValidationResponse } from './v2/run-field-validation-hook';
 
 describe('registered webhook destinations', () => {
   const url = 'https://hooks.example.org/team';
   const policy = readDestinations(JSON.stringify({ '42': [url] }));
+
+  it('keeps a structured 422 rejection blocking even when outages fail open', () => {
+    const fieldErrors = [{ fieldId: 'field_1', externalId: 'tax_id', message: 'Invalid checksum' }];
+    const rejection = { valid: false, fieldErrors };
+    const result = evaluateFieldValidationResponse({
+      result: {
+        eventId: 'evt_rejected',
+        success: false,
+        responseCode: 422,
+        responseBody: shouldReadWebhookBody(422) ? rejection : '',
+      },
+      failMode: ValidationFailMode.FAIL_OPEN,
+    });
+
+    expect(result).toMatchObject({ ok: false, statusCode: 422, fieldErrors });
+    expect([204, 205, 302, 500].filter(shouldReadWebhookBody)).toEqual([]);
+  });
+
+  it('redacts transport failures without turning blocked DNS into an allowed outage', () => {
+    const evaluate = (error: unknown) =>
+      evaluateFieldValidationResponse({
+        result: { eventId: 'evt_blocked', success: false, responseCode: 0, error: restrictedWebhookError(error) },
+        failMode: ValidationFailMode.FAIL_OPEN,
+      });
+
+    expect.assertions(3);
+    try {
+      selectPublicAddress([{ address: '127.0.0.1' }]);
+    } catch (error) {
+      expect(evaluate(error)).toMatchObject({ ok: false, statusCode: 502 });
+    }
+
+    const outage = new Error('Connection failed at private address');
+    expect(restrictedWebhookError(outage)).toBe('Delivery failed');
+    expect(evaluate(outage)).toEqual({ ok: true, bypassedFailOpen: true });
+  });
 
   it('allows only the exact URL for this team', () => {
     expect(() => assertApprovedDestination(url, 42, policy)).not.toThrow();

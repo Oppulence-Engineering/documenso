@@ -15,6 +15,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
       digest: ${{ steps.image.outputs.digest }}
       checksum: ${{ steps.image.outputs.checksum }}
     steps:
@@ -33,6 +34,7 @@ jobs:
           echo "checksum=$(sha256sum image.tar | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           skopeo copy oci-archive:image.tar docker-daemon:local/test:ci
           bash docker/smoke.sh local/test:ci
+          : > "$RUNNER_TEMP/empty.trivyignore"
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
         with:
           image-ref: local/test:ci
@@ -45,7 +47,7 @@ jobs:
           exit-code: '1'
           format: json
           output: policy.json
-          trivyignores: /dev/null
+          trivyignores: ${{ runner.temp }}/empty.trivyignore
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
@@ -54,7 +56,8 @@ jobs:
             sbom.json
             policy.json
           if-no-files-found: error
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: image-${{ github.run_attempt }}
           path: image.tar
@@ -80,7 +83,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: image-${{ github.run_attempt }}
+          artifact-ids: ${{ needs.test.outputs.artifact }}
+          merge-multiple: true
       - run: |
           set -euo pipefail
           [[ $CHECKSUM =~ ^[0-9a-f]{64}$ && $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]]

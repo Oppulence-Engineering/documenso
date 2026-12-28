@@ -60,7 +60,7 @@ export const logger = pino({
           log: restrictLog,
         },
         // Child bindings skip the object formatter. Pino also copies err.message into msg.
-        redact: ['path', 'requestPath', 'userAgent', 'ipAddress', 'url', 'msg', 'token', 'authorization'],
+        redact: ['path', 'requestPath', 'userAgent', 'ipAddress', 'url', 'msg', 'token', 'authorization', 'appError'],
       }
     : {}),
   level: 'info',

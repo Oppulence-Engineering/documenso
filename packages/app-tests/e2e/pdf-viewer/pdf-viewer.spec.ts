@@ -17,6 +17,7 @@ import { expect, test } from '@playwright/test';
 import { FieldType } from '@prisma/client';
 
 import { apiSignin } from '../fixtures/authentication';
+import { grantEmbedAuthoring } from '../fixtures/embed-authoring';
 
 export const PDF_PAGE_SELECTOR = 'img[data-page-number]';
 
@@ -312,6 +313,7 @@ test.describe('PDF Viewer Rendering', () => {
         expiresIn: null,
       });
 
+      await grantEmbedAuthoring(team.id);
       const { token: presignToken } = await createEmbeddingPresignToken({
         apiToken,
       });
@@ -363,6 +365,7 @@ test.describe('PDF Viewer Rendering', () => {
         expiresIn: null,
       });
 
+      await grantEmbedAuthoring(team.id);
       const { token: presignToken } = await createEmbeddingPresignToken({
         apiToken,
         scope: `documentId:${documentId}`,
@@ -395,6 +398,7 @@ test.describe('PDF Viewer Rendering', () => {
         expiresIn: null,
       });
 
+      await grantEmbedAuthoring(team.id);
       const { token: presignToken } = await createEmbeddingPresignToken({
         apiToken,
         scope: `templateId:${templateId}`,

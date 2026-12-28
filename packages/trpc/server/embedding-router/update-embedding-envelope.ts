@@ -340,28 +340,21 @@ export const updateEmbeddingEnvelopeRoute = procedure
       });
     }
 
-    // Replace PDFs for existing envelope items without creating placeholder fields
-    // field cleanup is handled in later steps.
-    if (envelopeItemsToReplace.length > 0) {
-      await pMap(
-        envelopeItemsToReplace,
-        async (item) => {
-          await UNSAFE_replaceEnvelopeItemPdf({
-            envelope,
-            recipients: [],
-            envelopeItemId: item.envelopeItemId,
-            oldDocumentDataId: item.oldDocumentDataId,
-            data: {
-              title: item.title,
-              order: item.order,
-              file: item.file,
-            },
-            user: apiToken.user,
-            apiRequestMetadata: ctx.metadata,
-          });
+    // Each replacement validates a new envelope-wide snapshot after the preceding commit.
+    for (const item of envelopeItemsToReplace) {
+      await UNSAFE_replaceEnvelopeItemPdf({
+        envelope,
+        recipients: [],
+        envelopeItemId: item.envelopeItemId,
+        oldDocumentDataId: item.oldDocumentDataId,
+        data: {
+          title: item.title,
+          order: item.order,
+          file: item.file,
         },
-        { concurrency: 2 },
-      );
+        user: apiToken.user,
+        apiRequestMetadata: ctx.metadata,
+      });
     }
 
     // Step 2: Update the general envelope data and meta.

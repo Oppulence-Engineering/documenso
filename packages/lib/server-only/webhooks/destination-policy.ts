@@ -14,6 +14,15 @@ const denied = () =>
     message: 'No approved webhook destination for this scope',
   });
 
+export const restrictedWebhookError = (error: unknown) =>
+  error instanceof AppError &&
+  (error.code === AppErrorCode.WEBHOOK_INVALID_REQUEST || error.code === AppErrorCode.WEBHOOK_HTTPS_REQUIRED)
+    ? 'Webhook destination blocked by security policy'
+    : 'Delivery failed';
+
+export const shouldReadWebhookBody = (status: number) =>
+  (status >= 200 && status < 300 && status !== 204 && status !== 205) || status === 422;
+
 const ZDestinations = z.record(z.string().regex(/^(?:[1-9][0-9]*|alerts)$/), z.array(z.string()));
 
 export const readDestinations = (raw?: string) => {
@@ -148,8 +157,12 @@ export const postWebhook = async (url: string, { team, body, headers, timeoutMs 
 
   assertApprovedDestination(url, team);
 
-  if (!headers['webhook-signature'] || timeoutMs <= 0) {
+  if (!headers['webhook-signature']) {
     throw denied();
+  }
+
+  if (timeoutMs <= 0) {
+    throw new AppError(AppErrorCode.UNKNOWN_ERROR, { message: 'Delivery timed out' });
   }
 
   const { hostname, pathname } = new URL(url);
@@ -173,7 +186,7 @@ export const postWebhook = async (url: string, { team, body, headers, timeoutMs 
       (res) => {
         const status = res.statusCode ?? 0;
 
-        if (status < 200 || status >= 300 || status === 204 || status === 205) {
+        if (!shouldReadWebhookBody(status)) {
           res.destroy();
           resolve(new Response(null, { status: status >= 200 && status <= 599 ? status : 502 }));
           return;
@@ -183,7 +196,7 @@ export const postWebhook = async (url: string, { team, body, headers, timeoutMs 
       },
     );
 
-    req.once('error', () => reject(denied()));
+    req.once('error', reject);
     req.end(body);
   });
 };

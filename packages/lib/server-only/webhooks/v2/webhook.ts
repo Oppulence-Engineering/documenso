@@ -16,6 +16,7 @@ import {
   assertApprovedDestination,
   postWebhook,
   redactWebhookPayload,
+  restrictedWebhookError,
   restrictedWebhooks,
 } from '../destination-policy';
 import { readWebhookResponseBody } from '../read-webhook-response-body';
@@ -257,7 +258,11 @@ export class Webhook {
         responseBody,
       };
     } catch (err) {
-      const error = restrictedWebhooks ? 'Delivery failed' : err instanceof Error ? err.message : 'Unknown error';
+      const error = restrictedWebhooks
+        ? restrictedWebhookError(err)
+        : err instanceof Error
+          ? err.message
+          : 'Unknown error';
 
       responseBody = error;
 

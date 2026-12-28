@@ -29,6 +29,7 @@ export type SessionValidationResult =
 
 // The entire token, including this tag, is hashed for lookup. Adding the tag to an old cookie changes its ID.
 const MFA_PREFIX = 'mfa_';
+export const STRICT_SESSION_LIFETIME = 8 * 60 * 60_000;
 
 export const generateSessionToken = (mfaVerified = false): string => {
   const bytes = new Uint8Array(20);
@@ -124,7 +125,7 @@ export const validateSessionToken = async (token: string): Promise<SessionValida
 
   const { user, ...session } = result;
 
-  const lifetime = session.isEmbed ? 30 * 60_000 : 8 * 60 * 60_000;
+  const lifetime = session.isEmbed ? 30 * 60_000 : STRICT_SESSION_LIFETIME;
 
   if (
     Date.now() >= session.expiresAt.getTime() ||

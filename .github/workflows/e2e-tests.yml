@@ -52,17 +52,17 @@ jobs:
           - name: security-drills
             args: --project=security-drills --max-failures=0
           - name: ui-1
-            args: --project=ui --shard=1/6
+            args: --project=ui --max-failures=0 --shard=1/6
           - name: ui-2
-            args: --project=ui --shard=2/6
+            args: --project=ui --max-failures=0 --shard=2/6
           - name: ui-3
-            args: --project=ui --shard=3/6
+            args: --project=ui --max-failures=0 --shard=3/6
           - name: ui-4
-            args: --project=ui --shard=4/6
+            args: --project=ui --max-failures=0 --shard=4/6
           - name: ui-5
-            args: --project=ui --shard=5/6
+            args: --project=ui --max-failures=0 --shard=5/6
           - name: ui-6
-            args: --project=ui --shard=6/6
+            args: --project=ui --max-failures=0 --shard=6/6
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 
