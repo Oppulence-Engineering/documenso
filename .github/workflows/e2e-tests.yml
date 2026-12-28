@@ -95,6 +95,8 @@ jobs:
         run: npm run test:e2e -w @documenso/app-tests
         env:
           E2E_PLAYWRIGHT_ARGS: ${{ matrix.args }}
+          # Exercise the enabled combination only on the disposable Playwright server.
+          NEXT_PRIVATE_EMBED_AUTHORING_COUNSEL_CLEARED: 'true'
           # Needed since we use next start which will set the NODE_ENV to production
           NEXT_PRIVATE_SIGNING_LOCAL_FILE_PATH: './example/cert.p12'
           NEXT_PRIVATE_SIGNING_ALLOW_NO_TSA: 'true'

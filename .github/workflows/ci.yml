@@ -57,6 +57,7 @@ jobs:
         run: |
           npx vitest run \
             packages/lib/server-only/public-api/check-input-against-scope.test.ts \
+            packages/lib/server-only/embedding-presign/embed-presign-policy.test.ts \
             packages/lib/universal/upload/tenant-key.test.ts \
             packages/lib/utils/embed-origins.test.ts
 
