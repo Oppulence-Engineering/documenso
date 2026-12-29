@@ -6,8 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
-import { P12Signer, PDF } from '@libpdf/core';
+import { P12Signer, PDF, type SignOptions } from '@libpdf/core';
 
+import { createOfflineTsa } from './helpers/offline-tsa';
 import { verifySyntheticSeal } from './helpers/verify-synthetic-seal';
 import { withTimeout } from './helpers/with-timeout';
 import { validateAwsSigningCertificate } from './transports/aws-kms';
@@ -22,6 +23,25 @@ test('independently verifies a sealed PDF, signer identity, and archival timesta
   const openssl = (...args: string[]) => execFileSync('openssl', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
   const write = (name: string, body: string) => writeFileSync(join(cwd, name), body);
   const read = (name: string) => readFileSync(join(cwd, name));
+
+  const issueCertificate = (role: string) => {
+    openssl(
+      'x509',
+      '-req',
+      '-in',
+      `${role}.csr`,
+      '-CA',
+      `${role}.ca`,
+      '-CAkey',
+      `${role}.ca.key`,
+      '-days',
+      '1',
+      '-extfile',
+      'extensions',
+      '-out',
+      `${role}.pem`,
+    );
+  };
 
   for (const role of ['signer', 'tsa']) {
     openssl(
@@ -59,22 +79,7 @@ test('independently verifies a sealed PDF, signer identity, and archival timesta
       'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n' +
         (role === 'tsa' ? 'extendedKeyUsage=critical,timeStamping\n' : ''),
     );
-    openssl(
-      'x509',
-      '-req',
-      '-in',
-      `${role}.csr`,
-      '-CA',
-      `${role}.ca`,
-      '-CAkey',
-      `${role}.ca.key`,
-      '-days',
-      '1',
-      '-extfile',
-      'extensions',
-      '-out',
-      `${role}.pem`,
-    );
+    issueCertificate(role);
   }
 
   write('serial', '01\n');
@@ -121,7 +126,7 @@ test('independently verifies a sealed PDF, signer identity, and archival timesta
   assert.throws(() => validateAwsSigningCertificate(encryptionOnly, publicKey('signer')), /certificate mismatch/);
   const pdf = PDF.create();
   pdf.addPage({ size: 'a4' });
-  const { bytes } = await pdf.sign({
+  const signingOptions = {
     signer,
     longTermValidation: true,
     archivalTimestamp: true,
@@ -133,7 +138,8 @@ test('independently verifies a sealed PDF, signer identity, and archival timesta
         return Promise.resolve(openssl('ts', '-reply', '-config', 'tsa.cfg', '-queryfile', 'request', '-token_out'));
       },
     },
-  });
+  } satisfies SignOptions;
+  const { bytes } = await pdf.sign(signingOptions);
   const expected = new X509Certificate(read('signer.pem')).fingerprint256.replaceAll(':', '').toLowerCase();
   const seal = { bytes, expected, signerCA: read('signer.ca').toString(), tsaCA: read('tsa.ca').toString() };
   await verifySyntheticSeal(seal);
@@ -163,4 +169,70 @@ test('independently verifies a sealed PDF, signer identity, and archival timesta
   const corrupt = Buffer.from(bytes);
   corrupt[10] ^= 1;
   await assert.rejects(verifySyntheticSeal({ ...seal, bytes: corrupt }));
+
+  await t.test('embeds offline status for both timestamps and rejects a revoked TSA before sealing', async (t) => {
+    for (const [key, value] of Object.entries({
+      NEXT_PRIVATE_SIGNING_TRANSPORT: 'aws-kms',
+      PREFLIGHT_SIGNER_CA_PEM: seal.signerCA,
+      PREFLIGHT_TSA_CA_PEM: seal.tsaCA,
+    })) {
+      const previous = process.env[key];
+      process.env[key] = value;
+      t.after(() => {
+        if (previous === undefined) {
+          delete process.env[key];
+        } else {
+          process.env[key] = previous;
+        }
+      });
+    }
+
+    // A non-fetchable issuer URI makes unintended issuer discovery fail without network access.
+    write(
+      'extensions',
+      [
+        'basicConstraints=critical,CA:FALSE',
+        'keyUsage=critical,digitalSignature',
+        'extendedKeyUsage=critical,timeStamping',
+        'authorityInfoAccess=caIssuers;URI:urn:example:offline',
+      ].join('\n'),
+    );
+    issueCertificate('tsa');
+    write('index.txt', '');
+    write(
+      'tsa.cfg',
+      read('tsa.cfg').toString() +
+        [
+          '',
+          'certs=tsa.ca',
+          '[ca]',
+          'default_ca=issuer',
+          '[issuer]',
+          'certificate=tsa.ca',
+          'private_key=tsa.ca.key',
+          'database=index.txt',
+          'default_md=sha256',
+          'default_crl_days=1',
+        ].join('\n'),
+    );
+
+    const signOffline = async () => {
+      const list = openssl('ca', '-config', 'tsa.cfg', '-gencrl').toString();
+      const offline = await createOfflineTsa(signer, signingOptions.timestampAuthority, list);
+      const document = PDF.create();
+      document.addPage({ size: 'a4' });
+      const result = await document.sign({
+        ...signingOptions,
+        timestampAuthority: offline.timestampAuthority,
+        revocationProvider: offline.revocationProvider,
+      });
+      offline.assertComplete(result.warnings);
+      return result.bytes;
+    };
+    const signed = await signOffline();
+    assert.ok(Buffer.from(signed).includes('/CRLs'));
+    await verifySyntheticSeal({ ...seal, bytes: signed });
+    openssl('ca', '-config', 'tsa.cfg', '-revoke', 'tsa.pem');
+    await assert.rejects(signOffline(), /revocation evidence/);
+  });
 });

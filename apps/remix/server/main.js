@@ -6,6 +6,7 @@
  *  This file will be copied to the build folder during build time.
  *  Running this file will not work without a build.
  */
+import { createServer as createHttpsServer } from 'node:https';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import handle from 'hono-react-router-adapter/node';
@@ -46,7 +47,19 @@ const handler = handle(build, server, { getLoadContext });
 
 const port = parseInt(process.env.PORT || '3000', 10);
 
-const httpServer = serve({ fetch: handler.fetch, port });
+const cert = process.env.NEXT_PRIVATE_SERVER_TLS_CERT;
+const key = process.env.NEXT_PRIVATE_SERVER_TLS_KEY;
+const useTLS = process.env.NEXT_PRIVATE_SERVER_TLS_REQUIRED === 'true' || cert !== undefined || key !== undefined;
+
+if (useTLS && (!cert?.trim() || !key?.trim())) {
+  throw new Error('Server TLS requires both NEXT_PRIVATE_SERVER_TLS_CERT and NEXT_PRIVATE_SERVER_TLS_KEY');
+}
+
+const httpServer = serve({
+  fetch: handler.fetch,
+  port,
+  ...(useTLS ? { createServer: createHttpsServer, serverOptions: { cert, key } } : {}),
+});
 
 const SHUTDOWN_TIMEOUT_MS = 25_000;
 let isShuttingDown = false;

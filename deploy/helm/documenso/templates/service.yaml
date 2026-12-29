@@ -1,4 +1,5 @@
 {{- if not .Values.preflightOnly }}
+{{- $protocol := ternary "https" "http" .Values.serverTLS }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -6,9 +7,9 @@ metadata:
 spec:
   type: ClusterIP
   ports:
-    - port: 80
-      targetPort: http
-      name: http
+    - port: {{ ternary 443 80 .Values.serverTLS }}
+      targetPort: {{ $protocol }}
+      name: {{ $protocol }}
   selector:
     {{- include "documenso.selector" . | nindent 4 }}
 {{- end }}

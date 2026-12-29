@@ -1,0 +1,25 @@
+diff --git a/node_modules/@libpdf/core/dist/index.mjs b/node_modules/@libpdf/core/dist/index.mjs
+--- a/node_modules/@libpdf/core/dist/index.mjs
++++ b/node_modules/@libpdf/core/dist/index.mjs
+@@ -41853,2 +41853,3 @@
+-				existingChain: embeddedCerts.filter((c) => !this.bytesEqual(c, signerCert)),
+-				fetch: this.fetchFn,
++				existingChain: embeddedCerts.filter((c) => !this.bytesEqual(c, signerCert)),
++				maxChainLength: this.revocationProvider.useEmbeddedChainOnly === true ? 0 : void 0,
++				fetch: this.fetchFn,
+@@ -41981,2 +41982,3 @@
+-				existingChain: tsaCerts.slice(1),
+-				fetch: this.fetchFn,
++				existingChain: tsaCerts.slice(1),
++				maxChainLength: this.revocationProvider.useEmbeddedChainOnly === true ? 0 : void 0,
++				fetch: this.fetchFn,
+diff --git a/node_modules/@libpdf/core/dist/index.d.mts b/node_modules/@libpdf/core/dist/index.d.mts
+--- a/node_modules/@libpdf/core/dist/index.d.mts
++++ b/node_modules/@libpdf/core/dist/index.d.mts
+@@ -7759,4 +7759,6 @@
+  */
+ interface RevocationProvider {
++  /** Only when the caller has already validated the embedded chains. */
++  useEmbeddedChainOnly?: boolean;
+   /**
+    * Get OCSP response for a certificate.

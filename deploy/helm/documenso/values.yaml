@@ -4,6 +4,9 @@ image:
 imagePullSecrets: []
 replicaCount: 1
 priorityClassName: ""
+# Requires raw PEM values NEXT_PRIVATE_SERVER_TLS_CERT and NEXT_PRIVATE_SERVER_TLS_KEY in runtimeSecret.
+# The certificate must cover 127.0.0.1 and its issuer must be trusted by Node.
+serverTLS: false
 runtimeSecret: documenso-runtime
 migrationSecret: documenso-migrations
 resources:
