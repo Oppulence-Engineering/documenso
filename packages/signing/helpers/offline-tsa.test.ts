@@ -35,9 +35,32 @@ it('supplies only the current signed list for the leaf and rejects a revoked tim
   await expect(getCRL(new Uint8Array(root.rawData))).resolves.toBeNull();
   await expect(getCRL(new Uint8Array(leaf.rawData))).resolves.toEqual(new Uint8Array(crl.rawData));
 
-  const revoked = await X509CrlGenerator.create({ ...options, entries: [{ serialNumber: leaf.serialNumber }] });
+  // The CRL generator expects the DER sign byte that the certificate getter strips.
+  const serialNumber = /^[89a-f]/i.test(leaf.serialNumber) ? '00' + leaf.serialNumber : leaf.serialNumber;
+  const revoked = await X509CrlGenerator.create({ ...options, entries: [{ serialNumber }] });
   const checkRevoked = await validateTsaCrl(root, revoked, now);
   await expect(checkRevoked(new Uint8Array(leaf.rawData))).rejects.toThrow(/revocation evidence/);
+});
+
+it('verifies an RSA list whose digest differs from the issuer certificate', async () => {
+  const algorithm = { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) };
+  const keys = await crypto.subtle.generateKey({ ...algorithm, hash: 'SHA-256' }, true, ['sign', 'verify']);
+  const root = await X509CertificateGenerator.createSelfSigned({
+    name: 'CN=Test RSA Root',
+    keys,
+    extensions: [new BasicConstraintsExtension(true)],
+  });
+  const key = await crypto.subtle.exportKey('pkcs8', keys.privateKey);
+  const signingKey = await crypto.subtle.importKey('pkcs8', key, { ...algorithm, hash: 'SHA-384' }, false, ['sign']);
+  const crl = await X509CrlGenerator.create({
+    issuer: root.subject,
+    signingKey,
+    signingAlgorithm: { name: algorithm.name, hash: 'SHA-384' },
+    thisUpdate: new Date(Date.now() - 60_000),
+    nextUpdate: new Date(Date.now() + 60_000),
+  });
+  const lookup = await validateTsaCrl(root, crl, new Date());
+  await expect(lookup(new Uint8Array(root.rawData))).resolves.toBeNull();
 });
 
 it('rejects stale, premature, unbounded and incorrectly signed lists', async () => {

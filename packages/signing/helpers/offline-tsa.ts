@@ -30,7 +30,7 @@ export const validateTsaCrl = async (root: X509Certificate, crl: X509Crl, now: D
     crl.getExtension('2.5.29.27') ||
     crl.issuer !== root.subject ||
     !(crl.thisUpdate <= now && crl.nextUpdate && now < crl.nextUpdate) ||
-    !(await crl.verify({ publicKey: root }))
+    !(await crl.verify({ publicKey: root.publicKey }))
   ) {
     throw invalidTrust();
   }
@@ -80,6 +80,7 @@ export const createOfflineTsa = async (signer: Signer, tsa: TimestampAuthority |
   const signerChain = [signer.certificate, ...(signer.certificateChain ?? [])].map(
     (der) => new X509Certificate(Buffer.from(der)),
   );
+  const signerCertificates = new Set(signerChain.map((cert) => cert.toString('base64')));
   // The custom provider replaces online lookups for the entire PDF. Never bypass
   // an AWS document signer's own advertised status or issuer endpoints.
   if (
@@ -143,7 +144,7 @@ export const createOfflineTsa = async (signer: Signer, tsa: TimestampAuthority |
       useEmbeddedChainOnly: true,
       async getCRL(raw: Uint8Array) {
         const der = await getCRL(raw);
-        if (der) {
+        if (der && !signerCertificates.has(Buffer.from(raw).toString('base64'))) {
           supplied++;
         }
         return der;

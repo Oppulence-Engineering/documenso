@@ -14,7 +14,11 @@ import handle from 'hono-react-router-adapter/node';
 
 const cert = process.env.NEXT_PRIVATE_SERVER_TLS_CERT;
 const key = process.env.NEXT_PRIVATE_SERVER_TLS_KEY;
-const useTLS = process.env.NEXT_PRIVATE_SERVER_TLS_REQUIRED === 'true' || cert !== undefined || key !== undefined;
+const useTLS = process.env.NEXT_PRIVATE_SERVER_TLS_REQUIRED === 'true';
+
+if (!useTLS && (cert !== undefined || key !== undefined)) {
+  throw new Error('Server TLS credentials require NEXT_PRIVATE_SERVER_TLS_REQUIRED=true');
+}
 
 if (useTLS && (!cert?.trim() || !key?.trim())) {
   throw new Error('Server TLS requires both NEXT_PRIVATE_SERVER_TLS_CERT and NEXT_PRIVATE_SERVER_TLS_KEY');
