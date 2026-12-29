@@ -383,16 +383,18 @@ export const SignUpForm = ({
           <Trans>
             By proceeding, you agree to our{' '}
             <Link
-              to="https://oppulence.com/legal/terms-of-service"
+              to={env('NEXT_PUBLIC_TERMS_OF_SERVICE_URL') || 'https://oppulence.com/legal/terms-of-service'}
               target="_blank"
+              rel="noopener noreferrer"
               className="text-documenso-700 duration-200 hover:opacity-70"
             >
               Terms of Service
             </Link>{' '}
             and{' '}
             <Link
-              to="https://oppulence.com/legal/privacy"
+              to={env('NEXT_PUBLIC_PRIVACY_POLICY_URL') || 'https://oppulence.com/legal/privacy'}
               target="_blank"
+              rel="noopener noreferrer"
               className="text-documenso-700 duration-200 hover:opacity-70"
             >
               Privacy Policy
