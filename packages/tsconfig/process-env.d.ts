@@ -107,6 +107,7 @@ declare namespace NodeJS {
     NEXT_PRIVATE_SMTP_TRANSPORT?: 'mailchannels' | 'resend' | 'smtp-auth' | 'smtp-api' | 'sesv2' | 'aws-ses';
 
     NEXT_PRIVATE_AWS_SES_REGION?: string;
+    NEXT_PRIVATE_AWS_SES_ROLE_ARN?: string;
     NEXT_PRIVATE_AWS_SES_ACCESS_KEY_ID?: string;
     NEXT_PRIVATE_AWS_SES_SECRET_ACCESS_KEY?: string;
     NEXT_PRIVATE_AWS_SES_CONFIGURATION_SET?: string;
