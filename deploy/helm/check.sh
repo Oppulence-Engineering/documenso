@@ -25,12 +25,27 @@ for chart in documenso documenso-converter; do
   fi
 done
 
-for value in awsWebIdentity=false expectedKeyVersion=1 expectedCertificate=bad migrationSecret=documenso-runtime preflightSecret=documenso-migrations gotenbergDigest="$digest"; do
+for value in serverTLS=false awsWebIdentity=false expectedKeyVersion=1 expectedCertificate=bad migrationSecret=documenso-runtime preflightSecret=documenso-migrations gotenbergDigest="$digest"; do
   if helm template signing documenso --set-string "image.digest=$digest,$value" >/dev/null 2>&1; then
     echo "Accepted $value" >&2
     exit 1
   fi
 done
+
+helm template test documenso --set-string image.digest="$digest" --set serverTLS=true > "$work/https.yaml"
+yq -e 'select(.kind == "Service") | .spec.ports[0] |
+  (.port == 443 and .name == "https" and .targetPort == "https")' "$work/https.yaml" >/dev/null
+yq -e 'select(.kind == "Deployment") | .spec.template.spec.containers[0] |
+  (.ports[0].name == "https" and .ports[0].containerPort == 3000 and
+  .startupProbe.tcpSocket.port == "https" and .livenessProbe.tcpSocket.port == "https" and
+  .readinessProbe.httpGet.port == "https" and .readinessProbe.httpGet.scheme == "HTTPS" and
+  (.env[] | select(.name == "NEXT_PRIVATE_SERVER_TLS_REQUIRED") | .value == "true") and
+  (.env[] | select(.name == "NEXT_PRIVATE_INTERNAL_WEBAPP_URL") | .value == "https://127.0.0.1:3000"))' "$work/https.yaml" >/dev/null
+yq -e 'select(.kind == "Service") | .spec.ports[0] |
+  (.port == 80 and .name == "http" and .targetPort == "http")' "$work/documenso-1.yaml" >/dev/null
+yq -e 'select(.kind == "Deployment") | .spec.template.spec.containers[0] |
+  (.readinessProbe.httpGet.scheme == "HTTP" and
+  (.env[] | select(.name == "NEXT_PRIVATE_INTERNAL_WEBAPP_URL") | .value == "http://127.0.0.1:3000"))' "$work/documenso-1.yaml" >/dev/null
 
 signer="expectedCertificate=${digest#*:},image.digest=$digest"
 helm template signing documenso --set-string "$signer,expectedKeyVersion=3" > "$work/versioned.yaml"

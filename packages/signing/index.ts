@@ -10,6 +10,7 @@ import { env } from '@documenso/lib/utils/env';
 import type { PDF, Signer } from '@libpdf/core';
 import { match } from 'ts-pattern';
 
+import { createOfflineTsa } from './helpers/offline-tsa';
 import { assertProductionTsaConfigured, getTimestampAuthority } from './helpers/tsa';
 import { createAwsKmsSigner, getAwsKmsConfigFingerprint } from './transports/aws-kms';
 import {
@@ -157,13 +158,17 @@ export const signPdfWithMetadata = async ({
   const signer = await getSigner({ slot, forceReload });
   const tsa = getTimestampAuthority();
 
-  const { bytes } = await pdf.sign({
+  const crlPem = env('NEXT_PRIVATE_SIGNING_TSA_CRL_PEM');
+  const offline = crlPem === undefined ? undefined : await createOfflineTsa(signer, tsa, crlPem);
+
+  const { bytes, warnings } = await pdf.sign({
     signer,
     reason: NEXT_PRIVATE_SIGNING_REASON(),
     location: NEXT_PUBLIC_WEBAPP_URL(),
     contactInfo: NEXT_PUBLIC_SIGNING_CONTACT_INFO(),
     subFilter: NEXT_PRIVATE_USE_LEGACY_SIGNING_SUBFILTER() ? 'adbe.pkcs7.detached' : 'ETSI.CAdES.detached',
-    timestampAuthority: tsa ?? undefined,
+    timestampAuthority: offline?.timestampAuthority ?? tsa ?? undefined,
+    revocationProvider: offline?.revocationProvider,
     longTermValidation: !!tsa,
     archivalTimestamp: !!tsa,
     // A B-LTA signature (signer chain + RFC 3161 timestamp token + LTV
@@ -173,6 +178,7 @@ export const signPdfWithMetadata = async ({
     estimatedSize: tsa ? 32768 : undefined,
   });
 
+  offline?.assertComplete(warnings);
   const certMeta = extractSignerCertificateMetadata(signer);
 
   return {

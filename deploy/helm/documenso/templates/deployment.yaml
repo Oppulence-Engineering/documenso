@@ -2,6 +2,10 @@
 {{- if not (regexMatch "^[1-3]$" (toString .Values.replicaCount)) }}
 {{- fail "replicaCount must be an integer from 1 to 3" }}
 {{- end }}
+{{- if not (kindIs "bool" .Values.serverTLS) }}
+{{- fail "serverTLS must be a boolean" }}
+{{- end }}
+{{- $protocol := ternary "https" "http" .Values.serverTLS }}
 {{- $full := eq (int .Values.replicaCount) 3 }}
 apiVersion: apps/v1
 kind: Deployment
@@ -35,7 +39,7 @@ spec:
         - name: documenso
           {{- include "documenso.container" (dict "Values" .Values "converterCA" .Values.converterCA) | nindent 10 }}
           ports:
-            - name: http
+            - name: {{ $protocol }}
               containerPort: 3000
           envFrom:
             - secretRef:
@@ -48,8 +52,12 @@ spec:
               value: "3000"
             - name: SKIP_MIGRATIONS
               value: "true"
+            {{- if .Values.serverTLS }}
+            - name: NEXT_PRIVATE_SERVER_TLS_REQUIRED
+              value: "true"
+            {{- end }}
             - name: NEXT_PRIVATE_INTERNAL_WEBAPP_URL
-              value: http://127.0.0.1:3000
+              value: {{ $protocol }}://127.0.0.1:3000
             - name: NEXT_PRIVATE_ENVELOPE_MAX_FILES
               value: "5"
             - name: NEXT_PRIVATE_ENVELOPE_MAX_BYTES
@@ -70,17 +78,18 @@ spec:
             {{- end }}
           startupProbe:
             tcpSocket:
-              port: http
+              port: {{ $protocol }}
             failureThreshold: 30
             periodSeconds: 5
           livenessProbe:
             tcpSocket:
-              port: http
+              port: {{ $protocol }}
             periodSeconds: 15
           readinessProbe:
             httpGet:
+              scheme: {{ $protocol | upper }}
               path: /api/health
-              port: http
+              port: {{ $protocol }}
             timeoutSeconds: 5
             periodSeconds: 10
           lifecycle:

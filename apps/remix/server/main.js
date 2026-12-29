@@ -6,13 +6,32 @@
  *  This file will be copied to the build folder during build time.
  *  Running this file will not work without a build.
  */
+import { createServer as createHttpsServer } from 'node:https';
+import { createSecureContext } from 'node:tls';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import handle from 'hono-react-router-adapter/node';
 
-import { getLoadContext } from './hono/server/load-context.js';
-import server, { closeBackgroundJobs } from './hono/server/router.js';
-import * as build from './index.js';
+const cert = process.env.NEXT_PRIVATE_SERVER_TLS_CERT;
+const key = process.env.NEXT_PRIVATE_SERVER_TLS_KEY;
+const useTLS = process.env.NEXT_PRIVATE_SERVER_TLS_REQUIRED === 'true';
+
+if (!useTLS && (cert !== undefined || key !== undefined)) {
+  throw new Error('Server TLS credentials require NEXT_PRIVATE_SERVER_TLS_REQUIRED=true');
+}
+
+if (useTLS && (!cert?.trim() || !key?.trim())) {
+  throw new Error('Server TLS requires both NEXT_PRIVATE_SERVER_TLS_CERT and NEXT_PRIVATE_SERVER_TLS_KEY');
+}
+
+if (useTLS) {
+  createSecureContext({ cert, key });
+}
+
+// Router initialization starts workers. Reject invalid TLS before it runs.
+const { getLoadContext } = await import('./hono/server/load-context.js');
+const { default: server, closeBackgroundJobs } = await import('./hono/server/router.js');
+const build = await import('./index.js');
 
 // Sub-path the app is served under (e.g. "/ESign"). Empty = root.
 // Must match the basePath used by the Hono router and the Vite `base`/RR
@@ -46,7 +65,11 @@ const handler = handle(build, server, { getLoadContext });
 
 const port = parseInt(process.env.PORT || '3000', 10);
 
-const httpServer = serve({ fetch: handler.fetch, port });
+const httpServer = serve({
+  fetch: handler.fetch,
+  port,
+  ...(useTLS ? { createServer: createHttpsServer, serverOptions: { cert, key } } : {}),
+});
 
 const SHUTDOWN_TIMEOUT_MS = 25_000;
 let isShuttingDown = false;
