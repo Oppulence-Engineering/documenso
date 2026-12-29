@@ -1,5 +1,6 @@
 import { authClient } from '@documenso/auth/client';
 import { useAnalytics } from '@documenso/lib/client-only/hooks/use-analytics';
+import { NEXT_PUBLIC_PRIVACY_POLICY_URL, NEXT_PUBLIC_TERMS_OF_SERVICE_URL } from '@documenso/lib/constants/app';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { ZNameSchema } from '@documenso/lib/types/name';
 import { env } from '@documenso/lib/utils/env';
@@ -383,16 +384,18 @@ export const SignUpForm = ({
           <Trans>
             By proceeding, you agree to our{' '}
             <Link
-              to="https://oppulence.com/legal/terms-of-service"
+              to={NEXT_PUBLIC_TERMS_OF_SERVICE_URL() || 'https://oppulence.com/legal/terms-of-service'}
               target="_blank"
+              rel="noopener noreferrer"
               className="text-documenso-700 duration-200 hover:opacity-70"
             >
               Terms of Service
             </Link>{' '}
             and{' '}
             <Link
-              to="https://oppulence.com/legal/privacy"
+              to={NEXT_PUBLIC_PRIVACY_POLICY_URL() || 'https://oppulence.com/legal/privacy'}
               target="_blank"
+              rel="noopener noreferrer"
               className="text-documenso-700 duration-200 hover:opacity-70"
             >
               Privacy Policy
