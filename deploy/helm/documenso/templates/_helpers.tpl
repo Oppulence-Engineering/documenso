@@ -20,6 +20,11 @@ app.kubernetes.io/component: web
 {{- end -}}
 automountServiceAccountToken: false
 enableServiceLinks: false
+{{- if .Values.awsWebIdentity }}
+# Resolve external names before search suffixes so exact DNS policies can authorize the first query.
+dnsConfig:
+  options: [{name: ndots, value: "1"}]
+{{- end }}
 {{- with .Values.imagePullSecrets }}
 imagePullSecrets:
   {{- toYaml . | nindent 2 }}

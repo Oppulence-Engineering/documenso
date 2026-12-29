@@ -14,12 +14,12 @@ spec:
         app.kubernetes.io/instance: {{ .Release.Name | quote }}
         app.kubernetes.io/component: preflight
     spec:
-      {{- include "documenso.pod" . | nindent 6 }}
+      {{- include "documenso.pod" (dict "Values" .Values "converterCA" .Values.preflightCA) | nindent 6 }}
       serviceAccountName: documenso-preflight
       restartPolicy: Never
       containers:
         - name: preflight
-          {{- include "documenso.container" . | nindent 10 }}
+          {{- include "documenso.container" (dict "Values" .Values "converterCA" .Values.preflightCA) | nindent 10 }}
           command: ["node", "/app/apps/remix/preflight.mjs"]
           env:
             - name: HOME

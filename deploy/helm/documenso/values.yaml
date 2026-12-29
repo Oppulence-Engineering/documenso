@@ -19,6 +19,8 @@ gotenbergDigest: ""
 # Only the diagnostic Job renders in this mode. Never set it on an install or upgrade.
 preflightOnly: false
 preflightSecret: documenso-preflight
+# Optional CA bundle for a private timestamp service. Mount only in the diagnostic Job.
+preflightCA: ""
 # Existing ConfigMap containing the internal converter CA in ca.crt.
 converterCA: documenso-converter-ca
 # Change when rotating synchronized configuration to refresh pod environments.
