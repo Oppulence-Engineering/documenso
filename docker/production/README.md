@@ -50,3 +50,16 @@ The [publisher](../../.github/workflows/publish.yml) builds for `linux/amd64`. I
 The release workflow no longer publishes ARM64 images. For an existing ARM64 installation, retain the previous verified digest for rollback, prepare an AMD64 host and rehearse the restore and migration there. Drain writers and workers on the old host before switching. Verify health, document access and a synthetic signature before resuming traffic. Never run both worker sets against the live queue during the move.
 
 For Kubernetes deployments with HPA, NetworkPolicies, and Gotenberg sidecar isolation, see [`deploy/k8s/README.md`](../../deploy/k8s/README.md).
+
+## Optional SES web identity
+
+For `NEXT_PRIVATE_SMTP_TRANSPORT=sesv2`, set `NEXT_PRIVATE_AWS_SES_REGION`, `NEXT_PRIVATE_AWS_SES_ROLE_ARN` and `AWS_WEB_IDENTITY_TOKEN_FILE=/run/oidc/token` in the environment file. Omit static SES credentials. Add a local Compose override to mount the directory where your issuer rotates the token file. Keep it outside the repository and readable by the container user.
+
+```yaml
+services:
+  documenso:
+    volumes:
+      - /path/to/issuer-directory:/run/oidc:ro
+```
+
+Pass the override with a second `-f` flag. Deployments using the default credential chain can omit the role and override.

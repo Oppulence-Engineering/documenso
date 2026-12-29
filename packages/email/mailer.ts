@@ -1,4 +1,6 @@
-import { env } from '@documenso/lib/utils/env';
+import { SESv2Client } from '@aws-sdk/client-sesv2';
+import { fromTokenFile } from '@aws-sdk/credential-provider-web-identity';
+import { env, requireEnv } from '@documenso/lib/utils/env';
 import { ResendTransport } from '@documenso/nodemailer-resend';
 import type { Transporter } from 'nodemailer';
 import { createTransport } from 'nodemailer';
@@ -61,13 +63,28 @@ const getTransport = (): Transporter => {
       throw new Error('SESv2 transport requires NEXT_PRIVATE_AWS_SES_REGION');
     }
 
+    const roleArn = env('NEXT_PRIVATE_AWS_SES_ROLE_ARN');
+    const endpoint = env('NEXT_PRIVATE_AWS_SES_ENDPOINT');
+    const client = roleArn
+      ? new SESv2Client({
+          region,
+          ...(endpoint ? { endpoint } : {}),
+          credentials: fromTokenFile({
+            roleArn,
+            webIdentityTokenFile: requireEnv('AWS_WEB_IDENTITY_TOKEN_FILE'),
+            clientConfig: { region },
+          }),
+        })
+      : undefined;
+
     return createTransport(
       createSesv2Transport({
+        client,
         region,
         accessKeyId: env('NEXT_PRIVATE_AWS_SES_ACCESS_KEY_ID'),
         secretAccessKey: env('NEXT_PRIVATE_AWS_SES_SECRET_ACCESS_KEY'),
         configurationSetName: env('NEXT_PRIVATE_AWS_SES_CONFIGURATION_SET'),
-        endpoint: env('NEXT_PRIVATE_AWS_SES_ENDPOINT'),
+        endpoint,
         linkOnly: env('NEXT_PRIVATE_AWS_SES_LINK_ONLY') !== 'false',
         sesTier: 'NONE',
       }),
