@@ -45,12 +45,13 @@ for preflight in true false; do
     --set-string "$signer,expectedKeyVersion=${digest#*:}" > "$manifest"
   yq -e 'select(.kind == "Deployment" or .kind == "Job") | .spec.template.spec |
     select(.serviceAccountName != "documenso-migration") |
-    (.automountServiceAccountToken == false and
+    (.dnsConfig.options[0].name == "ndots" and .dnsConfig.options[0].value == "1" and
+    .automountServiceAccountToken == false and
     (.volumes[] | select(.name=="aws-sts") | .projected.sources[0].serviceAccountToken.audience == "sts.amazonaws.com") and
     (.containers[0].env[] | select(.name=="AWS_WEB_IDENTITY_TOKEN_FILE") | .value == "/var/run/secrets/aws/token"))' "$manifest" >/dev/null
 done
 yq -e 'select(.kind=="Job") | .spec.template.spec | ((.volumes | length) == 1 and
-  .volumes[0].name == "tmp")' "$work/aws-false.yaml" >/dev/null
+  .volumes[0].name == "tmp" and .dnsConfig.options[0].value == "1")' "$work/aws-false.yaml" >/dev/null
 
 for mode in install upgrade; do
   helm template signing documenso --is-upgrade="$([[ $mode == upgrade ]] && echo true || echo false)" \
@@ -69,7 +70,7 @@ done
 helm template signing documenso --set-string image.digest="$digest" --set preflightOnly=true > "$work/preflight.yaml"
 [[ $(yq '.kind' "$work/preflight.yaml") == Job ]]
 yq -e '.spec.template.spec |
-  (.serviceAccountName == "documenso-preflight" and (.containers | length) == 1 and
+  (.dnsConfig == null and .serviceAccountName == "documenso-preflight" and (.containers | length) == 1 and
   (.containers[0].command | join(" ")) == "node /app/apps/remix/preflight.mjs" and
   .containers[0].envFrom[0].secretRef.name == "documenso-preflight" and (.volumes | length) == 1)' "$work/preflight.yaml" >/dev/null
 
