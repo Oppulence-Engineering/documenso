@@ -21,7 +21,10 @@ import type {
 } from '@documenso/trpc/server/envelope-router/create-envelope.types';
 import type { TCreateEnvelopeItemsPayload } from '@documenso/trpc/server/envelope-router/create-envelope-items.types';
 import type { TDistributeEnvelopeRequest } from '@documenso/trpc/server/envelope-router/distribute-envelope.types';
-import type { TCreateEnvelopeRecipientsRequest } from '@documenso/trpc/server/envelope-router/envelope-recipients/create-envelope-recipients.types';
+import type {
+  TCreateEnvelopeRecipientsRequest,
+  TCreateEnvelopeRecipientsResponse,
+} from '@documenso/trpc/server/envelope-router/envelope-recipients/create-envelope-recipients.types';
 import type { TUpdateEnvelopeRecipientsRequest } from '@documenso/trpc/server/envelope-router/envelope-recipients/update-envelope-recipients.types';
 import type { TFindEnvelopesResponse } from '@documenso/trpc/server/envelope-router/find-envelopes.types';
 import type { TGetEnvelopeResponse } from '@documenso/trpc/server/envelope-router/get-envelope.types';
@@ -168,7 +171,7 @@ test.describe('API V2 Envelopes', () => {
                 positionY: 0,
                 width: 0,
                 height: 0,
-                fieldMeta: { type: 'signature' },
+                fieldMeta: { type: 'signature', overflow: 'auto' },
               },
               {
                 type: FieldType.SIGNATURE,
@@ -178,7 +181,7 @@ test.describe('API V2 Envelopes', () => {
                 positionY: 0,
                 width: 0,
                 height: 0,
-                fieldMeta: { type: 'signature' },
+                fieldMeta: { type: 'signature', overflow: 'auto' },
               },
             ],
           },
@@ -1006,8 +1009,7 @@ test.describe('API V2 Envelopes', () => {
       });
 
       expect(createRecipientsRes.ok()).toBeTruthy();
-      const recipientsResponse = await createRecipientsRes.json();
-      const recipients = recipientsResponse.data;
+      const { data: recipients }: TCreateEnvelopeRecipientsResponse = await createRecipientsRes.json();
 
       expect(recipients.length).toBe(4);
       expect(recipients[0].email).toBe(userA.email.toLowerCase());
@@ -1101,8 +1103,7 @@ test.describe('API V2 Envelopes', () => {
       });
 
       expect(createRecipientsRes.ok()).toBeTruthy();
-      const recipientsResponse = await createRecipientsRes.json();
-      const recipients = recipientsResponse.data;
+      const { data: recipients }: TCreateEnvelopeRecipientsResponse = await createRecipientsRes.json();
 
       // Get envelope to assign fields
       const getEnvelopeRes = await request.get(`${baseUrl}/envelope/${createResponse.id}`, {

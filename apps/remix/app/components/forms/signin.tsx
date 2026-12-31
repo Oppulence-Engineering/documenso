@@ -33,6 +33,7 @@ import { z } from 'zod';
 
 const CommonErrorMessages: Record<string, MessageDescriptor> = {
   [AuthenticationErrorCode.AccountDisabled]: msg`This account has been disabled. Please contact support.`,
+  [AppErrorCode.TWO_FACTOR_SETUP_REQUIRED]: msg`This account requires a password and an authenticator app. Contact your administrator if you need help setting them up.`,
 };
 
 const handleFallbackErrorMessages = (code: string) => {
@@ -59,6 +60,7 @@ export type TSignInFormSchema = z.infer<typeof ZSignInFormSchema>;
 export type SignInFormProps = {
   className?: string;
   initialEmail?: string;
+  requiresMfa?: boolean;
   isEmailPasswordSigninEnabled?: boolean;
   isGoogleSSOEnabled?: boolean;
   isMicrosoftSSOEnabled?: boolean;
@@ -75,6 +77,7 @@ export type SignInFormProps = {
 export const SignInForm = ({
   className,
   initialEmail,
+  requiresMfa = false,
   isEmailPasswordSigninEnabled = true,
   isGoogleSSOEnabled,
   isMicrosoftSSOEnabled,
@@ -284,7 +287,7 @@ export const SignInForm = ({
       await authClient.google.signIn({
         redirectPath,
       });
-    } catch (err) {
+    } catch {
       toast({
         title: _(msg`An unknown error occurred`),
         description: _(msg`We encountered an unknown error while attempting to sign you In. Please try again later.`),
@@ -298,7 +301,7 @@ export const SignInForm = ({
       await authClient.microsoft.signIn({
         redirectPath,
       });
-    } catch (err) {
+    } catch {
       toast({
         title: _(msg`An unknown error occurred`),
         description: _(msg`We encountered an unknown error while attempting to sign you In. Please try again later.`),
@@ -312,7 +315,7 @@ export const SignInForm = ({
       await authClient.oidc.signIn({
         redirectPath,
       });
-    } catch (err) {
+    } catch {
       toast({
         title: _(msg`An unknown error occurred`),
         description: _(msg`We encountered an unknown error while attempting to sign you In. Please try again later.`),
@@ -385,6 +388,31 @@ export const SignInForm = ({
                   </FormItem>
                 )}
               />
+
+              {requiresMfa && (
+                <FormField
+                  control={form.control}
+                  name="totpCode"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>
+                        <Trans>Authenticator code</Trans>
+                      </FormLabel>
+                      <FormControl>
+                        <Input
+                          {...field}
+                          required
+                          inputMode="numeric"
+                          autoComplete="one-time-code"
+                          pattern="[0-9]{6}"
+                          maxLength={6}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              )}
 
               {turnstileSiteKey && !isTwoFactorAuthenticationDialogOpen && (
                 <Turnstile
@@ -460,18 +488,20 @@ export const SignInForm = ({
             </Button>
           )}
 
-          <Button
-            type="button"
-            size="lg"
-            variant="outline"
-            disabled={isSubmitting}
-            loading={isPasskeyLoading}
-            className="border bg-background text-muted-foreground"
-            onClick={onSignInWithPasskey}
-          >
-            {!isPasskeyLoading && <KeyRoundIcon className="mr-1 -ml-1 h-5 w-5" />}
-            <Trans>Passkey</Trans>
-          </Button>
+          {!requiresMfa && (
+            <Button
+              type="button"
+              size="lg"
+              variant="outline"
+              disabled={isSubmitting}
+              loading={isPasskeyLoading}
+              className="border bg-background text-muted-foreground"
+              onClick={onSignInWithPasskey}
+            >
+              {!isPasskeyLoading && <KeyRoundIcon className="mr-1 -ml-1 h-5 w-5" />}
+              <Trans>Passkey</Trans>
+            </Button>
+          )}
         </fieldset>
       </form>
 

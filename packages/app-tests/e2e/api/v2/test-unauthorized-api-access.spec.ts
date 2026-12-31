@@ -210,7 +210,7 @@ test.describe('Document API V2', () => {
           height: 1,
           customText: '',
           inserted: false,
-          fieldMeta: { type: 'signature', fontSize: 14 },
+          fieldMeta: { type: 'signature', overflow: 'auto', fontSize: 14 },
         },
       });
 
@@ -247,7 +247,7 @@ test.describe('Document API V2', () => {
           height: 1,
           customText: '',
           inserted: false,
-          fieldMeta: { type: 'signature', fontSize: 14 },
+          fieldMeta: { type: 'signature', overflow: 'auto', fontSize: 14 },
         },
       });
 
@@ -292,7 +292,7 @@ test.describe('Document API V2', () => {
         },
       });
 
-      const recipient = await prisma.recipient.findFirst({
+      const recipient = await prisma.recipient.findFirstOrThrow({
         where: {
           envelopeId: doc.id,
           email: userRecipient.email,
@@ -303,7 +303,7 @@ test.describe('Document API V2', () => {
         headers: { Authorization: `Bearer ${tokenB}` },
         data: {
           documentId: mapSecondaryIdToDocumentId(doc.secondaryId),
-          recipients: [recipient!.id],
+          recipients: [recipient.id],
         },
       });
 
@@ -341,7 +341,7 @@ test.describe('Document API V2', () => {
         },
       });
 
-      const recipient = await prisma.recipient.findFirst({
+      const recipient = await prisma.recipient.findFirstOrThrow({
         where: {
           envelopeId: doc.id,
           email: userRecipient.email,
@@ -352,7 +352,7 @@ test.describe('Document API V2', () => {
         headers: { Authorization: `Bearer ${tokenA}` },
         data: {
           documentId: mapSecondaryIdToDocumentId(doc.secondaryId),
-          recipients: [recipient!.id],
+          recipients: [recipient.id],
         },
       });
 
@@ -393,7 +393,7 @@ test.describe('Document API V2', () => {
 
       const doc = await seedDraftDocument(userA, teamA.id, [userRecipient.email]);
 
-      const recipient = await prisma.recipient.findFirst({
+      const recipient = await prisma.recipient.findFirstOrThrow({
         where: {
           envelopeId: doc.id,
           email: userRecipient.email,
@@ -404,7 +404,7 @@ test.describe('Document API V2', () => {
         data: {
           envelopeId: doc.id,
           envelopeItemId: doc.envelopeItems[0].id,
-          recipientId: recipient!.id,
+          recipientId: recipient.id,
           type: 'TEXT',
           page: 1,
           positionX: 1,
@@ -469,7 +469,7 @@ test.describe('Document API V2', () => {
 
       const doc = await seedDraftDocument(userA, teamA.id, [userRecipient.email]);
 
-      const recipient = await prisma.recipient.findFirst({
+      const recipient = await prisma.recipient.findFirstOrThrow({
         where: { envelopeId: doc.id },
       });
 
@@ -478,7 +478,7 @@ test.describe('Document API V2', () => {
         data: {
           documentId: mapSecondaryIdToDocumentId(doc.secondaryId),
           field: {
-            recipientId: recipient!.id,
+            recipientId: recipient.id,
             type: 'TEXT',
             pageNumber: 791.77,
             pageX: 7845.22,
@@ -499,7 +499,7 @@ test.describe('Document API V2', () => {
 
       const doc = await seedDraftDocument(userA, teamA.id, [userRecipient.email]);
 
-      const recipient = await prisma.recipient.findFirst({
+      const recipient = await prisma.recipient.findFirstOrThrow({
         where: { envelopeId: doc.id },
       });
 
@@ -508,7 +508,7 @@ test.describe('Document API V2', () => {
         data: {
           documentId: mapSecondaryIdToDocumentId(doc.secondaryId),
           field: {
-            recipientId: recipient!.id,
+            recipientId: recipient.id,
             type: 'TEXT',
             pageNumber: 791.77,
             pageX: 7845.22,
@@ -531,7 +531,7 @@ test.describe('Document API V2', () => {
 
       const doc = await seedDraftDocument(userA, teamA.id, [userRecipient.email]);
 
-      const recipient = await prisma.recipient.findFirst({
+      const recipient = await prisma.recipient.findFirstOrThrow({
         where: { envelopeId: doc.id },
       });
 
@@ -541,7 +541,7 @@ test.describe('Document API V2', () => {
           documentId: mapSecondaryIdToDocumentId(doc.secondaryId),
           fields: [
             {
-              recipientId: recipient!.id,
+              recipientId: recipient.id,
               type: 'TEXT',
               pageNumber: 791.77,
               pageX: 7845.22,
@@ -551,7 +551,7 @@ test.describe('Document API V2', () => {
               fieldMeta: { type: 'text', label: 'First test field' },
             },
             {
-              recipientId: recipient!.id,
+              recipientId: recipient.id,
               type: 'TEXT',
               pageNumber: 791.77,
               pageX: 845.22,
@@ -573,7 +573,7 @@ test.describe('Document API V2', () => {
 
       const doc = await seedDraftDocument(userA, teamA.id, [userRecipient.email]);
 
-      const recipient = await prisma.recipient.findFirst({
+      const recipient = await prisma.recipient.findFirstOrThrow({
         where: { envelopeId: doc.id },
       });
 
@@ -583,7 +583,7 @@ test.describe('Document API V2', () => {
           documentId: mapSecondaryIdToDocumentId(doc.secondaryId),
           fields: [
             {
-              recipientId: recipient!.id,
+              recipientId: recipient.id,
               type: 'TEXT',
               pageNumber: 791.77,
               pageX: 7845.22,
@@ -593,7 +593,7 @@ test.describe('Document API V2', () => {
               fieldMeta: { type: 'text', label: 'First test field' },
             },
             {
-              recipientId: recipient!.id,
+              recipientId: recipient.id,
               type: 'TEXT',
               pageNumber: 791.77,
               pageX: 845.22,
@@ -617,7 +617,7 @@ test.describe('Document API V2', () => {
 
       const doc = await seedDraftDocument(userA, teamA.id, [userRecipient.email]);
 
-      const recipient = await prisma.recipient.findFirst({
+      const recipient = await prisma.recipient.findFirstOrThrow({
         where: { envelopeId: doc.id },
       });
 
@@ -625,7 +625,7 @@ test.describe('Document API V2', () => {
         data: {
           envelopeId: doc.id,
           envelopeItemId: doc.envelopeItems[0].id,
-          recipientId: recipient!.id,
+          recipientId: recipient.id,
           type: 'TEXT',
           page: 1,
           positionX: 1,
@@ -659,7 +659,7 @@ test.describe('Document API V2', () => {
 
       const doc = await seedDraftDocument(userA, teamA.id, [userRecipient.email]);
 
-      const recipient = await prisma.recipient.findFirst({
+      const recipient = await prisma.recipient.findFirstOrThrow({
         where: { envelopeId: doc.id },
       });
 
@@ -667,7 +667,7 @@ test.describe('Document API V2', () => {
         data: {
           envelopeId: doc.id,
           envelopeItemId: doc.envelopeItems[0].id,
-          recipientId: recipient!.id,
+          recipientId: recipient.id,
           type: 'TEXT',
           page: 1,
           positionX: 1,
@@ -703,7 +703,7 @@ test.describe('Document API V2', () => {
 
       const doc = await seedDraftDocument(userA, teamA.id, [userRecipient.email]);
 
-      const recipient = await prisma.recipient.findFirst({
+      const recipient = await prisma.recipient.findFirstOrThrow({
         where: { envelopeId: doc.id },
       });
 
@@ -712,7 +712,7 @@ test.describe('Document API V2', () => {
           {
             envelopeId: doc.id,
             envelopeItemId: doc.envelopeItems[0].id,
-            recipientId: recipient!.id,
+            recipientId: recipient.id,
             type: FieldType.TEXT,
             page: 1,
             positionX: 1,
@@ -726,7 +726,7 @@ test.describe('Document API V2', () => {
           {
             envelopeId: doc.id,
             envelopeItemId: doc.envelopeItems[0].id,
-            recipientId: recipient!.id,
+            recipientId: recipient.id,
             type: FieldType.NUMBER,
             page: 1,
             positionX: 1,
@@ -768,7 +768,7 @@ test.describe('Document API V2', () => {
 
       const doc = await seedDraftDocument(userA, teamA.id, [userRecipient.email]);
 
-      const recipient = await prisma.recipient.findFirst({
+      const recipient = await prisma.recipient.findFirstOrThrow({
         where: { envelopeId: doc.id },
       });
 
@@ -777,7 +777,7 @@ test.describe('Document API V2', () => {
           {
             envelopeId: doc.id,
             envelopeItemId: doc.envelopeItems[0].id,
-            recipientId: recipient!.id,
+            recipientId: recipient.id,
             type: FieldType.TEXT,
             page: 1,
             positionX: 1,
@@ -791,7 +791,7 @@ test.describe('Document API V2', () => {
           {
             envelopeId: doc.id,
             envelopeItemId: doc.envelopeItems[0].id,
-            recipientId: recipient!.id,
+            recipientId: recipient.id,
             type: FieldType.NUMBER,
             page: 1,
             positionX: 1,
@@ -835,7 +835,7 @@ test.describe('Document API V2', () => {
 
       const doc = await seedDraftDocument(userA, teamA.id, [userRecipient.email]);
 
-      const recipient = await prisma.recipient.findFirst({
+      const recipient = await prisma.recipient.findFirstOrThrow({
         where: { envelopeId: doc.id },
       });
 
@@ -843,7 +843,7 @@ test.describe('Document API V2', () => {
         data: {
           envelopeId: doc.id,
           envelopeItemId: doc.envelopeItems[0].id,
-          recipientId: recipient!.id,
+          recipientId: recipient.id,
           type: FieldType.TEXT,
           page: 1,
           positionX: 1,
@@ -870,7 +870,7 @@ test.describe('Document API V2', () => {
 
       const doc = await seedDraftDocument(userA, teamA.id, [userRecipient.email]);
 
-      const recipient = await prisma.recipient.findFirst({
+      const recipient = await prisma.recipient.findFirstOrThrow({
         where: { envelopeId: doc.id },
       });
 
@@ -878,7 +878,7 @@ test.describe('Document API V2', () => {
         data: {
           envelopeId: doc.id,
           envelopeItemId: doc.envelopeItems[0].id,
-          recipientId: recipient!.id,
+          recipientId: recipient.id,
           type: FieldType.TEXT,
           page: 1,
           positionX: 1,
@@ -1525,11 +1525,11 @@ test.describe('Document API V2', () => {
 
       const doc = await seedDraftDocument(userA, teamA.id, [recipientUser]);
 
-      const recipient = await prisma.recipient.findFirst({
+      const recipient = await prisma.recipient.findFirstOrThrow({
         where: { envelopeId: doc.id },
       });
 
-      const res = await request.get(`${WEBAPP_BASE_URL}/api/v2-beta/document/recipient/${recipient!.id}`, {
+      const res = await request.get(`${WEBAPP_BASE_URL}/api/v2-beta/document/recipient/${recipient.id}`, {
         headers: { Authorization: `Bearer ${tokenB}` },
       });
 
@@ -1542,11 +1542,11 @@ test.describe('Document API V2', () => {
 
       const doc = await seedDraftDocument(userA, teamA.id, [recipientUser]);
 
-      const recipient = await prisma.recipient.findFirst({
+      const recipient = await prisma.recipient.findFirstOrThrow({
         where: { envelopeId: doc.id },
       });
 
-      const res = await request.get(`${WEBAPP_BASE_URL}/api/v2-beta/document/recipient/${recipient!.id}`, {
+      const res = await request.get(`${WEBAPP_BASE_URL}/api/v2-beta/document/recipient/${recipient.id}`, {
         headers: { Authorization: `Bearer ${tokenA}` },
       });
 
@@ -1655,7 +1655,7 @@ test.describe('Document API V2', () => {
 
       const doc = await seedDraftDocument(userA, teamA.id, [recipientUser]);
 
-      const recipient = await prisma.recipient.findFirst({
+      const recipient = await prisma.recipient.findFirstOrThrow({
         where: { envelopeId: doc.id },
       });
 
@@ -1664,7 +1664,7 @@ test.describe('Document API V2', () => {
         data: {
           documentId: mapSecondaryIdToDocumentId(doc.secondaryId),
           recipient: {
-            id: recipient!.id,
+            id: recipient.id,
             name: 'Updated recipient',
           },
         },
@@ -1679,7 +1679,7 @@ test.describe('Document API V2', () => {
 
       const doc = await seedDraftDocument(userA, teamA.id, [recipientUser]);
 
-      const recipient = await prisma.recipient.findFirst({
+      const recipient = await prisma.recipient.findFirstOrThrow({
         where: { envelopeId: doc.id },
       });
 
@@ -1688,7 +1688,7 @@ test.describe('Document API V2', () => {
         data: {
           documentId: mapSecondaryIdToDocumentId(doc.secondaryId),
           recipient: {
-            id: recipient!.id,
+            id: recipient.id,
             name: 'Updated recipient',
           },
         },
@@ -1706,14 +1706,14 @@ test.describe('Document API V2', () => {
 
       const doc = await seedDraftDocument(userA, teamA.id, [firstRecipient, secondRecipient]);
 
-      const firstDocumentRecipient = await prisma.recipient.findFirst({
+      const firstDocumentRecipient = await prisma.recipient.findFirstOrThrow({
         where: {
           envelopeId: doc.id,
           email: firstRecipient.email,
         },
       });
 
-      const secondDocumentRecipient = await prisma.recipient.findFirst({
+      const secondDocumentRecipient = await prisma.recipient.findFirstOrThrow({
         where: {
           envelopeId: doc.id,
           email: secondRecipient.email,
@@ -1726,11 +1726,11 @@ test.describe('Document API V2', () => {
           documentId: mapSecondaryIdToDocumentId(doc.secondaryId),
           recipients: [
             {
-              id: firstDocumentRecipient!.id,
+              id: firstDocumentRecipient.id,
               name: 'Updated first recipient',
             },
             {
-              id: secondDocumentRecipient!.id,
+              id: secondDocumentRecipient.id,
               name: 'Updated second recipient',
             },
           ],
@@ -1747,14 +1747,14 @@ test.describe('Document API V2', () => {
 
       const doc = await seedDraftDocument(userA, teamA.id, [firstRecipient, secondRecipient]);
 
-      const firstDocumentRecipient = await prisma.recipient.findFirst({
+      const firstDocumentRecipient = await prisma.recipient.findFirstOrThrow({
         where: {
           envelopeId: doc.id,
           email: firstRecipient.email,
         },
       });
 
-      const secondDocumentRecipient = await prisma.recipient.findFirst({
+      const secondDocumentRecipient = await prisma.recipient.findFirstOrThrow({
         where: {
           envelopeId: doc.id,
           email: secondRecipient.email,
@@ -1767,11 +1767,11 @@ test.describe('Document API V2', () => {
           documentId: mapSecondaryIdToDocumentId(doc.secondaryId),
           recipients: [
             {
-              id: firstDocumentRecipient!.id,
+              id: firstDocumentRecipient.id,
               name: 'Updated first recipient',
             },
             {
-              id: secondDocumentRecipient!.id,
+              id: secondDocumentRecipient.id,
               name: 'Updated second recipient',
             },
           ],
@@ -1789,13 +1789,13 @@ test.describe('Document API V2', () => {
 
       const doc = await seedDraftDocument(userA, teamA.id, [recipientUser]);
 
-      const recipient = await prisma.recipient.findFirst({
+      const recipient = await prisma.recipient.findFirstOrThrow({
         where: { envelopeId: doc.id },
       });
 
       const res = await request.post(`${WEBAPP_BASE_URL}/api/v2-beta/document/recipient/delete`, {
         headers: { Authorization: `Bearer ${tokenB}` },
-        data: { recipientId: recipient!.id },
+        data: { recipientId: recipient.id },
       });
 
       expect(res.ok()).toBeFalsy();
@@ -1807,13 +1807,13 @@ test.describe('Document API V2', () => {
 
       const doc = await seedDraftDocument(userA, teamA.id, [recipientUser]);
 
-      const recipient = await prisma.recipient.findFirst({
+      const recipient = await prisma.recipient.findFirstOrThrow({
         where: { envelopeId: doc.id },
       });
 
       const res = await request.post(`${WEBAPP_BASE_URL}/api/v2-beta/document/recipient/delete`, {
         headers: { Authorization: `Bearer ${tokenA}` },
-        data: { recipientId: recipient!.id },
+        data: { recipientId: recipient.id },
       });
 
       expect(res.ok()).toBeTruthy();
@@ -3562,7 +3562,7 @@ test.describe('Document API V2', () => {
             envelopeId: doc.id,
             envelopeItemId: doc.envelopeItems[0].id,
             recipientId: recipient.id,
-            fieldMeta: { type: 'signature', fontSize: 14 },
+            fieldMeta: { type: 'signature', overflow: 'auto', fontSize: 14 },
           },
         });
 
@@ -3646,7 +3646,7 @@ test.describe('Document API V2', () => {
             height: 1,
             customText: '',
             inserted: false,
-            fieldMeta: { type: 'signature', fontSize: 14 },
+            fieldMeta: { type: 'signature', overflow: 'auto', fontSize: 14 },
           },
         });
 
@@ -3691,7 +3691,7 @@ test.describe('Document API V2', () => {
           },
         });
 
-        const recipient = await prisma.recipient.findFirst({
+        const recipient = await prisma.recipient.findFirstOrThrow({
           where: {
             envelopeId: doc.id,
             email: userRecipient.email,
@@ -3702,7 +3702,7 @@ test.describe('Document API V2', () => {
           headers: { Authorization: `Bearer ${tokenB}` },
           data: {
             envelopeId: doc.id,
-            recipients: [recipient!.id],
+            recipients: [recipient.id],
           },
         });
 
@@ -3740,7 +3740,7 @@ test.describe('Document API V2', () => {
           },
         });
 
-        const recipient = await prisma.recipient.findFirst({
+        const recipient = await prisma.recipient.findFirstOrThrow({
           where: {
             envelopeId: doc.id,
             email: userRecipient.email,
@@ -3751,7 +3751,7 @@ test.describe('Document API V2', () => {
           headers: { Authorization: `Bearer ${tokenA}` },
           data: {
             envelopeId: doc.id,
-            recipients: [recipient!.id],
+            recipients: [recipient.id],
           },
         });
 
@@ -3766,7 +3766,7 @@ test.describe('Document API V2', () => {
 
         const doc = await seedDraftDocument(userA, teamA.id, [userRecipient.email]);
 
-        const recipient = await prisma.recipient.findFirst({
+        const recipient = await prisma.recipient.findFirstOrThrow({
           where: {
             envelopeId: doc.id,
             email: userRecipient.email,
@@ -3777,7 +3777,7 @@ test.describe('Document API V2', () => {
           data: {
             envelopeId: doc.id,
             envelopeItemId: doc.envelopeItems[0].id,
-            recipientId: recipient!.id,
+            recipientId: recipient.id,
             type: 'TEXT',
             page: 1,
             positionX: 1,
@@ -3842,7 +3842,7 @@ test.describe('Document API V2', () => {
 
         const doc = await seedDraftDocument(userA, teamA.id, [userRecipient.email]);
 
-        const recipient = await prisma.recipient.findFirst({
+        const recipient = await prisma.recipient.findFirstOrThrow({
           where: { envelopeId: doc.id },
         });
 
@@ -3852,7 +3852,7 @@ test.describe('Document API V2', () => {
             envelopeId: doc.id,
             data: [
               {
-                recipientId: recipient!.id,
+                recipientId: recipient.id,
                 envelopeItemId: doc.envelopeItems[0].id,
                 type: 'TEXT',
                 page: 791.77,
@@ -3863,7 +3863,7 @@ test.describe('Document API V2', () => {
                 fieldMeta: { type: 'text', label: 'First test field' },
               },
               {
-                recipientId: recipient!.id,
+                recipientId: recipient.id,
                 envelopeItemId: doc.envelopeItems[0].id,
                 type: 'TEXT',
                 page: 791.77,
@@ -3886,7 +3886,7 @@ test.describe('Document API V2', () => {
 
         const doc = await seedDraftDocument(userA, teamA.id, [userRecipient.email]);
 
-        const recipient = await prisma.recipient.findFirst({
+        const recipient = await prisma.recipient.findFirstOrThrow({
           where: { envelopeId: doc.id },
         });
 
@@ -3896,7 +3896,7 @@ test.describe('Document API V2', () => {
             envelopeId: doc.id,
             data: [
               {
-                recipientId: recipient!.id,
+                recipientId: recipient.id,
                 envelopeItemId: doc.envelopeItems[0].id,
                 type: 'TEXT',
                 page: 791.77,
@@ -3907,7 +3907,7 @@ test.describe('Document API V2', () => {
                 fieldMeta: { type: 'text', label: 'First test field' },
               },
               {
-                recipientId: recipient!.id,
+                recipientId: recipient.id,
                 envelopeItemId: doc.envelopeItems[0].id,
                 type: 'TEXT',
                 page: 791.77,
@@ -3932,7 +3932,7 @@ test.describe('Document API V2', () => {
 
         const doc = await seedDraftDocument(userA, teamA.id, [userRecipient.email]);
 
-        const recipient = await prisma.recipient.findFirst({
+        const recipient = await prisma.recipient.findFirstOrThrow({
           where: { envelopeId: doc.id },
         });
 
@@ -3941,7 +3941,7 @@ test.describe('Document API V2', () => {
             {
               envelopeId: doc.id,
               envelopeItemId: doc.envelopeItems[0].id,
-              recipientId: recipient!.id,
+              recipientId: recipient.id,
               type: FieldType.TEXT,
               page: 1,
               positionX: 1,
@@ -3955,7 +3955,7 @@ test.describe('Document API V2', () => {
             {
               envelopeId: doc.id,
               envelopeItemId: doc.envelopeItems[0].id,
-              recipientId: recipient!.id,
+              recipientId: recipient.id,
               type: FieldType.NUMBER,
               page: 1,
               positionX: 1,
@@ -3997,7 +3997,7 @@ test.describe('Document API V2', () => {
 
         const doc = await seedDraftDocument(userA, teamA.id, [userRecipient.email]);
 
-        const recipient = await prisma.recipient.findFirst({
+        const recipient = await prisma.recipient.findFirstOrThrow({
           where: { envelopeId: doc.id },
         });
 
@@ -4006,7 +4006,7 @@ test.describe('Document API V2', () => {
             {
               envelopeId: doc.id,
               envelopeItemId: doc.envelopeItems[0].id,
-              recipientId: recipient!.id,
+              recipientId: recipient.id,
               type: FieldType.TEXT,
               page: 1,
               positionX: 1,
@@ -4020,7 +4020,7 @@ test.describe('Document API V2', () => {
             {
               envelopeId: doc.id,
               envelopeItemId: doc.envelopeItems[0].id,
-              recipientId: recipient!.id,
+              recipientId: recipient.id,
               type: FieldType.NUMBER,
               page: 1,
               positionX: 1,
@@ -4064,7 +4064,7 @@ test.describe('Document API V2', () => {
 
         const doc = await seedDraftDocument(userA, teamA.id, [userRecipient.email]);
 
-        const recipient = await prisma.recipient.findFirst({
+        const recipient = await prisma.recipient.findFirstOrThrow({
           where: { envelopeId: doc.id },
         });
 
@@ -4072,7 +4072,7 @@ test.describe('Document API V2', () => {
           data: {
             envelopeId: doc.id,
             envelopeItemId: doc.envelopeItems[0].id,
-            recipientId: recipient!.id,
+            recipientId: recipient.id,
             type: FieldType.TEXT,
             page: 1,
             positionX: 1,
@@ -4099,7 +4099,7 @@ test.describe('Document API V2', () => {
 
         const doc = await seedDraftDocument(userA, teamA.id, [userRecipient.email]);
 
-        const recipient = await prisma.recipient.findFirst({
+        const recipient = await prisma.recipient.findFirstOrThrow({
           where: { envelopeId: doc.id },
         });
 
@@ -4107,7 +4107,7 @@ test.describe('Document API V2', () => {
           data: {
             envelopeId: doc.id,
             envelopeItemId: doc.envelopeItems[0].id,
-            recipientId: recipient!.id,
+            recipientId: recipient.id,
             type: FieldType.TEXT,
             page: 1,
             positionX: 1,
@@ -4136,11 +4136,11 @@ test.describe('Document API V2', () => {
 
         const doc = await seedDraftDocument(userA, teamA.id, [recipientUser]);
 
-        const recipient = await prisma.recipient.findFirst({
+        const recipient = await prisma.recipient.findFirstOrThrow({
           where: { envelopeId: doc.id },
         });
 
-        const res = await request.get(`${WEBAPP_BASE_URL}/api/v2-beta/envelope/recipient/${recipient!.id}`, {
+        const res = await request.get(`${WEBAPP_BASE_URL}/api/v2-beta/envelope/recipient/${recipient.id}`, {
           headers: { Authorization: `Bearer ${tokenB}` },
         });
 
@@ -4153,11 +4153,11 @@ test.describe('Document API V2', () => {
 
         const doc = await seedDraftDocument(userA, teamA.id, [recipientUser]);
 
-        const recipient = await prisma.recipient.findFirst({
+        const recipient = await prisma.recipient.findFirstOrThrow({
           where: { envelopeId: doc.id },
         });
 
-        const res = await request.get(`${WEBAPP_BASE_URL}/api/v2-beta/envelope/recipient/${recipient!.id}`, {
+        const res = await request.get(`${WEBAPP_BASE_URL}/api/v2-beta/envelope/recipient/${recipient.id}`, {
           headers: { Authorization: `Bearer ${tokenA}` },
         });
 
@@ -4227,14 +4227,14 @@ test.describe('Document API V2', () => {
 
         const doc = await seedDraftDocument(userA, teamA.id, [firstRecipient, secondRecipient]);
 
-        const firstDocumentRecipient = await prisma.recipient.findFirst({
+        const firstDocumentRecipient = await prisma.recipient.findFirstOrThrow({
           where: {
             envelopeId: doc.id,
             email: firstRecipient.email,
           },
         });
 
-        const secondDocumentRecipient = await prisma.recipient.findFirst({
+        const secondDocumentRecipient = await prisma.recipient.findFirstOrThrow({
           where: {
             envelopeId: doc.id,
             email: secondRecipient.email,
@@ -4247,11 +4247,11 @@ test.describe('Document API V2', () => {
             envelopeId: doc.id,
             data: [
               {
-                id: firstDocumentRecipient!.id,
+                id: firstDocumentRecipient.id,
                 name: 'Updated first recipient',
               },
               {
-                id: secondDocumentRecipient!.id,
+                id: secondDocumentRecipient.id,
                 name: 'Updated second recipient',
               },
             ],
@@ -4268,14 +4268,14 @@ test.describe('Document API V2', () => {
 
         const doc = await seedDraftDocument(userA, teamA.id, [firstRecipient, secondRecipient]);
 
-        const firstDocumentRecipient = await prisma.recipient.findFirst({
+        const firstDocumentRecipient = await prisma.recipient.findFirstOrThrow({
           where: {
             envelopeId: doc.id,
             email: firstRecipient.email,
           },
         });
 
-        const secondDocumentRecipient = await prisma.recipient.findFirst({
+        const secondDocumentRecipient = await prisma.recipient.findFirstOrThrow({
           where: {
             envelopeId: doc.id,
             email: secondRecipient.email,
@@ -4288,11 +4288,11 @@ test.describe('Document API V2', () => {
             envelopeId: doc.id,
             data: [
               {
-                id: firstDocumentRecipient!.id,
+                id: firstDocumentRecipient.id,
                 name: 'Updated first recipient',
               },
               {
-                id: secondDocumentRecipient!.id,
+                id: secondDocumentRecipient.id,
                 name: 'Updated second recipient',
               },
             ],
@@ -4310,13 +4310,13 @@ test.describe('Document API V2', () => {
 
         const doc = await seedDraftDocument(userA, teamA.id, [recipientUser]);
 
-        const recipient = await prisma.recipient.findFirst({
+        const recipient = await prisma.recipient.findFirstOrThrow({
           where: { envelopeId: doc.id },
         });
 
         const res = await request.post(`${WEBAPP_BASE_URL}/api/v2-beta/envelope/recipient/delete`, {
           headers: { Authorization: `Bearer ${tokenB}` },
-          data: { recipientId: recipient!.id },
+          data: { recipientId: recipient.id },
         });
 
         expect(res.ok()).toBeFalsy();
@@ -4328,13 +4328,13 @@ test.describe('Document API V2', () => {
 
         const doc = await seedDraftDocument(userA, teamA.id, [recipientUser]);
 
-        const recipient = await prisma.recipient.findFirst({
+        const recipient = await prisma.recipient.findFirstOrThrow({
           where: { envelopeId: doc.id },
         });
 
         const res = await request.post(`${WEBAPP_BASE_URL}/api/v2-beta/envelope/recipient/delete`, {
           headers: { Authorization: `Bearer ${tokenA}` },
-          data: { recipientId: recipient!.id },
+          data: { recipientId: recipient.id },
         });
 
         expect(res.ok()).toBeTruthy();

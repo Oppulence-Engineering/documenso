@@ -561,10 +561,12 @@ test.describe('Wave 4 Contracts — Typed Fields, Sandboxed AST Formulas, Condit
           type: 'text',
           lineItemTable: {
             currency: 'USD',
+            allowNegativeTotal: false,
             rows: [
               {
                 itemKey: 'plan',
                 label: 'Annual Plan',
+                allowNegative: false,
                 unitAmountMinor: 50_000,
                 currency: 'USD',
                 selectable: false,
@@ -578,6 +580,7 @@ test.describe('Wave 4 Contracts — Typed Fields, Sandboxed AST Formulas, Condit
               {
                 itemKey: 'seats',
                 label: 'Seat Pack',
+                allowNegative: false,
                 unitAmountMinor: 2500,
                 currency: 'USD',
                 selectable: true,

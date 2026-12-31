@@ -554,7 +554,7 @@ export const seedPendingDocumentWithFullFields = async ({
   owner: User;
   recipients: (User | string)[];
   recipientsCreateOptions?: Partial<Prisma.RecipientUncheckedCreateInput>[];
-  updateDocumentOptions?: Partial<Prisma.EnvelopeUncheckedUpdateInput>;
+  updateDocumentOptions?: Prisma.EnvelopeUpdateArgs['data'];
   fields?: FieldType[];
   teamId: number;
 }) => {
@@ -858,7 +858,7 @@ export const seedTeamDocuments = async () => {
     { user: testUser1, team: testUser1Team },
     { user: testUser2, team: testUser2Team },
     { user: testUser3, team: testUser3Team },
-    { user: testUser4, team: testUser4Team },
+    { user: testUser4 },
   ] = await Promise.all([seedUser(), seedUser(), seedUser(), seedUser()]);
 
   await seedDocuments([

@@ -9,6 +9,7 @@ import {
   isSignupEnabledForProvider,
   OIDC_PROVIDER_LABEL,
 } from '@documenso/lib/constants/auth';
+import { AppErrorCode } from '@documenso/lib/errors/app-error';
 import { isValidReturnTo, normalizeReturnTo } from '@documenso/lib/utils/is-valid-return-to';
 import { Alert, AlertDescription } from '@documenso/ui/primitives/alert';
 import { msg } from '@lingui/core/macro';
@@ -45,7 +46,9 @@ export async function loader({ request }: Route.LoaderArgs) {
   const isOIDCOnlyTransport =
     isOIDCSSOEnabled && !isEmailPasswordSigninEnabled && !isGoogleSSOEnabled && !isMicrosoftSSOEnabled;
 
-  const shouldAutoRedirectToOIDC = isOIDCOnlyTransport && !IS_OIDC_AUTO_REDIRECT_DISABLED;
+  const searchParams = new URL(request.url).searchParams;
+  const requiresMfa = searchParams.get('error') === AppErrorCode.TWO_FACTOR_SETUP_REQUIRED;
+  const shouldAutoRedirectToOIDC = isOIDCOnlyTransport && !IS_OIDC_AUTO_REDIRECT_DISABLED && !requiresMfa;
 
   const oidcProviderLabel = OIDC_PROVIDER_LABEL;
 
@@ -55,7 +58,7 @@ export async function loader({ request }: Route.LoaderArgs) {
     (IS_MICROSOFT_SSO_ENABLED && isSignupEnabledForProvider('microsoft')) ||
     (IS_OIDC_SSO_ENABLED && isSignupEnabledForProvider('oidc'));
 
-  let returnTo = new URL(request.url).searchParams.get('returnTo') ?? undefined;
+  let returnTo = searchParams.get('returnTo') ?? undefined;
 
   returnTo = isValidReturnTo(returnTo) ? normalizeReturnTo(returnTo) : undefined;
 
@@ -64,6 +67,7 @@ export async function loader({ request }: Route.LoaderArgs) {
   }
 
   return {
+    requiresMfa,
     isEmailPasswordSigninEnabled,
     isGoogleSSOEnabled,
     isMicrosoftSSOEnabled,
@@ -77,6 +81,7 @@ export async function loader({ request }: Route.LoaderArgs) {
 
 export default function SignIn({ loaderData }: Route.ComponentProps) {
   const {
+    requiresMfa,
     isEmailPasswordSigninEnabled,
     isGoogleSSOEnabled,
     isMicrosoftSSOEnabled,
@@ -90,6 +95,9 @@ export default function SignIn({ loaderData }: Route.ComponentProps) {
   const { _ } = useLingui();
 
   const [searchParams] = useSearchParams();
+
+  const signInParams = new URLSearchParams(searchParams);
+  signInParams.delete('error');
 
   const errorParam = searchParams.get('error');
   const signupError = errorParam ? SIGNUP_ERROR_MESSAGES[errorParam] : undefined;
@@ -125,24 +133,47 @@ export default function SignIn({ loaderData }: Route.ComponentProps) {
         )}
 
         <h1 className="font-semibold text-2xl">
-          <Trans>Sign in to your account</Trans>
+          {requiresMfa ? <Trans>Verify your sign-in</Trans> : <Trans>Sign in to your account</Trans>}
         </h1>
 
         <p className="mt-2 text-muted-foreground text-sm">
-          <Trans>Welcome back, we are lucky to have you.</Trans>
+          {requiresMfa ? (
+            isEmailPasswordSigninEnabled ? (
+              <Trans>Enter your account email, password and the six-digit code from your authenticator app.</Trans>
+            ) : (
+              <Trans>
+                This account requires a password and an authenticator code. Password sign-in is disabled. Contact your
+                administrator.
+              </Trans>
+            )
+          ) : (
+            <Trans>Welcome back, we are lucky to have you.</Trans>
+          )}
         </p>
         <hr className="-mx-6 my-4" />
 
-        <SignInForm
-          isEmailPasswordSigninEnabled={isEmailPasswordSigninEnabled}
-          isGoogleSSOEnabled={isGoogleSSOEnabled}
-          isMicrosoftSSOEnabled={isMicrosoftSSOEnabled}
-          isOIDCSSOEnabled={isOIDCSSOEnabled}
-          oidcProviderLabel={oidcProviderLabel}
-          returnTo={returnTo}
-        />
+        {requiresMfa ? (
+          <>
+            {isEmailPasswordSigninEnabled && <SignInForm requiresMfa returnTo={returnTo} />}
+            <Link
+              className="mt-4 block text-center text-sm underline"
+              to={{ pathname: '/signin', search: signInParams.toString() }}
+            >
+              <Trans>Back to sign in</Trans>
+            </Link>
+          </>
+        ) : (
+          <SignInForm
+            isEmailPasswordSigninEnabled={isEmailPasswordSigninEnabled}
+            isGoogleSSOEnabled={isGoogleSSOEnabled}
+            isMicrosoftSSOEnabled={isMicrosoftSSOEnabled}
+            isOIDCSSOEnabled={isOIDCSSOEnabled}
+            oidcProviderLabel={oidcProviderLabel}
+            returnTo={returnTo}
+          />
+        )}
 
-        {isSignupEnabled && (
+        {isSignupEnabled && !requiresMfa && (
           <p className="mt-6 text-center text-muted-foreground text-sm">
             <Trans>
               Don't have an account?{' '}

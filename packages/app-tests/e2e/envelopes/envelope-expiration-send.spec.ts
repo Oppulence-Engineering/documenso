@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { NEXT_PUBLIC_WEBAPP_URL } from '@documenso/lib/constants/app';
@@ -49,7 +50,7 @@ test('[ENVELOPE_EXPIRATION]: sending document sets expiresAt on recipients', asy
             positionY: 10,
             width: 10,
             height: 5,
-            fieldMeta: { type: 'signature' },
+            fieldMeta: { type: 'signature', overflow: 'auto' },
           },
         ],
       },
@@ -82,10 +83,10 @@ test('[ENVELOPE_EXPIRATION]: sending document sets expiresAt on recipients', asy
   });
 
   expect(recipients.length).toBe(1);
-  expect(recipients[0].expiresAt).not.toBeNull();
+  const { expiresAt } = recipients[0];
+  assert(expiresAt, 'Expected a recipient expiration date');
 
   // The default expiration period is 3 months. Verify it's roughly correct.
-  const expiresAt = recipients[0].expiresAt!;
   const now = new Date();
   const diffMs = expiresAt.getTime() - now.getTime();
   const diffDays = diffMs / (1000 * 60 * 60 * 24);
@@ -127,7 +128,7 @@ test('[ENVELOPE_EXPIRATION]: sending document with custom org expiration period'
             positionY: 10,
             width: 10,
             height: 5,
-            fieldMeta: { type: 'signature' },
+            fieldMeta: { type: 'signature', overflow: 'auto' },
           },
         ],
       },
@@ -159,10 +160,10 @@ test('[ENVELOPE_EXPIRATION]: sending document with custom org expiration period'
   });
 
   expect(recipients.length).toBe(1);
-  expect(recipients[0].expiresAt).not.toBeNull();
+  const { expiresAt } = recipients[0];
+  assert(expiresAt, 'Expected a recipient expiration date');
 
   // 7 days expiration.
-  const expiresAt = recipients[0].expiresAt!;
   const now = new Date();
   const diffMs = expiresAt.getTime() - now.getTime();
   const diffDays = diffMs / (1000 * 60 * 60 * 24);
@@ -203,7 +204,7 @@ test('[ENVELOPE_EXPIRATION]: sending document with expiration disabled', async (
             positionY: 10,
             width: 10,
             height: 5,
-            fieldMeta: { type: 'signature' },
+            fieldMeta: { type: 'signature', overflow: 'auto' },
           },
         ],
       },
@@ -280,7 +281,7 @@ test('[ENVELOPE_EXPIRATION]: resending refreshes expiresAt', async ({ page }) =>
       where: { id: recipient.id },
     });
 
-    expect(updatedRecipient.expiresAt).not.toBeNull();
-    expect(updatedRecipient.expiresAt!.getTime()).toBeGreaterThan(initialExpiresAt.getTime());
+    assert(updatedRecipient.expiresAt, 'Expected a refreshed recipient expiration date');
+    expect(updatedRecipient.expiresAt.getTime()).toBeGreaterThan(initialExpiresAt.getTime());
   }).toPass({ timeout: 10_000 });
 });

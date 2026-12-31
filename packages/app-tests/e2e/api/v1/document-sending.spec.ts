@@ -1,5 +1,6 @@
 import { NEXT_PUBLIC_WEBAPP_URL } from '@documenso/lib/constants/app';
 import { createApiToken } from '@documenso/lib/server-only/public-api/create-api-token';
+import { DEFAULT_DOCUMENT_EMAIL_SETTINGS } from '@documenso/lib/types/document-email';
 import { mapSecondaryIdToDocumentId } from '@documenso/lib/utils/envelope';
 import { prisma } from '@documenso/prisma';
 import {
@@ -102,20 +103,13 @@ test.describe('Document API', () => {
       teamId: team.id,
     });
 
-    // Set initial email settings
-    await prisma.documentMeta.upsert({
-      where: { id: document.documentMetaId },
-      create: {
+    await prisma.documentMeta.update({
+      where: {
         id: document.documentMetaId,
-        emailSettings: {
-          documentCompleted: true,
-          ownerDocumentCompleted: false,
-        },
       },
-      update: {
-        id: document.documentMetaId,
+      data: {
         emailSettings: {
-          documentCompleted: true,
+          ...DEFAULT_DOCUMENT_EMAIL_SETTINGS,
           ownerDocumentCompleted: false,
         },
       },
@@ -384,7 +378,7 @@ test.describe('Document API', () => {
         recipientId: signer.id,
         envelopeId: document.id,
         envelopeItemId: document.envelopeItems[0].id,
-        fieldMeta: { type: 'signature', fontSize: 14 },
+        fieldMeta: { type: 'signature', overflow: 'auto', fontSize: 14 },
       },
     });
 
@@ -563,7 +557,7 @@ test.describe('Document API', () => {
                 inserted: false,
                 envelopeId: document.id,
                 envelopeItemId: document.envelopeItems[0].id,
-                fieldMeta: { type: 'signature', fontSize: 14 },
+                fieldMeta: { type: 'signature', overflow: 'auto', fontSize: 14 },
               },
             },
           },

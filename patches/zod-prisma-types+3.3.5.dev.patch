@@ -1,0 +1,20 @@
+diff --git a/node_modules/zod-prisma-types/dist/functions/fieldWriters/writeModelBytes.js b/node_modules/zod-prisma-types/dist/functions/fieldWriters/writeModelBytes.js
+--- a/node_modules/zod-prisma-types/dist/functions/fieldWriters/writeModelBytes.js
++++ b/node_modules/zod-prisma-types/dist/functions/fieldWriters/writeModelBytes.js
+@@ -9,5 +9,5 @@
+         .conditionalWrite(field.omitInModel(), '// omitted: ')
+         .write(`${field.formattedNames.original}: `)
+-        .conditionalWrite((prismaVersion === null || prismaVersion === void 0 ? void 0 : prismaVersion.major) === 6 || prismaVersion === undefined, `z.instanceof(Uint8Array<ArrayBufferLike>)`)
++        .conditionalWrite((prismaVersion === null || prismaVersion === void 0 ? void 0 : prismaVersion.major) === 6 || prismaVersion === undefined, `z.instanceof(Uint8Array)`)
+         .conditionalWrite((prismaVersion === null || prismaVersion === void 0 ? void 0 : prismaVersion.major) === 5 || (prismaVersion === null || prismaVersion === void 0 ? void 0 : prismaVersion.major) === 4, `z.instanceof(Buffer)`);
+     (0, _1.writeFieldAdditions)({ writer, field, writeOptionalDefaults });
+diff --git a/node_modules/zod-prisma-types/dist/functions/contentWriters/writeDecimalJsLike.js b/node_modules/zod-prisma-types/dist/functions/contentWriters/writeDecimalJsLike.js
+--- a/node_modules/zod-prisma-types/dist/functions/contentWriters/writeDecimalJsLike.js
++++ b/node_modules/zod-prisma-types/dist/functions/contentWriters/writeDecimalJsLike.js
+@@ -26,5 +26,5 @@
+             .writeLine(`e: z.number(),`)
+             .writeLine(`s: z.number(),`)
+-            .writeLine(`toFixed: z.any(),`);
++            .writeLine(`toFixed: z.custom<${decimalJsLikeTypeName}['toFixed']>((value) => typeof value === 'function'),`);
+     })
+         .writeLine(`})`);

@@ -1,4 +1,6 @@
+import type { ZEnvelopeFieldAndMetaSchema } from '@documenso/lib/types/field-meta';
 import { FieldType } from '@prisma/client';
+import type { z } from 'zod';
 
 import type { FieldTestData } from './field-alignment-pdf';
 
@@ -13,10 +15,10 @@ import type { FieldTestData } from './field-alignment-pdf';
  *   Must include ALL properties explicitly since the seed bypasses API validation/defaults.
  *   Used by `seedOverflowTestDocument` in initial-seed.ts.
  */
-export type OverflowFieldTestData = Omit<FieldTestData, 'fieldMeta'> & {
-  fieldMeta?: FieldTestData['fieldMeta'];
-  seedFieldMeta: FieldTestData['fieldMeta'];
-};
+export type OverflowFieldTestData = Omit<FieldTestData, 'type' | 'fieldMeta'> &
+  z.input<typeof ZEnvelopeFieldAndMetaSchema> & {
+    seedFieldMeta: FieldTestData['fieldMeta'];
+  };
 
 const SINGLE_LINE_HEIGHT = 1.75;
 const MULTI_LINE_HEIGHT = 12;
