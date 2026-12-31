@@ -111,6 +111,7 @@ test.describe('Template Field Prefill API v1', () => {
         inserted: false,
         fieldMeta: {
           type: 'radio',
+          direction: 'vertical',
           label: 'Radio Field',
           values: [
             { id: 1, value: 'Option A', checked: false },
@@ -136,6 +137,7 @@ test.describe('Template Field Prefill API v1', () => {
         inserted: false,
         fieldMeta: {
           type: 'checkbox',
+          direction: 'vertical',
           label: 'Checkbox Field',
           values: [
             { id: 1, value: 'Check A', checked: false },
@@ -181,7 +183,7 @@ test.describe('Template Field Prefill API v1', () => {
         height: 1,
         customText: '',
         inserted: false,
-        fieldMeta: { type: 'signature', fontSize: 14 },
+        fieldMeta: { type: 'signature', overflow: 'auto', fontSize: 14 },
       },
     });
 
@@ -467,7 +469,7 @@ test.describe('Template Field Prefill API v1', () => {
         height: 1,
         customText: '',
         inserted: false,
-        fieldMeta: { type: 'signature', fontSize: 14 },
+        fieldMeta: { type: 'signature', overflow: 'auto', fontSize: 14 },
       },
     });
 
@@ -624,6 +626,7 @@ test.describe('Template Field Prefill API v1', () => {
         inserted: false,
         fieldMeta: {
           type: 'radio',
+          direction: 'vertical',
           label: 'Radio Field',
           values: [
             { id: 1, value: 'Option A', checked: false },

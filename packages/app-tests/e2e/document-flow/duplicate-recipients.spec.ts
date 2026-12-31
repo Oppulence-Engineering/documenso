@@ -3,7 +3,7 @@ import { prisma } from '@documenso/prisma';
 import { seedBlankDocument } from '@documenso/prisma/seed/documents';
 import { seedUser } from '@documenso/prisma/seed/users';
 import { expect, type Page, test } from '@playwright/test';
-import type { Document, Team } from '@prisma/client';
+import type { Envelope, Team } from '@prisma/client';
 
 import { apiSignin } from '../fixtures/authentication';
 import { acceptEsignConsentIfVisible } from '../fixtures/envelope-signing';
@@ -12,7 +12,7 @@ import { signSignaturePad } from '../fixtures/signature';
 /**
  * Test helper to complete the document creation flow with duplicate recipients
  */
-const completeDocumentFlowWithDuplicateRecipients = async (options: { page: Page; team: Team; document: Document }) => {
+const completeDocumentFlowWithDuplicateRecipients = async (options: { page: Page; team: Team; document: Envelope }) => {
   const { page, team, document } = options;
 
   // Step 1: Settings - Continue with defaults
@@ -156,7 +156,7 @@ test.describe('[DOCUMENT_FLOW]: Duplicate Recipients', () => {
     await expect(page.getByRole('link', { name: document.title })).toBeVisible();
   });
 
-  test('should isolate fields per recipient token even with duplicate emails', async ({ page, context }) => {
+  test('should isolate fields per recipient token even with duplicate emails', async ({ page }) => {
     const { user, team } = await seedUser();
 
     const document = await seedBlankDocument(user, team.id);

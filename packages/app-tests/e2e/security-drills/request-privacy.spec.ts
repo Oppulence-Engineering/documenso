@@ -62,7 +62,13 @@ test('redacted logs retain request correlation without child error details', () 
     ],
     {
       encoding: 'utf8',
-      env: { NODE_ENV: 'production', NEXT_PRIVATE_REDACT_REQUEST_LOGS: 'true' },
+      env: {
+        NODE_ENV: 'production',
+        NEXT_PRIVATE_REDACT_REQUEST_LOGS: 'true',
+        NEXT_PRIVATE_DATABASE_URL: '',
+        NEXT_PRIVATE_ENCRYPTION_KEY: '',
+        NEXT_PRIVATE_ENCRYPTION_SECONDARY_KEY: '',
+      },
     },
   );
 

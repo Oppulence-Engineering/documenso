@@ -32,7 +32,7 @@ type HandleOAuthCallbackUrlOptions = {
   clientOptions: OAuthClientOptions;
 };
 
-const redirectToSignInError = async (c: Context, errorCode: string) => {
+const redirectToSignInError = async (c: Context, errorCode: string, returnTo?: string) => {
   const isEmbedFlow = await failEmbedAuthFlow(c, c.req.query('state'), errorCode);
 
   if (isEmbedFlow) {
@@ -43,7 +43,26 @@ const redirectToSignInError = async (c: Context, errorCode: string) => {
 
   errorUrl.searchParams.set('error', errorCode);
 
+  if (returnTo) {
+    // The sign-in loader decodes returnTo once more before validating its origin.
+    errorUrl.searchParams.set('returnTo', encodeURIComponent(returnTo));
+  }
+
   return c.redirect(errorUrl.toString(), 302);
+};
+
+export const finishOAuthSignIn = async (c: Context, userId: number, redirectPath: string) => {
+  try {
+    await onAuthorize({ userId }, c);
+  } catch (error) {
+    if (error instanceof AppError && error.code === AppErrorCode.TWO_FACTOR_SETUP_REQUIRED) {
+      return redirectToSignInError(c, error.code, redirectPath);
+    }
+
+    throw error;
+  }
+
+  return c.redirect(redirectPath, 302);
 };
 
 export const handleOAuthCallbackUrl = async (options: HandleOAuthCallbackUrlOptions) => {
@@ -104,11 +123,8 @@ const handleOAuthCallback = async (options: HandleOAuthCallbackUrlOptions) => {
     },
   });
 
-  // Directly log in user if account already exists.
   if (existingAccount) {
-    await onAuthorize({ userId: existingAccount.user.id }, c);
-
-    return c.redirect(redirectPath, 302);
+    return finishOAuthSignIn(c, existingAccount.user.id, redirectPath);
   }
 
   const userWithSameEmail = await findUserByProvidedEmail({ email });
@@ -155,9 +171,7 @@ const handleOAuthCallback = async (options: HandleOAuthCallbackUrlOptions) => {
       }
     });
 
-    await onAuthorize({ userId: userWithSameEmail.id }, c);
-
-    return c.redirect(redirectPath, 302);
+    return finishOAuthSignIn(c, userWithSameEmail.id, redirectPath);
   }
 
   // Check if signups are disabled for this provider.
@@ -208,9 +222,7 @@ const handleOAuthCallback = async (options: HandleOAuthCallbackUrlOptions) => {
     console.error(err);
   });
 
-  await onAuthorize({ userId: createdUser.id }, c);
-
-  return c.redirect(redirectPath, 302);
+  return finishOAuthSignIn(c, createdUser.id, redirectPath);
 };
 
 export const validateOauth = async (options: HandleOAuthCallbackUrlOptions) => {
