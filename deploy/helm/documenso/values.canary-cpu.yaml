@@ -1,0 +1,3 @@
+# Only for the signing Deployment. Preserve migration job resources.
+# Use the same pinned chart and image with hooks disabled for a capacity-only trial.
+signingCPURequest: 250m
