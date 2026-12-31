@@ -92,7 +92,11 @@ volumeMounts:
     readOnly: true
   {{- end }}
 resources:
-  {{- toYaml .Values.resources | nindent 2 }}
+  {{- $resources := deepCopy .Values.resources }}
+  {{- if and (not .migration) .Values.signingCPURequest }}
+  {{- $_ := set $resources.requests "cpu" .Values.signingCPURequest }}
+  {{- end }}
+  {{- toYaml $resources | nindent 2 }}
 {{- end }}
 
 {{- define "documenso.approvedSigner" -}}

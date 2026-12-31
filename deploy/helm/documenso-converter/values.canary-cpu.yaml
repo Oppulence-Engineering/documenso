@@ -1,0 +1,4 @@
+# Opt in separately after processing a representative peak workload.
+resources:
+  requests:
+    cpu: 150m
