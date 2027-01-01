@@ -6,7 +6,7 @@ import { assertRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limi
 import { replayWebhookDlqRateLimit } from '@documenso/lib/server-only/rate-limit/rate-limits';
 import { assertWebhookReplayAllowed } from '@documenso/lib/server-only/webhooks/destination-policy';
 import { Webhook } from '@documenso/lib/server-only/webhooks/v2/webhook';
-import { ZWebhookPayloadSchema } from '@documenso/lib/types/webhook-payload';
+import { parseQueuedWebhookCall } from '@documenso/lib/types/webhook-payload';
 import {
   isWebhookV2ReplayableEventType,
   type TWebhookV2EventData,
@@ -77,17 +77,6 @@ const replayInstanceWebhookDlqMeta = {
   },
 };
 
-const extractReplayTeamId = (requestBody: unknown, fallbackTeamId: number | null): number | undefined => {
-  if (typeof requestBody === 'object' && requestBody !== null) {
-    const rawTeamId = (requestBody as Record<string, unknown>).teamId;
-    if (typeof rawTeamId === 'number' && Number.isInteger(rawTeamId)) {
-      return rawTeamId;
-    }
-  }
-
-  return fallbackTeamId ?? undefined;
-};
-
 const findWebhookDlqPage = async ({
   where,
   page,
@@ -146,6 +135,7 @@ const replayWebhookDlqCall = async (where: Prisma.WebhookCallWhereInput) => {
         select: {
           id: true,
           teamId: true,
+          version: true,
           enabled: true,
           webhookUrl: true,
           secret: true,
@@ -251,15 +241,15 @@ const replayWebhookDlqCall = async (where: Prisma.WebhookCallWhereInput) => {
     };
   }
 
-  const parsedPayload = ZWebhookPayloadSchema.safeParse(webhookCall.requestBody);
+  const parsedPayload = parseQueuedWebhookCall(webhookCall, webhookCall.webhook.version);
 
-  if (!parsedPayload.success) {
+  if (!parsedPayload) {
     throw new AppError(AppErrorCode.INVALID_BODY, {
       message: 'Stored webhook payload is malformed and cannot be replayed',
     });
   }
 
-  const teamId = extractReplayTeamId(webhookCall.requestBody, webhookCall.webhook.teamId);
+  const teamId = parsedPayload.teamId ?? webhookCall.webhook.teamId ?? undefined;
 
   const replayEvent = webhookCall.event;
 
@@ -294,7 +284,8 @@ const replayWebhookDlqCall = async (where: Prisma.WebhookCallWhereInput) => {
       payload: {
         event: replayEvent,
         webhookId: webhookCall.webhookId,
-        data: parsedPayload.data.payload,
+        data: parsedPayload.data,
+        eventTimestamp: parsedPayload.eventTimestamp,
         teamId,
         eventId,
       },

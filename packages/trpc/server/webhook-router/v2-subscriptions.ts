@@ -1,7 +1,11 @@
 import { assertTeamManager } from '@documenso/lib/server-only/team/assert-team-manager';
 import { assertCanManageOrganisationWebhooks } from '@documenso/lib/server-only/webhooks/scoped/scoped-webhooks';
 import { Webhook } from '@documenso/lib/server-only/webhooks/v2/webhook';
-import { WEBHOOK_V2_EVENT_TYPE, WEBHOOK_VERSION } from '@documenso/lib/types/webhook-v2';
+import {
+  WEBHOOK_TRIGGER_EVENT_TO_V2_TYPE,
+  WEBHOOK_V2_EVENT_TYPE,
+  WEBHOOK_VERSION,
+} from '@documenso/lib/types/webhook-v2';
 import { prisma } from '@documenso/prisma';
 import { WebhookScope } from '@prisma/client';
 import { z } from 'zod';
@@ -19,20 +23,12 @@ const ZV2TeamSubscribableEventSchema = z.enum([
   WEBHOOK_V2_EVENT_TYPE.RECIPIENT_REASSIGNED,
   WEBHOOK_V2_EVENT_TYPE.ENVELOPE_EXPIRED,
   WEBHOOK_V2_EVENT_TYPE.DELIVERY_DISPATCH,
+  ...Object.values(WEBHOOK_TRIGGER_EVENT_TO_V2_TYPE),
 ]);
 
 const ZV2SubscribableEventSchema = z.enum([
-  WEBHOOK_V2_EVENT_TYPE.OTP_DISPATCH,
-  WEBHOOK_V2_EVENT_TYPE.ENVELOPE_EMAIL_BOUNCED,
-  WEBHOOK_V2_EVENT_TYPE.RECIPIENT_EXTERNAL_2FA_REQUESTED,
-  WEBHOOK_V2_EVENT_TYPE.ENVELOPE_REVISION_REQUESTED,
-  WEBHOOK_V2_EVENT_TYPE.ENVELOPE_BATCH_COMPLETED,
-  WEBHOOK_V2_EVENT_TYPE.FIELD_VALIDATE,
+  ...ZV2TeamSubscribableEventSchema.options,
   WEBHOOK_V2_EVENT_TYPE.SIEM_AUDIT_EVENT,
-  WEBHOOK_V2_EVENT_TYPE.ENVELOPE_ACTIVITY,
-  WEBHOOK_V2_EVENT_TYPE.RECIPIENT_REASSIGNED,
-  WEBHOOK_V2_EVENT_TYPE.ENVELOPE_EXPIRED,
-  WEBHOOK_V2_EVENT_TYPE.DELIVERY_DISPATCH,
 ]);
 
 export const ZCreateV2WebhookSubscriptionRequestSchema = z.object({

@@ -1,15 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import type { WebhookTriggerEvents } from '@prisma/client';
 
 import { jobs } from '../../../jobs/client';
+import { ZLifecycleDocumentSchema } from '../../../types/webhook-payload';
+import { WEBHOOK_VERSION } from '../../../types/webhook-v2';
 import { logger } from '../../../utils/logger';
 import { getAllWebhooksByEventTrigger } from '../get-all-webhooks-by-event-trigger';
+import type { TTriggerWebhookBodySchema } from './schema';
 
-export type TriggerWebhookOptions = {
-  event: WebhookTriggerEvents;
-  data: Record<string, unknown>;
-  teamId: number;
-};
+export type TriggerWebhookOptions = TTriggerWebhookBodySchema;
 
 export const triggerWebhook = async ({ event, data, teamId }: TriggerWebhookOptions) => {
   try {
@@ -29,9 +27,10 @@ export const triggerWebhook = async ({ event, data, teamId }: TriggerWebhookOpti
           payload: {
             event,
             webhookId: webhook.id,
-            data,
+            data: webhook.version === WEBHOOK_VERSION.V2 ? ZLifecycleDocumentSchema.parse(data) : data,
             teamId,
             eventId,
+            eventTimestamp: new Date().toISOString(),
           },
         });
       }),

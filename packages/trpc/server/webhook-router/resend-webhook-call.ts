@@ -3,7 +3,7 @@ import { TEAM_MEMBER_ROLE_PERMISSIONS_MAP } from '@documenso/lib/constants/teams
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { jobs } from '@documenso/lib/jobs/client';
 import { assertWebhookReplayAllowed } from '@documenso/lib/server-only/webhooks/destination-policy';
-import { ZWebhookPayloadSchema } from '@documenso/lib/types/webhook-payload';
+import { parseQueuedWebhookCall } from '@documenso/lib/types/webhook-payload';
 import { isWebhookV2ReplayableEventType } from '@documenso/lib/types/webhook-v2';
 import { buildTeamWhereQuery } from '@documenso/lib/utils/teams';
 import { prisma } from '@documenso/prisma';
@@ -41,6 +41,7 @@ export const resendWebhookCallRoute = authenticatedProcedure
       include: {
         webhook: {
           select: {
+            version: true,
             enabled: true,
           },
         },
@@ -68,9 +69,9 @@ export const resendWebhookCallRoute = authenticatedProcedure
 
     // `requestBody` stores the full delivery envelope; unwrap to the inner
     // document so the handler doesn't wrap it a second time.
-    const parsedPayload = ZWebhookPayloadSchema.safeParse(webhookCall.requestBody);
+    const parsedPayload = parseQueuedWebhookCall(webhookCall, webhookCall.webhook.version);
 
-    if (!parsedPayload.success) {
+    if (!parsedPayload) {
       throw new AppError(AppErrorCode.INVALID_BODY, {
         message: 'Stored webhook payload is malformed and cannot be resent',
       });
@@ -104,7 +105,8 @@ export const resendWebhookCallRoute = authenticatedProcedure
         payload: {
           event: webhookCall.event,
           webhookId,
-          data: parsedPayload.data.payload,
+          data: parsedPayload.data,
+          eventTimestamp: parsedPayload.eventTimestamp,
           teamId,
           eventId,
         },

@@ -10,21 +10,55 @@ import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 
 Version 2 webhooks send signed requests. They follow the [Standard Webhooks](https://www.standardwebhooks.com) specification, so you can verify them with an existing library.
 
-Version 1 and version 2 webhooks have different events and different request formats.
+Choose the subscription version for the request format. A legacy subscription with a Standard Webhooks signing secret still receives the version 1 body.
 
 |              | Version 1                                 | Version 2                                 |
 | ------------ | ----------------------------------------- | ----------------------------------------- |
-| Verification | Secret in the `X-Documenso-Secret` header | HMAC-SHA256 signature of the request body |
+| Verification | Legacy secret header or signed headers | HMAC-SHA256 signature of the request body |
 | Secret       | You select it. It is optional             | Documenso generates it and shows it once  |
 | Event names  | `DOCUMENT_COMPLETED`                      | `recipient.external_2fa_requested`        |
 | Request body | `event`, `payload`, `createdAt`           | `id`, `type`, `timestamp`, `data`         |
 | URL          | HTTP or HTTPS                             | HTTPS only                                |
 
-<Callout type="info">
-  Version 2 has one event at this time, and you do not create a version 2 webhook from the **Create
-  Webhook** dialog. You set up its endpoint on the same page. The document and template events stay
-  on version 1. See [Events](/docs/developers/webhooks/events) for the version 1 events.
-</Callout>
+## Document and template subscriptions
+
+A team manager with an active Sign session can use the tRPC procedure `webhook.v2Subscriptions.create` with an HTTPS destination and one or more events. This procedure requires a session and does not accept a public API bearer token. Store the returned signing secret when creating the subscription. This procedure is separate from the version 1 form and the external 2FA setup below.
+
+```json
+{
+  "webhookUrl": "https://example.com/sign-events",
+  "events": ["document.completed", "document.rejected"]
+}
+```
+
+| Resource | Event names |
+| --- | --- |
+| Document | `document.created`, `document.sent`, `document.opened`, `document.signed`, `document.completed`, `document.rejected`, `document.cancelled` |
+| Recipient | `document.recipient_completed`, `document.reminder_sent`, `recipient.expired` |
+| Template | `template.created`, `template.updated`, `template.deleted`, `template.used` |
+
+A completion request has this shape.
+
+```json
+{
+  "id": "msg_123",
+  "type": "document.completed",
+  "timestamp": "2027-01-01T12:00:02.000Z",
+  "data": {
+    "id": 123,
+    "envelopeId": "envelope_abcdefhiklmnorst",
+    "externalId": null,
+    "status": "COMPLETED",
+    "completedAt": "2027-01-01T12:00:00.000Z",
+    "teamId": 42,
+    "organisationId": "org_example"
+  }
+}
+```
+
+Use `data.envelopeId` to retrieve the current resource with the correct team credentials. The numeric `data.id` is the legacy identifier. The notification omits recipient tokens, form values and signed files. A signature by one recipient does not establish completion. Check archival separately.
+
+Verify the signed headers and exact request bytes before processing. Deduplicate by subscription and `webhook-id`. New queued deliveries retain the body ID and enqueue time across retries and permitted replays. Check freshness against the signed header timestamp for each attempt. Existing queues without an enqueue time use the delivery time. Reconcile missing events by reading the resource.
 
 ## Set Up the External 2FA Endpoint
 
@@ -186,7 +220,7 @@ Open the menu next to **Edit** and select **Logs** to see each request and the r
 
 - Fields that hold a credential, such as `code`, are stored as `[redacted]`.
 - Documenso stores the first 64 KB of each response body.
-- You cannot resend a version 2 request from the logs.
+- Credential-bearing calls and restricted destination history cannot be replayed. Eligible queued lifecycle calls can be replayed through the authorized replay procedures.
 
 ## Events
 
