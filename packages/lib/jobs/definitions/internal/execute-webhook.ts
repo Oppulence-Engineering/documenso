@@ -20,6 +20,7 @@ const EXECUTE_WEBHOOK_JOB_DEFINITION_SCHEMA = z.object({
   // Preserved across BullMQ retries and manual DLQ replays so receivers stay idempotent on `webhook-id`.
   eventId: z.string().optional(),
   // Optional so jobs queued before this field existed still parse.
+  eventTimestamp: z.string().datetime().optional(),
   teamId: z.number().optional(),
   requestMetadata: ZRequestMetadataSchema.optional(),
 });

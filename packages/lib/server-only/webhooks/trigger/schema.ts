@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 export const ZTriggerWebhookBodySchema = z.object({
   event: z.nativeEnum(WebhookTriggerEvents),
-  data: z.unknown(),
+  data: z.record(z.string(), z.unknown()),
   teamId: z.number(),
 });
 

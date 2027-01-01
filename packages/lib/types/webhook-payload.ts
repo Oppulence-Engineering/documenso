@@ -1,4 +1,4 @@
-import type { DocumentMeta, Envelope, Recipient } from '@prisma/client';
+import type { DocumentMeta, Envelope, Recipient, WebhookCall } from '@prisma/client';
 import {
   DocumentDistributionMethod,
   DocumentSigningOrder,
@@ -16,6 +16,7 @@ import { z } from 'zod';
 import { ZComputedLineItemTableSchema } from '../universal/line-item-table';
 import { mapSecondaryIdToDocumentId, mapSecondaryIdToTemplateId } from '../utils/envelope';
 import { ZEnvelopeSealProofSchema } from './seal-proof';
+import { mapWebhookTriggerEventToV2Type, WEBHOOK_VERSION } from './webhook-v2';
 
 /**
  * Schema for recipient data in webhook payloads.
@@ -117,7 +118,7 @@ export const ZWebhookDocumentSchema = z.object({
 });
 
 /**
- * Schema for the full webhook delivery envelope (what receivers see on the wire
+ * Schema for the legacy webhook delivery envelope (what receivers see on the wire
  * and what is persisted to `WebhookCall.requestBody`).
  */
 export const ZWebhookPayloadSchema = z.object({
@@ -126,6 +127,62 @@ export const ZWebhookPayloadSchema = z.object({
   createdAt: z.string(),
   webhookEndpoint: z.string(),
 });
+
+// Lifecycle notifications identify the resource. Recipient credentials and form values stay out of V2.
+export const ZLifecycleDocumentSchema = ZWebhookDocumentSchema.pick({
+  id: true,
+  envelopeId: true,
+  externalId: true,
+  status: true,
+  completedAt: true,
+  teamId: true,
+});
+
+const ZStoredLifecycleSchema = z.object({
+  id: z.string().min(1),
+  type: z.string().min(1),
+  timestamp: z.string().datetime(),
+  data: ZLifecycleDocumentSchema.extend({
+    organisationId: z.string().nullable(),
+  }),
+});
+
+const ZStoredLegacySchema = ZWebhookPayloadSchema.extend({
+  teamId: z.number().int().nullish(),
+  createdAt: z.string().datetime(),
+});
+
+export const parseQueuedWebhookCall = (
+  call: Pick<WebhookCall, 'event' | 'eventType' | 'eventId' | 'requestBody'>,
+  version: number,
+) => {
+  const legacy = ZStoredLegacySchema.safeParse(call.requestBody);
+  if (legacy.success && legacy.data.event === call.event) {
+    return {
+      data: version === WEBHOOK_VERSION.V2 ? ZLifecycleDocumentSchema.parse(legacy.data.payload) : legacy.data.payload,
+      teamId: legacy.data.teamId ?? undefined,
+      eventTimestamp: legacy.data.createdAt,
+    };
+  }
+
+  const parsed = ZStoredLifecycleSchema.safeParse(call.requestBody);
+  if (
+    version !== WEBHOOK_VERSION.V2 ||
+    !parsed.success ||
+    !call.event ||
+    parsed.data.id !== call.eventId ||
+    parsed.data.type !== call.eventType ||
+    parsed.data.type !== mapWebhookTriggerEventToV2Type(call.event)
+  ) {
+    return null;
+  }
+
+  return {
+    data: parsed.data.data,
+    teamId: parsed.data.data.teamId ?? undefined,
+    eventTimestamp: parsed.data.timestamp,
+  };
+};
 
 export type TWebhookRecipient = z.infer<typeof ZWebhookRecipientSchema>;
 export type TWebhookDocument = z.infer<typeof ZWebhookDocumentSchema>;
